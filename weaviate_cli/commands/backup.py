@@ -2,32 +2,74 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import click
-from weaviate import WeaviateClient
+from prettytable import PrettyTable
 
 from weaviate_cli.defaults import (
+    COMPRESSION_LEVEL_CHOICES,
     CancelBackupDefaults,
     CreateBackupDefaults,
     GetBackupDefaults,
     RestoreBackupDefaults,
 )
 from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID
-from weaviate_cli.managers.backup_manager import (
-    COMPRESSION_LEVEL_CHOICES,
-    BackupManager,
-)
 from weaviate_cli.runtime import (
     CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_captured_json_or_text,
+    emit_success,
+    emit_success_message,
     get_runtime,
     handle_command_error,
     require_confirmation,
 )
 from weaviate_cli.utils import get_client_from_context
 
+if TYPE_CHECKING:
+    from weaviate import WeaviateClient
+
 BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
+
+
+def _render_backup(result: dict) -> None:
+    click.echo(f"Backup ID: {result['backup_id']}")
+    click.echo(f"Backup Path: {result['path']}")
+    click.echo(f"Backup Status: {result['status']}")
+    if "collections" in result:
+        click.echo(f"Collections: {result['collections']}")
+
+
+def _render_backups(result: dict) -> None:
+    rows = result["backups"]
+    if not rows:
+        click.echo(f"No backups found on backend '{result['backend']}'.")
+    else:
+        table = PrettyTable()
+        table.field_names = [
+            "Backup ID",
+            "Status",
+            "Collections",
+            "Started At",
+            "Size (GB)",
+        ]
+        table.align = "l"
+        for row in rows:
+            cols_str = ", ".join(row["collections"]) if row["collections"] else "-"
+            table.add_row(
+                [
+                    row["backup_id"],
+                    row["status"],
+                    cols_str,
+                    row["started_at"] or "-",
+                    f"{row['size_gb']:.4f}"
+                    if isinstance(row["size_gb"], (int, float))
+                    else "-",
+                ]
+            )
+        click.echo(table)
+        click.echo(f"Total: {len(rows)} backup(s)")
 
 
 @click.group("backup", cls=AXGroup)
@@ -71,20 +113,22 @@ def list_backups_cli(
     json_output: bool | None,
 ) -> None:
     """List existing backups for a storage backend."""
+    from weaviate_cli.managers.backup_manager import BackupManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup list"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         backup_manager = BackupManager(client)
-        emit_captured_json_or_text(
+        result = backup_manager.list_backups(
+            backend=backend, sort_asc=True if sort_asc else None
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: backup_manager.list_backups(
-                backend=backend,
-                sort_asc=True if sort_asc else None,
-                json_output=as_json,
-            ),
+            text_renderer=lambda: _render_backups(result),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -205,30 +249,30 @@ def create_backup_cli(
     json_output: bool | None,
 ) -> None:
     """Create a backup in Weaviate."""
+    from weaviate_cli.managers.backup_manager import BackupManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup create"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         backup_manager = BackupManager(client)
-        emit_captured_json_or_text(
-            runtime,
-            command=command,
-            invoke=lambda as_json: backup_manager.create_backup(
-                backend=backend,
-                backup_id=backup_id,
-                include=include,
-                exclude=exclude,
-                wait=wait,
-                cpu_for_backup=cpu_for_backup,
-                compression_level=compression_level,
-                bucket=bucket,
-                path=path,
-                include_roles=include_roles,
-                include_users=include_users,
-                incremental_base_backup_id=incremental_base_backup_id,
-                json_output=as_json,
-            ),
+        backup_manager.create_backup(
+            backend=backend,
+            backup_id=backup_id,
+            include=include,
+            exclude=exclude,
+            wait=wait,
+            cpu_for_backup=cpu_for_backup,
+            compression_level=compression_level,
+            bucket=bucket,
+            path=path,
+            include_roles=include_roles,
+            include_users=include_users,
+            incremental_base_backup_id=incremental_base_backup_id,
+        )
+        emit_success_message(
+            runtime, command, f"Backup '{backup_id}' created successfully in Weaviate."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -278,23 +322,26 @@ def get_backup_cli(
     json_output: bool | None,
 ) -> None:
     """Get backup status (or restore job status with --restore)."""
+    from weaviate_cli.managers.backup_manager import BackupManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup get"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         backup_man = BackupManager(client)
-        emit_captured_json_or_text(
+        result = backup_man.get_backup(
+            backend=backend,
+            backup_id=backup_id,
+            restore=restore,
+            bucket=bucket,
+            path=path,
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: backup_man.get_backup(
-                backend=backend,
-                backup_id=backup_id,
-                restore=restore,
-                bucket=bucket,
-                path=path,
-                json_output=as_json,
-            ),
+            text_renderer=lambda: _render_backup(result),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -403,6 +450,8 @@ def restore_backup_cli(
     json_output: bool | None,
 ) -> None:
     """Restore a backup in Weaviate (requires --yes)."""
+    from weaviate_cli.managers.backup_manager import BackupManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup restore"
     require_confirmation(
@@ -417,23 +466,21 @@ def restore_backup_cli(
     try:
         client = get_client_from_context(ctx)
         backup_manager = BackupManager(client)
-        emit_captured_json_or_text(
-            runtime,
-            command=command,
-            invoke=lambda as_json: backup_manager.restore_backup(
-                backend=backend,
-                backup_id=backup_id,
-                include=include,
-                exclude=exclude,
-                wait=wait,
-                override_alias=override_alias,
-                roles_restore=roles_restore,
-                users_restore=users_restore,
-                cpu_for_restore=cpu_for_restore,
-                bucket=bucket,
-                path=path,
-                json_output=as_json,
-            ),
+        backup_manager.restore_backup(
+            backend=backend,
+            backup_id=backup_id,
+            include=include,
+            exclude=exclude,
+            wait=wait,
+            override_alias=override_alias,
+            roles_restore=roles_restore,
+            users_restore=users_restore,
+            cpu_for_restore=cpu_for_restore,
+            bucket=bucket,
+            path=path,
+        )
+        emit_success_message(
+            runtime, command, f"Backup '{backup_id}' restored successfully in Weaviate."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -492,23 +539,25 @@ def cancel_backup_cli(
     json_output: bool | None,
 ) -> None:
     """Cancel an in-progress backup (or restore with --restore) in Weaviate."""
+    from weaviate_cli.managers.backup_manager import BackupManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup cancel"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         backup_manager = BackupManager(client)
-        emit_captured_json_or_text(
+        backup_manager.cancel_backup(
+            backend=backend,
+            backup_id=backup_id,
+            restore=restore,
+            bucket=bucket,
+            path=path,
+        )
+        emit_success_message(
             runtime,
-            command=command,
-            invoke=lambda as_json: backup_manager.cancel_backup(
-                backend=backend,
-                backup_id=backup_id,
-                restore=restore,
-                bucket=bucket,
-                path=path,
-                json_output=as_json,
-            ),
+            command,
+            f"{'Backup restore' if restore else 'Backup'} '{backup_id}' cancelled successfully in Weaviate.",
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)

@@ -2,24 +2,69 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import click
-from weaviate import WeaviateClient
 
 from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.defaults import CreateTenantsDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.identifiers import TENANT
-from weaviate_cli.managers.tenant_manager import TenantManager
 from weaviate_cli.runtime import (
     CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_captured_json_or_text,
     emit_error,
+    emit_success,
     get_runtime,
     handle_command_error,
 )
 from weaviate_cli.utils import get_client_from_context
+
+if TYPE_CHECKING:
+    from weaviate import WeaviateClient
+
+
+def _render_tenants(result: dict, *, verbose: bool, limit: int | None = None) -> None:
+    displayed = result["tenants"]
+    summary = result["summary"]
+    truncated = summary["truncated"]
+    missing_names = result.get("missing", [])
+    if verbose:
+        click.echo(f"{'Tenant Name':<30}{'Activity Status':<20}")
+        for tenant in displayed:
+            click.echo(f"{tenant['name']:<30}{tenant['activity_status']:<20}")
+        if truncated:
+            click.echo(
+                f"Showing {len(displayed)} of {summary['total']} matching tenant(s) (truncated by --limit)."
+            )
+    else:
+        click.echo(
+            f"{'Number Tenants':<18}{'Active':<12}{'Inactive':<12}"
+            f"{'Offloaded':<12}{'Offloading':<12}{'Onloading':<12}"
+        )
+        click.echo(
+            f"{summary['total']:<18}{summary['active']:<12}"
+            f"{summary['inactive']:<12}"
+            f"{summary['offloaded']:<12}"
+            f"{summary['offloading']:<12}"
+            f"{summary['onloading']:<12}"
+        )
+        if displayed:
+            max_preview = limit if limit is not None else 20
+            preview_items = displayed[:max_preview]
+            preview = ", ".join(
+                f"{t['name']} ({t['activity_status']})" for t in preview_items
+            )
+            remaining = summary["total"] - len(preview_items)
+            if remaining > 0:
+                preview += (
+                    f", ... (+{remaining} more; use --verbose, --limit, or --json)"
+                )
+            click.echo(f"Tenants: {preview}")
+
+    if missing_names:
+        click.echo(f"Missing: {', '.join(missing_names)}")
 
 
 @click.group("tenant", cls=AXGroup)
@@ -72,22 +117,25 @@ def create_tenants_cli(
     json_output: bool | None,
 ) -> None:
     """Create one or more named tenants in a collection."""
+    from weaviate_cli.managers.tenant_manager import TenantManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant create"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         tenant_manager = TenantManager(client)
-        emit_captured_json_or_text(
+        result = tenant_manager.create_tenants(
+            collection=collection,
+            tenant_batch_size=batch_size,
+            state=state,
+            tenants_list=list(tenants),
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: tenant_manager.create_tenants(
-                collection=collection,
-                tenant_batch_size=batch_size,
-                state=state,
-                tenants_list=list(tenants),
-                json_output=as_json,
-            ),
+            text_renderer=lambda: click.echo(result["message"]),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -160,6 +208,8 @@ def list_tenants_cli(
     json_output: bool | None,
 ) -> None:
     """List tenants in a collection (with optional state/prefix/limit filtering)."""
+    from weaviate_cli.managers.tenant_manager import TenantManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant list"
     if limit is not None and limit < 1:
@@ -176,18 +226,18 @@ def list_tenants_cli(
     try:
         client = get_client_from_context(ctx)
         tenant_manager = TenantManager(client)
-        emit_captured_json_or_text(
+        result = tenant_manager.get_tenants(
+            collection=collection,
+            tenant_id=None,
+            state=state,
+            prefix=prefix,
+            limit=limit,
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: tenant_manager.get_tenants(
-                collection=collection,
-                tenant_id=None,
-                state=state,
-                prefix=prefix,
-                limit=limit,
-                verbose=verbose,
-                json_output=as_json,
-            ),
+            text_renderer=lambda: _render_tenants(result, verbose=verbose, limit=limit),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -229,21 +279,22 @@ def get_tenant_cli(
     json_output: bool | None,
 ) -> None:
     """Get details for one or more specific tenants in a collection."""
+    from weaviate_cli.managers.tenant_manager import TenantManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant get"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         tenant_manager = TenantManager(client)
-        emit_captured_json_or_text(
+        result = tenant_manager.get_tenants(
+            collection=collection, tenant_ids=list(tenants)
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: tenant_manager.get_tenants(
-                collection=collection,
-                tenant_ids=list(tenants),
-                verbose=verbose,
-                json_output=as_json,
-            ),
+            text_renderer=lambda: _render_tenants(result, verbose=verbose),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -290,21 +341,22 @@ def update_tenants_cli(
     json_output: bool | None,
 ) -> None:
     """Update the activity state of one or more named tenants."""
+    from weaviate_cli.managers.tenant_manager import TenantManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant update"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
         tenant_manager = TenantManager(client)
-        emit_captured_json_or_text(
+        result = tenant_manager.update_tenants(
+            collection=collection, state=state, tenants=list(tenants)
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: tenant_manager.update_tenants(
-                collection=collection,
-                state=state,
-                tenants=list(tenants),
-                json_output=as_json,
-            ),
+            text_renderer=lambda: click.echo(result["message"]),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -352,6 +404,8 @@ def delete_tenants_cli(
     json_output: bool | None,
 ) -> None:
     """Delete one or more named tenants from a collection (requires --yes)."""
+    from weaviate_cli.managers.tenant_manager import TenantManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant delete"
 
@@ -379,14 +433,14 @@ def delete_tenants_cli(
     try:
         client = get_client_from_context(ctx)
         tenant_manager = TenantManager(client)
-        emit_captured_json_or_text(
+        result = tenant_manager.delete_tenants(
+            collection=collection, tenants_list=list(tenants)
+        )
+        emit_success(
             runtime,
+            result,
             command=command,
-            invoke=lambda as_json: tenant_manager.delete_tenants(
-                collection=collection,
-                tenants_list=list(tenants),
-                json_output=as_json,
-            ),
+            text_renderer=lambda: click.echo(result["message"]),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)

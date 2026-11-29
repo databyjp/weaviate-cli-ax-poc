@@ -32,6 +32,118 @@ def test_invalid_permission_rejects_entire_batch(cli_runner, action, invalid):
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
+@pytest.mark.parametrize(
+    "action,sdk_method,message",
+    [
+        ("create", "create", "Role 'viewer' created successfully in Weaviate."),
+        (
+            "add-permission",
+            "add_permissions",
+            "Permission(s) added to role 'viewer' successfully.",
+        ),
+        (
+            "revoke-permission",
+            "remove_permissions",
+            "Permission(s) revoked from role 'viewer' successfully.",
+        ),
+    ],
+)
+def test_role_permission_mutation_output(cli_runner, mode, action, sdk_method, message):
+    from weaviate.classes.rbac import Permissions
+
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        result = cli_runner.invoke(
+            main, [mode, "role", action, "viewer", "-p", "read_data:Books"]
+        )
+
+    assert result.exit_code == 0, result.stdout
+    assert result.stderr == ""
+    getattr(client.roles, sdk_method).assert_called_once_with(
+        role_name="viewer", permissions=Permissions.data(collection="Books", read=True)
+    )
+    if mode == "--json":
+        assert json.loads(result.stdout) == {
+            "data": {"status": "success", "message": message},
+            "error": None,
+            "metadata": {"command": f"role {action}", "exit_code": 0},
+        }
+    else:
+        assert result.stdout == message + "\n"
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+def test_node_list_empty_collection_reads_only_the_displayed_metadata(cli_runner, mode):
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        client.cluster.nodes.return_value = []
+        client.collections.get.return_value.config.get.return_value.replication_config.factor = 2
+        result = cli_runner.invoke(
+            main, [mode, "node", "list", "--collection", "Books"]
+        )
+
+    assert result.exit_code == 0, result.stdout
+    if mode == "--json":
+        assert json.loads(result.stdout)["data"] == {
+            "collection": "Books",
+            "replication_factor": 2,
+            "shards": [],
+        }
+        client.collections.get.assert_called_once_with("Books")
+        client.collections.get.return_value.config.get.assert_called_once_with()
+    else:
+        assert result.stdout == "No shards found for collection 'Books'\n"
+        client.collections.get.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+def test_shard_update_reports_only_completed_collections(cli_runner, mode):
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        client.collections.list_all.return_value = {"Books": {}, "Articles": {}}
+        shard = MagicMock()
+        shard.name = "s1"
+        collection_config = client.collections.get.return_value.config
+        collection_config.get_shards.return_value = [shard]
+        collection_config.update_shards.side_effect = [None, RuntimeError("failed")]
+        result = cli_runner.invoke(
+            main, [mode, "shard", "update", "--all", "--status", "READY", "--yes"]
+        )
+
+    assert result.exit_code == 1
+    if mode == "--no-json":
+        assert (
+            result.stdout
+            == "Shards '['s1']' updated to state 'READY' for collection 'Books'\n"
+        )
+        assert "failed" in result.stderr
+    else:
+        assert json.loads(result.stdout)["data"] is None
+    client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+def test_role_delete_success_output(cli_runner, mode):
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        client.roles.exists.side_effect = [True, False]
+        result = cli_runner.invoke(main, [mode, "role", "delete", "viewer", "--yes"])
+
+    assert result.exit_code == 0, result.stdout
+    assert result.stderr == ""
+    client.roles.delete.assert_called_once_with(role_name="viewer")
+    message = "Role 'viewer' deleted successfully."
+    if mode == "--json":
+        assert json.loads(result.stdout) == {
+            "data": {"status": "success", "message": message},
+            "error": None,
+            "metadata": {"command": "role delete", "exit_code": 0},
+        }
+    else:
+        assert result.stdout == message + "\n"
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
 def test_missing_alias_update_is_not_success(cli_runner, mode):
     with patch("cli.ConfigManager") as config:
         client = config.return_value.get_client.return_value
@@ -59,6 +171,71 @@ def test_unchanged_user_has_no_success_receipt(cli_runner, flags):
     payload = json.loads(result.stdout)
     assert payload["data"] is None
     assert payload["error"]["code"] == "CONFLICT"
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+@pytest.mark.parametrize(
+    "action,verb", [("assign", "assigned to"), ("revoke", "revoked from")]
+)
+@pytest.mark.parametrize(
+    "target,subject",
+    [
+        (["--user", "alex"], "db user 'alex'"),
+        (["--user", "alex", "--user-type", "oidc"], "oidc user 'alex'"),
+        (["--group", "eng"], "OIDC group 'eng'"),
+    ],
+)
+def test_role_mutation_output(cli_runner, mode, action, verb, target, subject):
+    with (
+        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"),
+    ):
+        client = config.return_value.get_client.return_value
+        client.get_meta.return_value = {"version": "1.30.0"}
+        result = cli_runner.invoke(
+            main,
+            [mode, "role", action, *target, "--role", "viewer", "--role", "writer"],
+        )
+
+    assert result.exit_code == 0, result.stdout
+    assert result.stderr == ""
+    message = f"Role(s) ['viewer', 'writer'] {verb} {subject} successfully."
+    if mode == "--json":
+        data: dict[str, object] = {"status": "success", "message": message}
+        if target[0] == "--group":
+            data.update(group_id="eng", group_type="oidc", roles=["viewer", "writer"])
+        assert json.loads(result.stdout) == {
+            "data": data,
+            "error": None,
+            "metadata": {"command": f"role {action}", "exit_code": 0},
+        }
+    else:
+        assert result.stdout == message + "\n"
+    client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+def test_role_revoke_unsupported_server_output(cli_runner, mode):
+    with (
+        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"),
+    ):
+        client = config.return_value.get_client.return_value
+        client.get_meta.return_value = {"version": "1.29.0"}
+        result = cli_runner.invoke(
+            main, [mode, "role", "revoke", "--user", "alex", "--role", "viewer"]
+        )
+
+    assert result.exit_code == 2
+    if mode == "--json":
+        envelope = json.loads(result.stdout)
+        assert envelope["data"] is None
+        assert envelope["error"]["code"] == "UNSUPPORTED_SERVER"
+    else:
+        assert result.stdout == ""
+        assert "UNSUPPORTED_SERVER" in result.stderr
+    assert not client.users.method_calls
+    client.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize("kind", ["db", "oidc"])
@@ -150,7 +327,7 @@ def test_main_passes_env_file_to_config_manager(cli_runner, tmp_path):
         mock_manager = MagicMock()
         mock_manager.list_collections.return_value = []
         with patch(
-            "weaviate_cli.commands.collection.CollectionManager",
+            "weaviate_cli.managers.collection_manager.CollectionManager",
             return_value=mock_manager,
         ):
             result = cli_runner.invoke(
@@ -179,6 +356,7 @@ def test_main_noun_verb_commands_registered():
         "collection": {
             "create",
             "list",
+            "count",
             "get",
             "add-property",
             "add-vector",
@@ -467,13 +645,112 @@ def test_rbac001_user_warning_is_filtered():
 
     from weaviate.warnings import _Warnings
 
-    from cli import configure_warning_filters
+    from weaviate_cli.sdk_warnings import configure_warning_filters
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         configure_warning_filters()
         _Warnings.unknown_permission_encountered({"action": "manage_namespaces"})
     assert caught == []
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+@pytest.mark.parametrize("empty", [False, True], ids=["populated", "empty"])
+def test_collection_list_renders_schema_inventory(cli_runner, mode, empty):
+    schema = MagicMock(vector_config=None, vectorizer=None, vector_index_type="flat")
+    schema.multi_tenancy_config.enabled = True
+    schema.replication_config.factor = 2
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        client.collections.list_all.return_value = {} if empty else {"Books": schema}
+        result = cli_runner.invoke(main, [mode, "collection", "list"])
+
+    assert result.exit_code == 0, result.stdout
+    client.close.assert_called_once_with()
+    assert result.stderr == ""
+    if mode == "--json":
+        row = {
+            "name": "Books",
+            "multitenancy": True,
+            "replication_factor": 2,
+            "vector_index": "flat",
+            "named_vectors": False,
+            "vectorizer": "None",
+        }
+        assert json.loads(result.stdout) == {
+            "data": {"collections": [] if empty else [row], "total": 0 if empty else 1},
+            "error": None,
+            "metadata": {"command": "collection list", "exit_code": 0},
+        }
+    elif empty:
+        assert result.stdout == "No collections found.\n"
+    else:
+        cells = [
+            [cell.strip() for cell in line.strip("|").split("|")]
+            for line in result.stdout.splitlines()
+            if line.startswith("|")
+        ]
+        assert cells == [
+            [
+                "Collection",
+                "Multitenancy",
+                "Repl. Factor",
+                "Vector Index",
+                "Named Vectors",
+                "Vectorizer",
+            ],
+            ["Books", "True", "2", "flat", "False", "None"],
+        ]
+        assert result.stdout.endswith("Total: 1 collections\n")
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+@pytest.mark.parametrize("tenant", [None, "north"])
+def test_collection_count_uses_only_selected_scope(cli_runner, mode, tenant):
+    args = [mode, "collection", "count", "Books"]
+    if tenant is not None:
+        args += ["--tenant", tenant]
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        collection = client.collections.get.return_value
+        collection.__len__.return_value = 17
+        scoped = collection.with_tenant.return_value
+        scoped.__len__.return_value = 0
+        result = cli_runner.invoke(main, args)
+
+    assert result.exit_code == 0, result.stdout
+    client.collections.get.assert_called_once_with("Books")
+    collection.tenants.get.assert_not_called()
+    if tenant is None:
+        collection.with_tenant.assert_not_called()
+        collection.__len__.assert_called_once_with()
+        expected_count = 17
+    else:
+        collection.with_tenant.assert_called_once_with(tenant)
+        collection.__len__.assert_not_called()
+        scoped.__len__.assert_called_once_with()
+        expected_count = 0
+    if mode == "--json":
+        assert json.loads(result.stdout)["data"] == {
+            "collection": "Books",
+            "tenant": tenant,
+            "object_count": expected_count,
+        }
+    else:
+        assert result.stdout == f"{expected_count}\n"
+    client.close.assert_called_once_with()
+
+
+def test_collection_count_discovery_points_to_cluster_stats(cli_runner):
+    help_result = cli_runner.invoke(main, ["collection", "count", "--help"])
+    schema = cli_runner.invoke(main, ["guide", "--schema", "collection"])
+    assert help_result.exit_code == schema.exit_code == 0
+    summary = json.loads(schema.stdout)["data"]["schema"]["subcommands"]["count"][
+        "summary"
+    ]
+    for text in (" ".join(help_result.stdout.split()), summary):
+        assert "expensive" in text
+        assert "weaviate-cli node list --collections" in text
 
 
 def test_collection_list_connection_error_exit_code_5(cli_runner):

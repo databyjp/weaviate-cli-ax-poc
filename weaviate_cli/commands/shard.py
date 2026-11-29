@@ -2,26 +2,26 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import click
-from weaviate import WeaviateClient
-from weaviate.exceptions import UnexpectedStatusCodeError
 
 from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.defaults import GetShardsDefaults, UpdateShardsDefaults
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.managers.cluster_manager import ClusterManager
-from weaviate_cli.managers.shard_manager import ShardManager
 from weaviate_cli.runtime import (
     CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_captured_json_or_text,
     emit_success,
     get_runtime,
     handle_command_error,
     require_confirmation,
 )
 from weaviate_cli.utils import get_client_from_context
+
+if TYPE_CHECKING:
+    from weaviate import WeaviateClient
 
 
 @click.group("shard", cls=AXGroup)
@@ -47,20 +47,50 @@ def list_shards_cli(
     ctx: click.Context, collection: str | None, json_output: bool | None
 ) -> None:
     """List shards for all collections or a specific collection."""
+    from weaviate_cli.managers.shard_manager import ShardManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "shard list"
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
-        shard_man = ShardManager(client)
-        emit_captured_json_or_text(
-            runtime,
-            command=command,
-            invoke=lambda as_json: shard_man.get_shards(
-                collection=collection,
-                json_output=as_json,
-            ),
-        )
+        groups = ShardManager(client).iter_shards(collection)
+        if runtime.json_output:
+            rows = [
+                {
+                    "collection": name,
+                    "shards": [
+                        {
+                            "name": getattr(s, "name", "N/A"),
+                            "status": str(getattr(s, "status", "N/A")),
+                            "vector_queue_length": getattr(
+                                s, "vector_queue_size", None
+                            ),
+                        }
+                        for s in shards
+                    ],
+                    "total_shards": len(shards),
+                }
+                for name, shards in groups
+            ]
+            data = (
+                rows[0]
+                if collection is not None
+                else {"collections": rows, "total_collections": len(rows)}
+            )
+            emit_success(runtime, data, command=command)
+        else:
+            total = 0
+            for name, shards in groups:
+                total += 1
+                click.echo(f"Collection {name:<29}: Shards {len(shards):<15}")
+                for shard in shards:
+                    click.echo(
+                        f"Shard Name: {getattr(shard, 'name', 'N/A')}, Status: {getattr(shard, 'status', 'N/A')}, Queue Length: {getattr(shard, 'vector_queue_size', 'N/A')}"
+                    )
+            if collection is None:
+                click.echo(f"{'':<30}{'':<16}")
+                click.echo(f"Total: {total} collections")
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
     finally:
@@ -116,6 +146,8 @@ def update_shards_cli(
     json_output: bool | None,
 ) -> None:
     """Update shard statuses."""
+    from weaviate_cli.managers.shard_manager import ShardManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "shard update"
 
@@ -150,18 +182,28 @@ def update_shards_cli(
     client: WeaviateClient | None = None
     try:
         client = get_client_from_context(ctx)
-        shard_man = ShardManager(client)
-        emit_captured_json_or_text(
-            runtime,
-            command=command,
-            invoke=lambda as_json: shard_man.update_shards(
-                status=status,
-                collection=collection,
-                shards=shards,
-                all=update_all,
-                json_output=as_json,
-            ),
+        updates = ShardManager(client).iter_shard_updates(
+            status=status, collection=collection, shards=shards, all=update_all
         )
+        if runtime.json_output:
+            rows = [
+                {"collection": name, "shards_updated": selected}
+                for name, selected in updates
+            ]
+            data = {
+                "status": "success",
+                **(
+                    {"state": status, "collections": rows}
+                    if update_all
+                    else {**rows[0], "state": status}
+                ),
+            }
+            emit_success(runtime, data, command=command)
+        else:
+            for name, selected in updates:
+                click.echo(
+                    f"Shards '{selected}' updated to state '{status}' for collection '{name}'"
+                )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
     finally:
@@ -190,6 +232,10 @@ def shard_state_cli(
     json_output: bool | None,
 ) -> None:
     """Inspect sharding state for a collection."""
+    from weaviate.exceptions import UnexpectedStatusCodeError
+
+    from weaviate_cli.managers.cluster_manager import ClusterManager
+
     runtime = get_runtime(ctx, json_override=json_output)
     command = "shard state"
     client: WeaviateClient | None = None
