@@ -14,6 +14,7 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
     sdk_client,
 )
@@ -31,12 +32,7 @@ def shard_group() -> None:
     help="Filter shards to a specific collection.",
     shell_complete=collection_name_complete,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_shards_cli(
     ctx: click.Context, collection: str | None, json_output: bool | None
@@ -121,12 +117,7 @@ def list_shards_cli(
     default=False,
     help="Confirm updates to multiple shards, all shards in a collection, or all collections.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def update_shards_cli(
     ctx: click.Context,
@@ -207,12 +198,7 @@ def update_shards_cli(
     default=None,
     help="Filter sharding state to a specific shard.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def shard_state_cli(
     ctx: click.Context,

@@ -45,10 +45,15 @@ def test_every_command_supports_short_help_and_json_flag():
             for name, sub in cmd.commands.items():
                 _walk(sub, f"{path} {name}")
         else:
-            opt_names = {
-                opt for p in cmd.params if isinstance(p, click.Option) for opt in p.opts
-            }
-            assert "--json" in opt_names, f"Missing --json on {path}"
+            options = [
+                p
+                for p in cmd.params
+                if isinstance(p, click.Option) and "--json" in p.opts
+            ]
+            assert len(options) == 1, path
+            option = options[0]
+            assert option.name == "json_output" and option.default is None, path
+            assert option.secondary_opts == ["--no-json"], path
 
     _walk(main, "weaviate-cli")
 

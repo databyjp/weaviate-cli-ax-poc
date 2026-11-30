@@ -18,6 +18,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
 )
 
 McpClientFormat = Literal[
@@ -240,12 +241,7 @@ def mcp_group() -> None:
     default=False,
     help="Output only the bare MCP client config JSON snippet to stdout (ready to redirect into a file; mutually exclusive with --json).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def mcp_config(
     ctx: click.Context,

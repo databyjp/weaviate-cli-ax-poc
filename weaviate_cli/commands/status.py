@@ -14,6 +14,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     sdk_client,
 )
 
@@ -84,12 +85,7 @@ def _render_status_text(status: dict[str, Any]) -> None:
         "  weaviate-cli --url https://demo.weaviate.cloud --api-key $KEY status"
     ),
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def status_command(ctx: click.Context, json_output: bool | None) -> None:
     """Inspect cluster connectivity, health, identity, enabled modules, and /v1/mcp."""

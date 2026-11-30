@@ -19,6 +19,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
 )
 
@@ -147,12 +148,7 @@ def local_group() -> None:
     default=None,
     help="Path to a custom docker-compose.yml file (run 'weaviate-cli local template' to generate one).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def local_start(
     ctx: click.Context,
@@ -247,12 +243,7 @@ def local_template(ctx: click.Context, json_output: bool | None) -> None:
     default=False,
     help="Include redacted container environment variables for each service.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def local_status(ctx: click.Context, show_env: bool, json_output: bool | None) -> None:
     """Show the status, ports, config summary, readiness, and services of the local cluster."""
@@ -278,12 +269,7 @@ def local_status(ctx: click.Context, show_env: bool, json_output: bool | None) -
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog="\b\nExamples:\n  weaviate-cli local stop",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def local_stop(ctx: click.Context, json_output: bool | None) -> None:
     """Stop the managed local Weaviate cluster while preserving its data volume.
@@ -329,12 +315,7 @@ def local_stop(ctx: click.Context, json_output: bool | None) -> None:
     show_default=True,
     help="Number of recent log lines to return.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def local_logs(
     ctx: click.Context,
@@ -369,12 +350,7 @@ def local_logs(
     default=False,
     help="Confirm removal of the managed local containers, network, and persistent data volume.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def local_destroy(
     ctx: click.Context,

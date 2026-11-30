@@ -14,6 +14,7 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     sdk_client,
 )
 
@@ -166,12 +167,7 @@ def node_group() -> None:
     type=str,
     help="Filter shard details to a specific shard name (may be combined with --shards and --collection).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_nodes_cli(
     ctx: click.Context,
@@ -226,12 +222,7 @@ def list_nodes_cli(
         "\b\nExamples:\n  weaviate-cli node stats\n  weaviate-cli node stats --no-json"
     ),
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def node_stats_cli(
     ctx: click.Context,

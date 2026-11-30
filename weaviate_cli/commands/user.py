@@ -25,6 +25,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
     sdk_client,
 )
@@ -127,12 +128,7 @@ def user_group() -> None:
 @click.option(
     "--include-key", is_flag=True, help="Include the plaintext API key in stdout."
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_user_cli(
     ctx: click.Context,
@@ -176,12 +172,7 @@ def create_user_cli(
     default=True,
     help="Include last_used_time audit timestamps for DB users (default: enabled).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_users_cli(
     ctx: click.Context,
@@ -250,12 +241,7 @@ def list_users_cli(
     default=True,
     help="Include last_used_time audit timestamp for DB users (default: enabled).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_user_cli(
     ctx: click.Context,
@@ -356,12 +342,7 @@ def get_user_cli(
     is_flag=True,
     help="Include the rotated plaintext API key in stdout.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def update_user_cli(
     ctx: click.Context,
@@ -503,12 +484,7 @@ def update_user_cli(
     default=False,
     help="Confirm deleting the dynamic user.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_user_cli(
     ctx: click.Context, user_name: str, yes: bool, json_output: bool | None

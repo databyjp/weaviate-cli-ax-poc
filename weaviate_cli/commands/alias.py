@@ -14,6 +14,7 @@ from weaviate_cli.runtime import (
     emit_success_message,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     sdk_client,
 )
 
@@ -26,12 +27,7 @@ def alias_group() -> None:
 @alias_group.command("create", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("alias_name")
 @click.argument("collection", shell_complete=collection_name_complete)
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_alias_cli(
     ctx: click.Context, alias_name: str, collection: str, json_output: bool | None
@@ -61,12 +57,7 @@ def create_alias_cli(
     help="Filter aliases by collection name.",
     shell_complete=collection_name_complete,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_aliases_cli(
     ctx: click.Context, collection: str | None, json_output: bool | None
@@ -118,12 +109,7 @@ def list_aliases_cli(
 
 @alias_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("alias_name")
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_alias_cli(
     ctx: click.Context, alias_name: str, json_output: bool | None
@@ -165,12 +151,7 @@ def get_alias_cli(
 @alias_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("alias_name")
 @click.argument("collection", shell_complete=collection_name_complete)
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def update_alias_cli(
     ctx: click.Context, alias_name: str, collection: str, json_output: bool | None
@@ -195,12 +176,7 @@ def update_alias_cli(
 
 @alias_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("alias_name", type=ALIAS)
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_alias_cli(
     ctx: click.Context, alias_name: str, json_output: bool | None

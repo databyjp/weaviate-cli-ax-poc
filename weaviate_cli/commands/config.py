@@ -13,6 +13,7 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
 )
 
 
@@ -80,12 +81,7 @@ def config_group() -> None:
         "  weaviate-cli --url https://demo.weaviate.cloud --api-key $KEY config show"
     ),
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def config_show(ctx: click.Context, json_output: bool | None) -> None:
     """Show the resolved target URL, gRPC endpoint, precedence source, and redacted auth status."""

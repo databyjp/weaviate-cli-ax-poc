@@ -211,20 +211,6 @@ def parse_permission(perm: str) -> PermissionsCreateType:
     Returns:
         PermissionsCreateType: SDK permissions expanded from this expression.
     """
-    valid_resources = [
-        "collections",
-        "data",
-        "roles",
-        "tenants",
-        "users",
-        "groups",
-        "cluster",
-        "backups",
-        "nodes",
-        "aliases",
-        "replicate",
-        "mcp",
-    ]
     crud_resources = [
         "collections",
         "data",
@@ -360,19 +346,6 @@ def parse_permission(perm: str) -> PermissionsCreateType:
     if "_" in action:
         prefix, resource = action.split("_", 1)
         if resource in crud_resources:
-            if resource not in valid_resources:
-                # Find closest matching resource type
-                closest = min(
-                    valid_resources,
-                    key=lambda x: (
-                        sum(c1 != c2 for c1, c2 in zip(x, resource))
-                        if len(x) == len(resource)
-                        else abs(len(x) - len(resource))
-                    ),
-                )
-                suggestion = f"\nDid you mean '{closest}'?" if closest else ""
-                raise ValueError(f"Invalid resource type: {resource}. {suggestion}")
-
             action_map = {"c": "create", "r": "read", "u": "update", "d": "delete"}
 
             if prefix in ["create", "read", "update", "delete"]:

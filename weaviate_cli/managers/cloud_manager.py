@@ -563,12 +563,10 @@ class CloudManager:
             return {"data": result.stdout.strip(), "metadata": {}}
         return envelope
 
-    def _ensure_authenticated(self, wcloud_bin: Path) -> dict[str, Any]:
+    def _ensure_authenticated(self, wcloud_bin: Path) -> None:
         """Pre-check `wcloud auth whoami` to prevent headless OAuth browser hangs."""
         try:
-            env = self._invoke_wcloud_json(wcloud_bin, ["auth", "whoami"])
-            data = env.get("data")
-            return data if isinstance(data, dict) else {}
+            self._invoke_wcloud_json(wcloud_bin, ["auth", "whoami"])
         except CLIError as exc:
             if exc.code != "WCLOUD_AUTH_REQUIRED":
                 raise
@@ -576,9 +574,8 @@ class CloudManager:
                 "Not logged in to Weaviate Cloud. Launch browser OAuth login now?"
             ):
                 self._run_interactive_login(wcloud_bin)
-                env = self._invoke_wcloud_json(wcloud_bin, ["auth", "whoami"])
-                data = env.get("data")
-                return data if isinstance(data, dict) else {}
+                self._invoke_wcloud_json(wcloud_bin, ["auth", "whoami"])
+                return
             raise
 
     def _run_interactive_login(
