@@ -12,7 +12,7 @@ Unit tests do not require a running Weaviate cluster.
 
 ## Integration Tests
 
-Integration tests verify that different components of the system work together as expected. These tests require a local Weaviate instance. To set up and start a local cluster using `weaviate-local-k8s`, follow these steps:
+Run integration tests only on a disposable cluster dedicated to the suite. The tests use the CLI's resolved connection; check `weaviate-cli config show` first. Collection fixtures use `TmpWeaviateCli_<purpose>_<uuid>` names and delete only collections they successfully created. That does not isolate other operations: the exclusion test can export other collections, and the auth suite mutates DB users. To set up and start a local cluster using `weaviate-local-k8s`, follow these steps:
 
 1. **Download the `weaviate-local-k8s` repository:**
 
@@ -33,7 +33,7 @@ Integration tests verify that different components of the system work together a
 Once the Weaviate instance is running, execute the integration tests by running:
 
 ```bash
-pytest tests/integration
+pytest test/integration
 ```
 
 ## GitHub Actions Integration

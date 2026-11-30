@@ -93,7 +93,7 @@ ASYNC_REPLICATION_CONFIG_HELP = (
     "Valid keys: " + ", ".join(sorted(ASYNC_REPLICATION_CONFIG_KEYS)) + ". "
     "All values must be integers. "
     'Use "reset" to revert all async replication settings to server defaults (update only). '
-    "Requires --async-enabled on create and Weaviate >= v1.36.0. "
+    "Requires Weaviate >= v1.36.0. From v1.38 onward the server controls async replication. "
     "Deprecated keys, ignored by Weaviate >= v"
     + ASYNC_REPLICATION_CONFIG_REMOVED_VERSION
     + ": "

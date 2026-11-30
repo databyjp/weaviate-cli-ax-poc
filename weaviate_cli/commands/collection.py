@@ -304,6 +304,7 @@ def create_collection_cli(
                     )
 
             if dry_run:
+                collection_man.check_replication_compatibility(prepared_spec)
                 exists = bool(client.collections.exists(collection_name))
                 if exists and not if_not_exists:
                     raise CLIError(
@@ -1170,7 +1171,7 @@ def delete_property_index_cli(
     default=UpdateCollectionDefaults.async_enabled,
     type=bool,
     show_default=True,
-    help="Enable or disable async replication.",
+    help="Enable or disable async replication on servers before 1.38. Newer servers manage this setting.",
 )
 @click.option(
     "--replication-factor",
@@ -1502,20 +1503,7 @@ def update_collection_cli(
 
 
 @collection_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
-@click.argument(
-    "name",
-    type=COLLECTION,
-    required=False,
-    default=None,
-    shell_complete=collection_name_complete,
-)
-@click.option(
-    "--all",
-    "delete_all",
-    is_flag=True,
-    default=False,
-    help="Delete all collections (requires --yes).",
-)
+@click.argument("name", type=COLLECTION, shell_complete=collection_name_complete)
 @click.option(
     "-y",
     "--yes",
@@ -1532,70 +1520,36 @@ def update_collection_cli(
 @click.pass_context
 def delete_collection_cli(
     ctx: click.Context,
-    name: str | None,
-    delete_all: bool,
+    name: str,
     yes: bool,
     json_output: bool | None,
 ) -> None:
-    """Delete a collection or all collections (requires --yes)."""
+    """Delete one explicitly named collection (requires --yes)."""
     from weaviate_cli.managers.collection_manager import CollectionManager
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "collection delete"
 
-    if delete_all and name:
-        emit_error(
-            runtime,
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot specify both NAME and --all.",
-                exit_code=ExitCode.USAGE,
-            ),
-            command=command,
-        )
-    if not delete_all and not name:
-        emit_error(
-            runtime,
-            CLIError(
-                code="MISSING_COLLECTION_NAME",
-                message="Either NAME or --all must be specified.",
-                exit_code=ExitCode.USAGE,
-                hint="Example: 'weaviate-cli collection delete Articles --yes' or 'weaviate-cli collection delete --all --yes'.",
-            ),
-            command=command,
-        )
-    if not yes:
-        target_label = "all collections" if delete_all else f"collection '{name}'"
-        emit_error(
-            runtime,
-            CLIError(
-                code="CONFIRMATION_REQUIRED",
-                message=f"Deleting {target_label} is destructive and requires --yes.",
-                exit_code=ExitCode.USAGE,
-                hint=CONFIRMATION_HINT,
-            ),
-            command=command,
-        )
+    require_confirmation(
+        runtime,
+        yes=yes,
+        command=command,
+        message=f"Deleting collection '{name}' is destructive and requires --yes.",
+        hint=CONFIRMATION_HINT,
+    )
 
     try:
         with sdk_client(ctx, runtime) as client:
             collection_man = CollectionManager(client)
-            result = collection_man.delete_collection(
-                collection=name,
-                delete_all=delete_all,
-            )
-
-        def _render_delete_text() -> None:
-            if delete_all:
-                click.echo(f"Deleted {result['count']} collection(s).")
-            else:
-                click.echo(f"Collection '{name}' deleted successfully.")
+            result = collection_man.delete_collection(name)
 
         emit_success(
             runtime,
             result,
             command=command,
-            text_renderer=_render_delete_text,
+            text_renderer=lambda: click.echo(
+                f"Collection '{name}' deleted successfully."
+            ),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)

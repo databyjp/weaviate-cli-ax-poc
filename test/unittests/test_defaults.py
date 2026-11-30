@@ -12,7 +12,7 @@ from cli import main
 @pytest.mark.parametrize(
     "command, code",
     [
-        ("collection delete", "MISSING_COLLECTION_NAME"),
+        ("collection delete", "USAGE_ERROR"),
         ("collection update", "USAGE_ERROR"),
         ("backup create", "USAGE_ERROR"),
         ("backup get", "USAGE_ERROR"),

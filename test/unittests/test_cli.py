@@ -760,9 +760,8 @@ def test_collection_create_text_mode_routes_errors_to_stderr(cli_runner):
         assert 'Use "class" instead of "name"' in result.stderr
 
 
-def test_collection_delete_all_requires_yes(cli_runner):
+def test_collection_delete_requires_confirmation(cli_runner):
     mock_client = MagicMock()
-    mock_client.collections.list_all.return_value = ["A", "B"]
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
@@ -782,14 +781,18 @@ def test_collection_delete_all_requires_yes(cli_runner):
             "count": 1,
         }
 
-        blocked = cli_runner.invoke(main, ["collection", "delete", "--all"])
-        assert blocked.exit_code == 2
-        payload = json.loads(blocked.stdout)
-        assert payload["error"]["code"] == "CONFIRMATION_REQUIRED"
+        mock_client.collections.delete.assert_called_once_with("A")
 
-        allowed = cli_runner.invoke(main, ["collection", "delete", "--all", "--yes"])
-        assert allowed.exit_code == 0, allowed.stdout
-        assert json.loads(allowed.stdout)["data"] == {"deleted": ["A", "B"], "count": 2}
+
+@pytest.mark.parametrize(
+    "args", [["--yes"], ["--all"], ["--all", "--yes"], ["A", "--all", "--yes"]]
+)
+def test_collection_delete_requires_one_name_and_rejects_all(cli_runner, args):
+    with patch("cli.ConfigManager") as config:
+        result = cli_runner.invoke(main, ["collection", "delete", *args])
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
+    config.return_value.get_client.assert_not_called()
 
 
 def test_guide_role_does_not_repeat_full_permission_help(cli_runner):
