@@ -299,6 +299,20 @@ def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(
     assert "/v1/mcp" in result.stdout
 
 
+@pytest.mark.parametrize("topic", ["backup", "export"])
+def test_job_guide_explains_timeout_recovery(cli_runner: CliRunner, topic):
+    result = cli_runner.invoke(main, ["guide", topic])
+    assert result.exit_code == 0
+    assert (
+        f"weaviate-cli {topic} get <id> --backend <backend> --wait-seconds 60"
+        in result.stdout
+    )
+    assert "`WAIT_TIMEOUT`" in result.stdout and "do not resubmit" in result.stdout
+    if topic == "backup":
+        assert "For a restore, add `--restore`" in result.stdout
+        assert "Repeat any `--bucket` and `--path`" in result.stdout
+
+
 def test_guide_cli_topic_filter_and_unknown_topic(cli_runner: CliRunner):
     res_topic = cli_runner.invoke(main, ["guide", "collection"])
     assert res_topic.exit_code == 0

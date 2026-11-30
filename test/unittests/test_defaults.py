@@ -61,7 +61,8 @@ def test_tenant_create_defaults_to_active(cli_stdout):
         Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE)
         for name in ("a", "b")
     ]
-    tenants.get_by_names.side_effect = [{}, {t.name: t for t in expected}]
+    tenants.get_by_name.return_value = None
+    tenants.get_by_names.return_value = {t.name: t for t in expected}
 
     cli_stdout(client, "tenant create a b --collection Books")
 
@@ -75,7 +76,7 @@ def test_tenant_update_uses_requested_state(cli_stdout):
     tenants = client.collections.get.return_value.tenants
     active = Tenant(name="a", activity_status=TenantActivityStatus.ACTIVE)
     inactive = Tenant(name="a", activity_status=TenantActivityStatus.INACTIVE)
-    tenants.get_by_names.side_effect = [{"a": active}, {"a": inactive}]
+    tenants.get_by_name.side_effect = [active, inactive]
 
     cli_stdout(client, "tenant update a --collection Books --state cold")
 

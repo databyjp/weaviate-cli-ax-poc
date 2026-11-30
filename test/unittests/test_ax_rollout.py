@@ -121,6 +121,46 @@ def test_user_get_and_role_get_contracts(cli_runner: CliRunner):
     assert role_payload["error"]["code"] == "ROLE_NOT_FOUND"
 
 
+@pytest.mark.parametrize(
+    "action, flags",
+    [
+        ("get", []),
+        ("create", []),
+        ("update", ["--state", "inactive"]),
+        ("delete", ["--yes"]),
+    ],
+)
+def test_named_tenant_denial_preserved_before_mutation(cli_runner, action, flags):
+    client = MagicMock()
+    client.get_meta.return_value = {"version": "1.41.0"}
+    tenants = client.collections.get.return_value.tenants
+    tenants.get_by_name.side_effect = [
+        MagicMock(),
+        InsufficientPermissionsError(
+            httpx.Response(403, json={"error": [{"message": "denied"}]})
+        ),
+    ]
+    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+        res = cli_runner.invoke(
+            main,
+            [
+                "--json",
+                "tenant",
+                action,
+                "allowed",
+                "denied",
+                "--collection",
+                "Docs",
+                *flags,
+            ],
+        )
+    assert res.exit_code == 3, res.output
+    assert json.loads(res.stdout)["error"]["code"] == "FORBIDDEN"
+    tenants.create.assert_not_called()
+    tenants.update.assert_not_called()
+    tenants.remove.assert_not_called()
+
+
 def test_tenant_list_and_not_found_contracts(cli_runner: CliRunner):
     from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
@@ -129,7 +169,7 @@ def test_tenant_list_and_not_found_contracts(cli_runner: CliRunner):
     col.tenants.get.return_value = {
         "t1": Tenant(name="t1", activity_status=TenantActivityStatus.ACTIVE)
     }
-    col.tenants.get_by_names.return_value = {}
+    col.tenants.get_by_name.return_value = None
     client.collections.get.return_value = col
 
     with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):

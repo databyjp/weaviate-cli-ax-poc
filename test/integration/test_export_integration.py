@@ -1,10 +1,12 @@
+import asyncio
+
 import click
 import pytest
 import weaviate
 
 from weaviate_cli.managers.collection_manager import CollectionManager
 from weaviate_cli.managers.config_manager import ConfigManager
-from weaviate_cli.managers.export_manager import ExportManager
+from weaviate_cli.managers.export_manager import ExportManager, wait_for_export
 
 
 @pytest.fixture
@@ -34,6 +36,14 @@ def export_collection(collection_manager, create_temp_collection):
     return name
 
 
+def _wait_for_s3_export(export_id: str) -> dict:
+    return asyncio.run(
+        wait_for_export(
+            ConfigManager().get_async_client(), export_id, "s3", seconds=120
+        )
+    )
+
+
 def test_create_export_and_get_status(export_manager: ExportManager, export_collection):
     """Test creating an export and getting its status."""
     created = export_manager.create_export(
@@ -41,16 +51,10 @@ def test_create_export_and_get_status(export_manager: ExportManager, export_coll
         backend="s3",
         file_format="parquet",
         include=[export_collection],
-        wait=True,
     )
 
     assert created["export_id"] == "integration-test-export"
-    assert created["status"] == "SUCCESS"
-
-    data = export_manager.get_export_status(
-        export_id="integration-test-export",
-        backend="s3",
-    )
+    data = _wait_for_s3_export(created["export_id"])
 
     assert data["export_id"] == "integration-test-export"
     assert data["status"] == "SUCCESS"
@@ -65,8 +69,8 @@ def test_create_export_json_output(export_manager: ExportManager, export_collect
         include=[export_collection],
         backend="s3",
         file_format="parquet",
-        wait=True,
     )
+    data = _wait_for_s3_export(data["export_id"])
 
     assert data["status"] == "SUCCESS"
     assert data["export_id"] == "integration-json-export"
@@ -90,8 +94,8 @@ def test_create_export_with_exclude(
         backend="s3",
         file_format="parquet",
         exclude=[second_collection],
-        wait=True,
     )
+    data = _wait_for_s3_export(data["export_id"])
     assert data["status"] == "SUCCESS"
     assert second_collection not in data["collections"]
     assert export_collection in data["collections"]
@@ -105,7 +109,6 @@ def test_cancel_export(export_manager: ExportManager, export_collection):
         backend="s3",
         include=[export_collection],
         file_format="parquet",
-        wait=False,
     )
 
     # Try to cancel — may succeed or fail depending on timing. Only tolerate

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from collections.abc import Mapping
@@ -28,6 +29,15 @@ _LOOKALIKE_ENV_KEYS: frozenset[str] = frozenset(
         "WCS_API_KEY",
     }
 )
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def connection_options(root_params: Mapping[str, Any]) -> dict[str, Any]:
@@ -123,8 +133,9 @@ class ConfigManager:
       5. Default config file (~/.config/weaviate/config.json)
       6. Default localhost (localhost:8080, gRPC 50051)
 
-    Changing the REST origin discards inherited authentication and headers.
-    Supply the new origin's key alongside its URL or at a higher precedence.
+    Changing the REST origin or gRPC peer discards inherited authentication and
+    headers. Supply the new pair's key alongside its endpoints or at higher
+    precedence. Credential-bearing non-loopback transports require TLS.
     """
 
     default_file_path: str = ".config/weaviate/"
@@ -151,6 +162,21 @@ class ConfigManager:
         self.config_file_loaded: bool = False
         self.source: str = "default_localhost"
         self.config: dict[str, Any] = {}
+
+        for option, value in (
+            ("url", url),
+            ("grpc-url", grpc_url),
+            ("api-key", api_key),
+            ("config-file", config_file),
+            ("env-file", env_file),
+            ("user", user),
+        ):
+            if value is not None and not value.strip():
+                raise CLIError(
+                    "BLANK_CONNECTION_OPTION",
+                    f"--{option} cannot be blank.",
+                    exit_code=ExitCode.USAGE,
+                )
 
         if config_file:
             if not os.path.isfile(config_file):
@@ -219,8 +245,7 @@ class ConfigManager:
             self._apply_url_override(env_url)
             self.source = env_source
         if env_grpc_url:
-            self.config["grpc_host"] = env_grpc_url
-            self.config.pop("grpc_port", None)
+            self._apply_grpc_override(env_grpc_url)
             if self.source == "default_localhost":
                 self.source = env_source
         if env_api_key:
@@ -229,21 +254,31 @@ class ConfigManager:
                 self.source = env_source
 
         # Overlay explicit CLI flags (highest precedence).
-        if url and url.strip():
+        if url:
             self._apply_url_override(url.strip())
             self.source = "flag"
-        if grpc_url and grpc_url.strip():
-            self.config["grpc_host"] = grpc_url.strip()
-            self.config.pop("grpc_port", None)
+        if grpc_url:
+            self._apply_grpc_override(grpc_url.strip())
             if self.source != "flag":
                 self.source = "flag"
-        if api_key and api_key.strip():
+        if api_key:
             self.config["auth"] = {"type": "api_key", "api_key": api_key.strip()}
             if self.source != "flag":
                 self.source = "flag"
 
         self._rest = self._parse_rest()
-        self._grpc = self._resolve_grpc_details()
+        self._grpc = self._resolve_grpc_details(self._rest)
+        if self.get_api_key() or self.config.get("headers"):
+            for host, secure in (
+                (self._rest.host, self._rest.secure),
+                (self._grpc["host"], self._grpc["secure"]),
+            ):
+                if not secure and not _is_loopback(host):
+                    raise CLIError(
+                        "INSECURE_CREDENTIAL_TRANSPORT",
+                        "Credentials require TLS on both REST and gRPC endpoints outside loopback.",
+                        exit_code=ExitCode.USAGE,
+                    )
 
     def _load_json_config(self, path: str | Path) -> dict[str, Any]:
         with open(path, "r", encoding="utf-8") as config_data:
@@ -285,12 +320,32 @@ class ConfigManager:
             same_origin = same_target = False
         self.config["host"] = raw_url.rstrip("/")
         self.config.pop("http_port", None)
-        if not same_origin:
+        # A path change also resets any explicitly configured gRPC peer below.
+        if not same_origin or (
+            not same_target
+            and ("grpc_host" in self.config or "grpc_port" in self.config)
+        ):
             self.config.pop("auth", None)
             self.config.pop("headers", None)
         if not same_target:
             self.config.pop("grpc_host", None)
             self.config.pop("grpc_port", None)
+
+    def _apply_grpc_override(self, raw_url: str) -> None:
+        # Later layers can supply fresh auth for the new peer, just as for REST.
+        try:
+            previous = self._resolve_grpc_details(self._parse_rest())
+        except CLIError:
+            previous = None
+        self.config["grpc_host"] = raw_url
+        self.config.pop("grpc_port", None)
+        try:
+            current = self._resolve_grpc_details(self._parse_rest())
+        except CLIError:
+            current = None  # A higher-precedence endpoint may still replace this one.
+        if previous is None or previous != current:
+            self.config.pop("auth", None)
+            self.config.pop("headers", None)
 
     @property
     def target_description(self) -> str:
@@ -319,9 +374,8 @@ class ConfigManager:
             return str(val) if val else None
         return None
 
-    def _resolve_grpc_details(self) -> dict[str, Any]:
+    def _resolve_grpc_details(self, rest: Endpoint) -> dict[str, Any]:
         """Resolve effective gRPC host, port, and TLS mode without network calls."""
-        rest = self._rest
         grpc_host = self.config.get("grpc_host")
         configured_port = self.config.get("grpc_port")
         if grpc_host is None:

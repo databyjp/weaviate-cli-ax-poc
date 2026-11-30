@@ -136,7 +136,7 @@ def test_create_export_text_output(
     )
 
     assert "my-export" in stdout
-    assert "created successfully" in stdout
+    assert "filesystem: STARTED" in stdout
 
 
 def test_create_export_json_output(
@@ -214,10 +214,10 @@ def test_create_export_passes_none_collections_when_not_specified(
     assert "path" not in call_kwargs
 
 
-def test_create_export_with_wait(
+def test_create_export_does_not_wait(
     export_manager: ExportManager, mock_client_with_export: MagicMock
 ) -> None:
-    """create_export passes wait_for_completion=True."""
+    """Submission never delegates to the SDK wait loop."""
     mock_client_with_export.export.create.return_value.status = MagicMock(
         value="SUCCESS"
     )
@@ -225,17 +225,15 @@ def test_create_export_with_wait(
         export_id="my-export",
         backend="filesystem",
         file_format="parquet",
-        wait=True,
     )
 
     call_kwargs = mock_client_with_export.export.create.call_args.kwargs
-    assert call_kwargs["wait_for_completion"] is True
+    assert call_kwargs["wait_for_completion"] is False
 
 
-def test_create_export_with_wait_raises_on_non_success(
+def test_create_export_reports_immediately_failed_submission(
     export_manager: ExportManager, mock_client_with_export: MagicMock
 ) -> None:
-    """create_export with wait=True raises when the export finishes non-SUCCESS."""
     mock_client_with_export.export.create.return_value.status = MagicMock(
         value="FAILED"
     )
@@ -245,7 +243,6 @@ def test_create_export_with_wait_raises_on_non_success(
             export_id="my-export",
             backend="filesystem",
             file_format="parquet",
-            wait=True,
         )
 
     assert "FAILED" in str(exc_info.value)

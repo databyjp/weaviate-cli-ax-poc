@@ -134,34 +134,28 @@ def test_create_backup_no_wait_json_output(
 
 
 # ---------------------------------------------------------------------------
-# create_backup — with wait
+# Immediate terminal results on submission
 # ---------------------------------------------------------------------------
 
 
-def test_create_backup_with_wait_success(
+def test_create_backup_immediate_success(
     mock_client_with_backup: MagicMock, cli_stdout
 ) -> None:
-    """
-    create_backup with wait=True and result.status.value == "SUCCESS" emits success message.
-    """
     mock_client_with_backup.backup.create.return_value = MagicMock(
         status=MagicMock(value="SUCCESS")
     )
 
     stdout = cli_stdout(
-        mock_client_with_backup, "--no-json backup create my-backup --backend s3 --wait"
+        mock_client_with_backup, "--no-json backup create my-backup --backend s3"
     )
 
     assert "my-backup" in stdout
     assert "created successfully" in stdout
 
 
-@pytest.mark.parametrize(
-    "wait,status",
-    [(True, "FAILED"), (True, "TRANSFERRING"), (False, "FAILED"), (False, "CANCELED")],
-)
+@pytest.mark.parametrize("status", ["FAILED", "CANCELED"])
 def test_create_backup_rejects_unsuccessful_job(
-    backup_manager: BackupManager, mock_client_with_backup: MagicMock, wait, status
+    backup_manager: BackupManager, mock_client_with_backup: MagicMock, status
 ) -> None:
     mock_client_with_backup.backup.create.return_value = MagicMock(
         backup_id="my-backup", status=MagicMock(value=status)
@@ -171,7 +165,6 @@ def test_create_backup_rejects_unsuccessful_job(
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
-            wait=wait,
         )
 
     assert "my-backup" in str(exc_info.value)
@@ -214,7 +207,6 @@ def test_create_backup_passes_correct_args_with_exclude(
         backup_id="my-backup",
         backend="s3",
         exclude=["CollectionX", "CollectionY"],
-        wait=False,
     )
 
     call_kwargs = mock_client_with_backup.backup.create.call_args.kwargs
@@ -279,35 +271,29 @@ def test_restore_backup_no_wait_json_output(
 
 
 # ---------------------------------------------------------------------------
-# restore_backup — with wait
+# Immediate terminal results on restore submission
 # ---------------------------------------------------------------------------
 
 
-def test_restore_backup_with_wait_success(
+def test_restore_backup_immediate_success(
     mock_client_with_backup: MagicMock, cli_stdout
 ) -> None:
-    """
-    restore_backup with wait=True and SUCCESS status emits success message.
-    """
     mock_client_with_backup.backup.restore.return_value = MagicMock(
         status=MagicMock(value="SUCCESS")
     )
 
     stdout = cli_stdout(
         mock_client_with_backup,
-        "--no-json backup restore my-backup --backend s3 --wait --yes",
+        "--no-json backup restore my-backup --backend s3 --yes",
     )
 
     assert "my-backup" in stdout
     assert "restored successfully" in stdout
 
 
-def test_restore_backup_with_wait_non_success_raises(
+def test_restore_backup_immediate_failure(
     backup_manager: BackupManager, mock_client_with_backup: MagicMock
 ) -> None:
-    """
-    restore_backup with wait=True and non-SUCCESS status raises an exception.
-    """
     mock_client_with_backup.backup.restore.return_value = MagicMock(
         backup_id="my-backup", status=MagicMock(value="FAILED")
     )
@@ -316,7 +302,6 @@ def test_restore_backup_with_wait_non_success_raises(
         backup_manager.restore_backup(
             backup_id="my-backup",
             backend="s3",
-            wait=True,
         )
 
     assert "my-backup" in str(exc_info.value)
@@ -343,7 +328,10 @@ def test_backup_get_routes_and_renders_status(
     backup = mock_client_with_backup.backup
     lookup = getattr(backup, expected_method)
     lookup.return_value = MagicMock(
-        backup_id="my-backup", path="/snapshots/latest", status="SUCCESS"
+        backup_id="my-backup",
+        path="/snapshots/latest",
+        status=MagicMock(value="SUCCESS"),
+        error=None,
     )
 
     stdout = cli_stdout(

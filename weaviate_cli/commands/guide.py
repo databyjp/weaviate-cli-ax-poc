@@ -163,6 +163,24 @@ def render_guide_markdown(
                 "- **`wcloud` binary resolution:** `WEAVIATE_WCLOUD_PATH` > `$PATH` > `~/.cache/weaviate-cli/bin/wcloud`. No silent auto-downloads in non-TTY mode; pass `--install-wcloud` or run `weaviate-cli cloud install-wcloud` for SHA-256 verified install.",
                 "",
             ]
+        elif topic in {"backup", "export"}:
+            lookup = (
+                f"weaviate-cli {topic} get <id> --backend <backend> --wait-seconds 60"
+            )
+            extra_notes = [
+                "## Check an existing job",
+                f"- Run `{lookup}` with the original job ID and backend. Omit `--wait-seconds` to check once.",
+            ]
+            if topic == "backup":
+                extra_notes.append(
+                    "- For a restore, add `--restore`. Repeat any `--bucket` and `--path` used at submission so the lookup uses the original storage location."
+                )
+            extra_notes.extend(
+                [
+                    "- `WAIT_TIMEOUT` means the CLI did not observe completion, not that the job failed. Repeat the same `get` command; do not resubmit the job.",
+                    "",
+                ]
+            )
         elif topic == "mcp":
             extra_notes = [
                 "## Native Weaviate MCP (`/v1/mcp`)",
