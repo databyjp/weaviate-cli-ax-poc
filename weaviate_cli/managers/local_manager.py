@@ -8,7 +8,8 @@ import re
 import socket
 import subprocess
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -790,11 +791,8 @@ class LocalManager:
                 )
             resolved_compose = str(path.resolve())
 
-        self._docker_host = self._local_docker_host()
-        try:
-            return self._start_on_local_host(vectorizer, resolved_compose)
-        finally:
-            self._docker_host = None
+        with self._owned_mutation_targets("start") as (containers, _, _):
+            return self._start_on_local_host(vectorizer, resolved_compose, containers)
 
     def _local_docker_host(self) -> str:
         # Docker gives an explicit context precedence over DOCKER_HOST. Resolve
@@ -828,10 +826,11 @@ class LocalManager:
         return host
 
     def _start_on_local_host(
-        self, vectorizer: VectorizerMode, resolved_compose: str | None
+        self,
+        vectorizer: VectorizerMode,
+        resolved_compose: str | None,
+        existing: list[dict[str, Any]],
     ) -> dict[str, Any]:
-        self._ensure_docker_ready(require_compose=True)
-        existing, _, _ = self._owned_project_resources()
         action = "created"
 
         if existing:
@@ -889,7 +888,7 @@ class LocalManager:
                 if requested_mode == "default":
                     # Running siblings may already own the published ports. Docker
                     # checks for conflicts when binding the stopped services.
-                    stopped = [c["name"] for c in existing if not c["running"]]
+                    stopped = [c["id"] for c in existing if not c["running"]]
                     started = self._run_docker(["docker", "start", *stopped])
                     if started.returncode != 0:
                         self._raise_compose_or_port_error(started)
@@ -1000,8 +999,10 @@ class LocalManager:
 
     def stop(self) -> dict[str, Any]:
         """Stop managed local containers while preserving persistent volumes."""
-        self._ensure_docker_ready(require_compose=False)
-        containers = self._inspect_project_containers()
+        with self._owned_mutation_targets("stop") as (containers, _, _):
+            return self._stop_containers(containers)
+
+    def _stop_containers(self, containers: list[dict[str, Any]]) -> dict[str, Any]:
         if not containers:
             raise CLIError(
                 code="LOCAL_NOT_FOUND",
@@ -1022,7 +1023,7 @@ class LocalManager:
                 "stopped_services": [],
             }
 
-        res = self._run_docker(["docker", "stop", *(c["name"] for c in running)])
+        res = self._run_docker(["docker", "stop", *(c["id"] for c in running)])
         if res.returncode != 0:
             raise CLIError(
                 code="DOCKER_ERROR",
@@ -1088,13 +1089,32 @@ class LocalManager:
                 hint="Inspect the project manually. Unmarked legacy and unrelated resources are not adopted; clean them up manually if appropriate.",
             )
 
-    def _owned_project_resources(
-        self,
-    ) -> tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]:
-        containers = self._inspect_project_containers()
-        for item in containers:
-            self._require_owner("container", item["name"], item["labels"])
-        return containers, self._owned_storage("network"), self._owned_storage("volume")
+    @contextmanager
+    def _owned_mutation_targets(
+        self, operation: Literal["start", "stop", "destroy"]
+    ) -> Iterator[tuple[list[dict[str, Any]], dict[str, str], dict[str, str]]]:
+        """Verify all targets before mutation and keep the inspected daemon pinned until completion."""
+        self._docker_host = self._local_docker_host()
+        try:
+            self._ensure_docker_ready(require_compose=operation == "start")
+            containers = self._inspect_project_containers()
+            for item in containers:
+                self._require_owner("container", item["name"], item["labels"])
+                if not re.fullmatch(r"[a-f0-9]{64}", item["id"]):
+                    raise CLIError(
+                        "DOCKER_ERROR",
+                        "Inspection did not return full container IDs; no resources were modified.",
+                    )
+            if operation == "stop":
+                yield containers, {}, {}
+            else:
+                yield (
+                    containers,
+                    self._owned_storage("network"),
+                    self._owned_storage("volume"),
+                )
+        finally:
+            self._docker_host = None
 
     def _owned_storage(self, kind: Literal["network", "volume"]) -> dict[str, str]:
         """Map verified network IDs or volume names to names for the removal receipt."""
@@ -1146,16 +1166,15 @@ class LocalManager:
 
     def destroy(self) -> dict[str, Any]:
         """Remove the owned project, refusing all removal if any ownership check fails."""
-        self._docker_host = self._local_docker_host()
-        try:
-            return self._destroy_on_local_host()
-        finally:
-            self._docker_host = None
+        with self._owned_mutation_targets("destroy") as targets:
+            return self._destroy_on_local_host(*targets)
 
-    def _destroy_on_local_host(self) -> dict[str, Any]:
-        self._ensure_docker_ready(require_compose=False)
-        containers, networks, volumes = self._owned_project_resources()
-
+    def _destroy_on_local_host(
+        self,
+        containers: list[dict[str, Any]],
+        networks: dict[str, str],
+        volumes: dict[str, str],
+    ) -> dict[str, Any]:
         if not containers and not networks and not volumes:
             warnings: list[str] = []
             unmanaged = self._find_unmanaged_containers_on_port(DEFAULT_HTTP_PORT)
@@ -1178,11 +1197,6 @@ class LocalManager:
         if containers:
             cnames = [c["name"] for c in containers]
             ids = [c["id"] for c in containers]
-            if not all(re.fullmatch(r"[a-f0-9]{64}", cid) for cid in ids):
-                raise CLIError(
-                    "DOCKER_ERROR",
-                    "Inspection did not return full container IDs; no resources removed.",
-                )
             rm_res = self._run_docker(["docker", "rm", "-f", *ids])
             if rm_res.returncode != 0:
                 raise CLIError(

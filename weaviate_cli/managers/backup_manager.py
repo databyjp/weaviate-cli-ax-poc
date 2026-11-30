@@ -40,13 +40,6 @@ COMPRESSION_LEVEL_MAP: dict[str, BackupCompressionLevel] = {
 }
 
 
-def _split_csv(value: str | None) -> list[str] | None:
-    if not value:
-        return None
-    parts = [item.strip() for item in value.split(",") if item.strip()]
-    return parts or None
-
-
 def _normalize_rbac_restore(
     value: str | None, *, flag_name: str
 ) -> Literal["noRestore", "all"] | None:
@@ -154,15 +147,15 @@ class BackupManager:
         self,
         backup_id: str | None = CreateBackupDefaults.backup_id,
         backend: str = CreateBackupDefaults.backend,
-        include: str | None = CreateBackupDefaults.include,
-        exclude: str | None = CreateBackupDefaults.exclude,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
         wait: bool = CreateBackupDefaults.wait,
         cpu_for_backup: int = CreateBackupDefaults.cpu_for_backup,
         compression_level: str | None = CreateBackupDefaults.compression_level,
         bucket: str | None = CreateBackupDefaults.bucket,
         path: str | None = CreateBackupDefaults.path,
-        include_roles: str | None = CreateBackupDefaults.include_roles,
-        include_users: str | None = CreateBackupDefaults.include_users,
+        include_roles: list[str] | None = None,
+        include_users: list[str] | None = None,
         incremental_base_backup_id: (
             str | None
         ) = CreateBackupDefaults.incremental_base_backup_id,
@@ -174,18 +167,16 @@ class BackupManager:
                 exit_code=ExitCode.USAGE,
             )
         version = semver.Version.parse(self.client.get_meta()["version"])
-        if include:
-            for collection in include.split(","):
-                if not self.client.collections.exists(collection):
-                    raise Exception(
-                        f"Collection '{collection}' does not exist in Weaviate. Cannot include in backup."
-                    )
-        if exclude:
-            for collection in exclude.split(","):
-                if not self.client.collections.exists(collection):
-                    raise Exception(
-                        f"Collection '{collection}' does not exist in Weaviate. Cannot exclude from backup."
-                    )
+        for collection in include or ():
+            if not self.client.collections.exists(collection):
+                raise Exception(
+                    f"Collection '{collection}' does not exist in Weaviate. Cannot include in backup."
+                )
+        for collection in exclude or ():
+            if not self.client.collections.exists(collection):
+                raise Exception(
+                    f"Collection '{collection}' does not exist in Weaviate. Cannot exclude from backup."
+                )
 
         resolved_compression = _resolve_compression_level(compression_level)
         backup_location = _build_backup_location(backend, bucket, path)
@@ -203,19 +194,17 @@ class BackupManager:
             "backup_id": backup_id,
             "backend": BackupStorage(backend.lower()),
             "incremental_base_backup_id": incremental_base_backup_id,
-            "include_collections": _split_csv(include),
-            "exclude_collections": _split_csv(exclude),
+            "include_collections": include,
+            "exclude_collections": exclude,
             "wait_for_completion": wait,
             "config": config,
         }
         if backup_location is not None:
             create_kwargs["backup_location"] = backup_location
-        parsed_roles = _split_csv(include_roles)
-        if parsed_roles is not None:
-            create_kwargs["include_roles"] = parsed_roles
-        parsed_users = _split_csv(include_users)
-        if parsed_users is not None:
-            create_kwargs["include_users"] = parsed_users
+        if include_roles is not None:
+            create_kwargs["include_roles"] = include_roles
+        if include_users is not None:
+            create_kwargs["include_users"] = include_users
 
         result = self.client.backup.create(**create_kwargs)
 
@@ -228,8 +217,8 @@ class BackupManager:
         self,
         backup_id: str | None = RestoreBackupDefaults.backup_id,
         backend: str = RestoreBackupDefaults.backend,
-        include: str | None = RestoreBackupDefaults.include,
-        exclude: str | None = RestoreBackupDefaults.exclude,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
         wait: bool = RestoreBackupDefaults.wait,
         override_alias: bool = RestoreBackupDefaults.override_alias,
         roles_restore: str | None = RestoreBackupDefaults.roles_restore,
@@ -252,8 +241,8 @@ class BackupManager:
         restore_kwargs: dict[str, Any] = {
             "backup_id": backup_id,
             "backend": BackupStorage(backend.lower()),
-            "include_collections": _split_csv(include),
-            "exclude_collections": _split_csv(exclude),
+            "include_collections": include,
+            "exclude_collections": exclude,
             "overwrite_alias": override_alias,
             "wait_for_completion": wait,
         }

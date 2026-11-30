@@ -285,7 +285,11 @@ def local_status(ctx: click.Context, show_env: bool, json_output: bool | None) -
 )
 @click.pass_context
 def local_stop(ctx: click.Context, json_output: bool | None) -> None:
-    """Stop the managed local Weaviate cluster while preserving its data volume."""
+    """Stop the managed local Weaviate cluster while preserving its data volume.
+
+    Requires a local Docker endpoint. If any project container lacks the CLI's
+    ownership label, no containers are stopped.
+    """
     runtime = get_runtime(ctx, json_override=json_output)
     command = "local stop"
     try:

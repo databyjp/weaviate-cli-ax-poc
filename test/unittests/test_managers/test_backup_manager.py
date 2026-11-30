@@ -1,5 +1,5 @@
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -56,7 +56,7 @@ def test_create_backup_include_collection_not_found(
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
-            include="NonExistentCollection",
+            include=["NonExistentCollection"],
         )
 
     assert "NonExistentCollection" in str(exc_info.value)
@@ -76,7 +76,7 @@ def test_create_backup_include_one_collection_missing_among_multiple(
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
-            include="ExistingCollection,MissingCollection",
+            include=["ExistingCollection", "MissingCollection"],
         )
 
     assert "MissingCollection" in str(exc_info.value)
@@ -95,7 +95,7 @@ def test_create_backup_exclude_collection_not_found(
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
-            exclude="NonExistentCollection",
+            exclude=["NonExistentCollection"],
         )
 
     assert "NonExistentCollection" in str(exc_info.value)
@@ -187,17 +187,16 @@ def test_create_backup_with_wait_non_success_raises(
 
 
 def test_create_backup_passes_correct_args_with_include(
-    backup_manager: BackupManager, mock_client_with_backup: MagicMock
+    cli_stdout, mock_client_with_backup: MagicMock
 ) -> None:
-    """
-    create_backup passes include_collections as a split list to client.backup.create.
-    """
-    backup_manager.create_backup(
-        backup_id="my-backup",
-        backend="gcs",
-        include="CollectionA,CollectionB",
-        wait=False,
+    cli_stdout(
+        mock_client_with_backup,
+        "backup create my-backup --backend gcs --include 'CollectionA, CollectionB'",
     )
+    assert mock_client_with_backup.collections.exists.call_args_list == [
+        call("CollectionA"),
+        call("CollectionB"),
+    ]
 
     mock_client_with_backup.backup.create.assert_called_once()
     call_kwargs = mock_client_with_backup.backup.create.call_args.kwargs
@@ -212,18 +211,31 @@ def test_create_backup_passes_correct_args_with_exclude(
     backup_manager: BackupManager, mock_client_with_backup: MagicMock
 ) -> None:
     """
-    create_backup passes exclude_collections as a split list and include_collections=None.
+    Excluding collections leaves include_collections unset.
     """
     backup_manager.create_backup(
         backup_id="my-backup",
         backend="s3",
-        exclude="CollectionX,CollectionY",
+        exclude=["CollectionX", "CollectionY"],
         wait=False,
     )
 
     call_kwargs = mock_client_with_backup.backup.create.call_args.kwargs
     assert call_kwargs["include_collections"] is None
     assert call_kwargs["exclude_collections"] == ["CollectionX", "CollectionY"]
+
+
+def test_restore_passes_normalized_names_without_requiring_existing_collections(
+    cli_stdout, mock_client_with_backup
+):
+    cli_stdout(
+        mock_client_with_backup,
+        "backup restore my-backup --yes --exclude 'CollectionA, CollectionB'",
+    )
+    mock_client_with_backup.collections.exists.assert_not_called()
+    args = mock_client_with_backup.backup.restore.call_args.kwargs
+    assert args["exclude_collections"] == ["CollectionA", "CollectionB"]
+    assert args["include_collections"] is None
 
 
 def test_create_backup_passes_none_collections_when_not_specified(
@@ -590,8 +602,8 @@ def test_create_backup_compression_location_and_rbac(
         compression_level="zstd-default",
         bucket="my-container",
         path="prod/2026",
-        include_roles="Admin,Reader",
-        include_users="alice,bob",
+        include_roles=["Admin", "Reader"],
+        include_users=["alice", "bob"],
     )
 
     kwargs = mock_client_with_backup.backup.create.call_args.kwargs

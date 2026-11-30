@@ -102,12 +102,12 @@ def test_revoke_permission_error(role_manager, mock_client):
 
 
 # ---------------------------------------------------------------------------
-# role_to_dict & print_role
+# Role projection and CLI rendering
 # ---------------------------------------------------------------------------
 
 
-def test_role_to_dict_and_print_role_include_mcp_groups_replicate_tenant_data(
-    role_manager, capsys
+def test_role_projection_and_cli_include_mcp_groups_replicate_tenant_data(
+    mock_client, cli_stdout
 ):
     from weaviate.rbac.models import (
         BackupsAction,
@@ -192,15 +192,22 @@ def test_role_to_dict_and_print_role_include_mcp_groups_replicate_tenant_data(
         }
     ]
 
-    role_manager.print_role(role)
-    out = capsys.readouterr().out
+    mock_client.roles.get.return_value = role
+    mock_client.roles.list_all.return_value = {role.name: role}
+    out = cli_stdout(mock_client, "role get mcp-ops --no-json")
+    assert cli_stdout(mock_client, "role list --no-json") == out
     assert "Role: mcp-ops" in out
     assert "Tenant: tenant-a" in out
     assert "Shard: shard-1" in out
     assert "MCP Permissions:" in out
     assert "create_mcp, read_mcp, update_mcp" in out
     assert "Groups Permissions:" in out
-    assert "Group: engineering (oidc)" in out
+    assert (
+        "Group: engineering (oidc), Action: assign_and_revoke_groups, read_groups"
+        in out
+    )
+    mock_client.roles.list_all.return_value = {}
+    assert cli_stdout(mock_client, "role list --no-json") == "No roles found.\n"
 
 
 def test_role_check_permission_manager_and_cli(role_manager, mock_client):

@@ -26,6 +26,53 @@ if TYPE_CHECKING:
     from weaviate.rbac.models import Role
 
 
+_PERMISSION_TEXT = {
+    "cluster": ("Cluster Actions", "{actions}"),
+    "nodes": (
+        "Nodes Permissions",
+        "Verbosity: {verbosity}, Collection: {collection}, Action: {actions}",
+    ),
+    "backups": ("Backups Permissions", "Collection: {collection}, Action: {actions}"),
+    "roles": ("Roles Permissions", "Role: {role}, Action: {actions}, Scope: {scope}"),
+    "users": ("Users Permissions", "User: {users}, Action: {actions}"),
+    "collections": (
+        "Collections (schema) Permissions",
+        "Collection: {collection}, Action: {actions}",
+    ),
+    "tenants": (
+        "Tenants Permissions",
+        "Collection: {collection}, Tenant: {tenant}, Action: {actions}",
+    ),
+    "data": (
+        "Data Permissions",
+        "Collection: {collection}, Tenant: {tenant}, Action: {actions}",
+    ),
+    "replicate": (
+        "Replicate Permissions",
+        "Collection: {collection}, Shard: {shard}, Action: {actions}",
+    ),
+    "aliases": (
+        "Aliases Permissions",
+        "Collection: {collection}, Alias: {alias}, Action: {actions}",
+    ),
+    "mcp": ("MCP Permissions", "Action: {actions}"),
+    "groups": (
+        "Groups Permissions",
+        "Group: {group} ({group_type}), Action: {actions}",
+    ),
+}
+
+
+def _render_role(role: dict) -> None:
+    click.echo(f"\n{'-' * 50}\nRole: {role['name']}")
+    for family, permissions in role["permissions"].items():
+        heading, row = _PERMISSION_TEXT[family]
+        click.echo(f"\n{heading}:")
+        for permission in permissions:
+            fields = {**permission, "actions": ", ".join(permission["actions"])}
+            click.echo("  - " + row.format_map(fields))
+
+
 @click.group("role", cls=AXGroup)
 def role_group() -> None:
     """Manage RBAC roles and permissions in Weaviate."""
@@ -145,11 +192,11 @@ def list_roles_cli(
         roles_data = [RoleManager.role_to_dict(role) for role in roles]
 
         def _render_text() -> None:
-            if not roles:
+            if not roles_data:
                 click.echo("No roles found.")
                 return
-            for role in roles:
-                role_man.print_role(role)
+            for role_data in roles_data:
+                _render_role(role_data)
 
         emit_success(
             runtime,
@@ -191,11 +238,12 @@ def get_role_cli(ctx: click.Context, role_name: str, json_output: bool | None) -
                 exit_code=ExitCode.NOT_FOUND,
                 hint="Run 'weaviate-cli role list' to see existing roles.",
             )
+        role_data = RoleManager.role_to_dict(role)
         emit_success(
             runtime,
-            RoleManager.role_to_dict(role),
+            role_data,
             command=command,
-            text_renderer=lambda: role_man.print_role(role),
+            text_renderer=lambda: _render_role(role_data),
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
