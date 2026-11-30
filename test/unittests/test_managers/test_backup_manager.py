@@ -12,7 +12,7 @@ def mock_client_with_backup(mock_client: MagicMock) -> MagicMock:
     Configures mock_client with sensible defaults for BackupManager tests.
     - get_meta returns a version > 1.25.0 so BackupConfigCreate is used.
     - collections.exists returns True by default.
-    - backup.create returns a SUCCESS result by default.
+    - backup.create and backup.restore acknowledge submission by default.
 
     Collections and backup are assigned as plain MagicMocks (not spec-constrained)
     so that attribute access like .exists and .create is freely allowed.
@@ -24,8 +24,8 @@ def mock_client_with_backup(mock_client: MagicMock) -> MagicMock:
     mock_client.collections = mock_collections
 
     mock_backup = MagicMock()
-    mock_backup.create.return_value = MagicMock(status=MagicMock(value="SUCCESS"))
-    mock_backup.restore.return_value = MagicMock(status=MagicMock(value="SUCCESS"))
+    mock_backup.create.return_value = MagicMock(status=MagicMock(value="STARTED"))
+    mock_backup.restore.return_value = MagicMock(status=MagicMock(value="STARTED"))
     mock_client.backup = mock_backup
 
     return mock_client
@@ -111,30 +111,26 @@ def test_create_backup_exclude_collection_not_found(
 def test_create_backup_no_wait_text_output(
     mock_client_with_backup: MagicMock, cli_stdout
 ) -> None:
-    """
-    create_backup without wait emits text success message and does not check result status.
-    """
+    """A submitted backup is not a completed backup."""
     stdout = cli_stdout(
         mock_client_with_backup, "--no-json backup create my-backup --backend s3"
     )
 
     assert "my-backup" in stdout
-    assert "created successfully" in stdout
+    assert "Submitted backup create" in stdout and "STARTED" in stdout
 
 
 def test_create_backup_no_wait_json_output(
     mock_client_with_backup: MagicMock, cli_stdout
 ) -> None:
-    """
-    create_backup without wait and json_output=True emits JSON with status=success.
-    """
+    """Return the job state without claiming completion."""
     stdout = cli_stdout(
         mock_client_with_backup, "--json backup create my-backup --backend s3"
     )
 
     data = json.loads(stdout)["data"]
-    assert data["status"] == "success"
-    assert "my-backup" in data["message"]
+    assert data["status"] == "submitted" and data["job_status"] == "STARTED"
+    assert data["backup_id"] == "my-backup"
 
 
 # ---------------------------------------------------------------------------
@@ -160,25 +156,26 @@ def test_create_backup_with_wait_success(
     assert "created successfully" in stdout
 
 
-def test_create_backup_with_wait_non_success_raises(
-    backup_manager: BackupManager, mock_client_with_backup: MagicMock
+@pytest.mark.parametrize(
+    "wait,status",
+    [(True, "FAILED"), (True, "TRANSFERRING"), (False, "FAILED"), (False, "CANCELED")],
+)
+def test_create_backup_rejects_unsuccessful_job(
+    backup_manager: BackupManager, mock_client_with_backup: MagicMock, wait, status
 ) -> None:
-    """
-    create_backup with wait=True and result.status.value != "SUCCESS" raises an exception.
-    """
     mock_client_with_backup.backup.create.return_value = MagicMock(
-        status=MagicMock(value="FAILED")
+        backup_id="my-backup", status=MagicMock(value=status)
     )
 
     with pytest.raises(Exception) as exc_info:
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
-            wait=True,
+            wait=wait,
         )
 
     assert "my-backup" in str(exc_info.value)
-    assert "FAILED" in str(exc_info.value)
+    assert status in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -259,30 +256,26 @@ def test_create_backup_passes_none_collections_when_not_specified(
 def test_restore_backup_no_wait_text_output(
     mock_client_with_backup: MagicMock, cli_stdout
 ) -> None:
-    """
-    restore_backup without wait emits text success message.
-    """
+    """A submitted restore is not a completed restore."""
     stdout = cli_stdout(
         mock_client_with_backup, "--no-json backup restore my-backup --backend s3 --yes"
     )
 
     assert "my-backup" in stdout
-    assert "restored successfully" in stdout
+    assert "Submitted backup restore" in stdout and "STARTED" in stdout
 
 
 def test_restore_backup_no_wait_json_output(
     mock_client_with_backup: MagicMock, cli_stdout
 ) -> None:
-    """
-    restore_backup without wait and json_output=True emits JSON with status=success.
-    """
+    """Return the restore job state without claiming completion."""
     stdout = cli_stdout(
         mock_client_with_backup, "--json backup restore my-backup --backend s3 --yes"
     )
 
     data = json.loads(stdout)["data"]
-    assert data["status"] == "success"
-    assert "my-backup" in data["message"]
+    assert data["status"] == "submitted" and data["job_status"] == "STARTED"
+    assert data["backup_id"] == "my-backup"
 
 
 # ---------------------------------------------------------------------------
@@ -316,7 +309,7 @@ def test_restore_backup_with_wait_non_success_raises(
     restore_backup with wait=True and non-SUCCESS status raises an exception.
     """
     mock_client_with_backup.backup.restore.return_value = MagicMock(
-        status=MagicMock(value="FAILED")
+        backup_id="my-backup", status=MagicMock(value="FAILED")
     )
 
     with pytest.raises(Exception) as exc_info:

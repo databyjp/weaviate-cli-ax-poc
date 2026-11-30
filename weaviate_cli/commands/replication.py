@@ -9,6 +9,7 @@ import click
 from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.runtime import (
+    CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
     emit_success,
@@ -73,7 +74,10 @@ def replication_group() -> None:
     "type_",
     default="MOVE",
     type=click.Choice(["COPY", "MOVE"]),
-    help="The type of replication to perform (default: 'MOVE').",
+    help="The type of replication to perform (default: 'MOVE', requires --yes).",
+)
+@click.option(
+    "--yes", "-y", is_flag=True, help="Confirm removing the source replica for MOVE."
 )
 @click.option(
     "--wait",
@@ -102,6 +106,7 @@ def create_replication_cli(
     source_node: str,
     target_node: str,
     type_: str,
+    yes: bool,
     wait: bool,
     timeout: float,
     json_output: bool | None,
@@ -111,6 +116,14 @@ def create_replication_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "replication create"
+    if type_ == "MOVE":
+        require_confirmation(
+            runtime,
+            yes=yes,
+            command=command,
+            message=f"Moving shard '{shard}' removes its replica on '{source_node}' and requires --yes.",
+            hint=CONFIRMATION_HINT,
+        )
     try:
         with sdk_client(ctx, runtime) as client:
             manager = ClusterManager(client)

@@ -61,8 +61,8 @@ def test_create_export_include_and_exclude_raises(
             export_id="test",
             backend="filesystem",
             file_format="parquet",
-            include="Movies",
-            exclude="Books",
+            include=["Movies"],
+            exclude=["Books"],
         )
 
     assert "include" in str(exc_info.value).lower()
@@ -164,14 +164,11 @@ def test_create_export_json_output(
 
 
 def test_create_export_passes_correct_args_with_include(
-    export_manager: ExportManager, mock_client_with_export: MagicMock
+    cli_stdout, mock_client_with_export: MagicMock
 ) -> None:
-    """create_export passes include_collections as a list."""
-    export_manager.create_export(
-        export_id="my-export",
-        backend="s3",
-        file_format="parquet",
-        include="Movies,Books",
+    cli_stdout(
+        mock_client_with_export,
+        "export create my-export --backend s3 --include 'Movies, Books'",
     )
 
     mock_client_with_export.export.create.assert_called_once()
@@ -189,7 +186,7 @@ def test_create_export_passes_correct_args_with_exclude(
         export_id="my-export",
         backend="filesystem",
         file_format="parquet",
-        exclude="Movies",
+        exclude=["Movies"],
     )
 
     call_kwargs = mock_client_with_export.export.create.call_args.kwargs

@@ -5,6 +5,18 @@ import re
 import click
 
 
+def resource_names(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> list[str] | None:
+    """Parse a comma-separated option without turning an explicit empty selector into no filter."""
+    if value is None:
+        return None
+    names = [name.strip() for name in value.split(",")]
+    if not all(names):
+        raise click.BadParameter("Each list item must name a resource.")
+    return names
+
+
 class Identifier(click.ParamType):
     """Validate the entire argument before client acquisition; never rewrite its value."""
 

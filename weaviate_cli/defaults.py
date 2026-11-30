@@ -29,7 +29,7 @@ PERMISSION_HELP_STRING = (
     "  - *_aliases:collection[,...][:alias[,...]]\n\n"
     "  - *_replicate:collection[,...][:shard[,...]]\n\n"
     "  - *_backups:collection[,...]\n\n"
-    "  - read_nodes:minimal|verbose[:collection[,...]]\n\n"
+    "  - read_nodes:minimal (cluster-wide) or read_nodes:verbose[:collection[,...]]\n\n"
     "  - *_mcp (no target subfield)\n\n"
     "Examples:\n\n"
     "  --permission crud_collections:Articles\n\n"

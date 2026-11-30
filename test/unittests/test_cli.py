@@ -19,7 +19,13 @@ def cli_runner():
     "action", ["create", "add-permission", "revoke-permission", "check-permission"]
 )
 @pytest.mark.parametrize(
-    "invalid", ["read_data:Books,", "read_collections_typo:Books", "_collections"]
+    "invalid",
+    [
+        "read_data:Books,",
+        "read_collections_typo:Books",
+        "_collections",
+        "read_nodes:minimal:Books",
+    ],
 )
 def test_invalid_permission_rejects_entire_batch(cli_runner, action, invalid):
     with patch("cli.ConfigManager") as config:

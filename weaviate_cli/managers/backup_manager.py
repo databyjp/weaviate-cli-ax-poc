@@ -110,6 +110,16 @@ def _build_backup_location(
     )
 
 
+def _job_status(result: BackupReturn, *, waited: bool) -> str:
+    status = result.status.value
+    if status in {"FAILED", "CANCELED"} or (waited and status != "SUCCESS"):
+        raise CLIError(
+            "BACKUP_JOB_UNSUCCESSFUL",
+            f"Backup '{result.backup_id}' returned status '{status}'.",
+        )
+    return status
+
+
 class BackupManager:
     def __init__(self, client: WeaviateClient) -> None:
         self.client: WeaviateClient = client
@@ -159,7 +169,8 @@ class BackupManager:
         incremental_base_backup_id: (
             str | None
         ) = CreateBackupDefaults.incremental_base_backup_id,
-    ) -> None:
+    ) -> str:
+        """Submit a backup and return its observed job status; waiting requires terminal success."""
         if not backup_id:
             raise CLIError(
                 code="MISSING_BACKUP_ID",
@@ -206,12 +217,7 @@ class BackupManager:
         if include_users is not None:
             create_kwargs["include_users"] = include_users
 
-        result = self.client.backup.create(**create_kwargs)
-
-        if wait and result and result.status.value != "SUCCESS":
-            raise Exception(
-                f"Backup '{backup_id}' failed with status '{result.status.value}'"
-            )
+        return _job_status(self.client.backup.create(**create_kwargs), waited=wait)
 
     def restore_backup(
         self,
@@ -226,7 +232,8 @@ class BackupManager:
         cpu_for_restore: int | None = RestoreBackupDefaults.cpu_for_restore,
         bucket: str | None = RestoreBackupDefaults.bucket,
         path: str | None = RestoreBackupDefaults.path,
-    ) -> None:
+    ) -> str:
+        """Submit a restore and return its observed job status; waiting requires terminal success."""
         if not backup_id:
             raise CLIError(
                 code="MISSING_BACKUP_ID",
@@ -257,12 +264,7 @@ class BackupManager:
         if backup_location is not None:
             restore_kwargs["backup_location"] = backup_location
 
-        result = self.client.backup.restore(**restore_kwargs)
-
-        if wait and result and result.status.value != "SUCCESS":
-            raise Exception(
-                f"Backup '{backup_id}' failed with status '{result.status.value}'"
-            )
+        return _job_status(self.client.backup.restore(**restore_kwargs), waited=wait)
 
     def get_backup(
         self,

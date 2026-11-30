@@ -165,9 +165,15 @@ class UserManager:
         if user_name is None:
             raise ValueError("User name is required.")
         try:
-            self.client.users.db.delete(user_id=user_name)
+            deleted = self.client.users.db.delete(user_id=user_name)
         except Exception as e:
             raise Exception(f"Error deleting user '{user_name}': {e}") from e
+        if not deleted:
+            raise CLIError(
+                "USER_NOT_FOUND",
+                f"User '{user_name}' does not exist.",
+                exit_code=ExitCode.NOT_FOUND,
+            )
 
     def add_role(
         self,

@@ -51,7 +51,7 @@ def test_create_export_and_get_status(export_manager: ExportManager, setup_colle
         export_id="integration-test-export",
         backend="s3",
         file_format="parquet",
-        include=EXPORT_COLLECTION,
+        include=[EXPORT_COLLECTION],
         wait=True,
     )
 
@@ -110,7 +110,7 @@ def test_create_export_with_exclude(
             export_id="integration-exclude-export",
             backend="s3",
             file_format="parquet",
-            exclude=second_collection,
+            exclude=[second_collection],
             wait=True,
         )
 
@@ -131,8 +131,8 @@ def test_create_export_include_and_exclude_raises(
             export_id="should-fail",
             backend="s3",
             file_format="parquet",
-            include=EXPORT_COLLECTION,
-            exclude="OtherCollection",
+            include=[EXPORT_COLLECTION],
+            exclude=["OtherCollection"],
         )
     assert "include" in str(exc_info.value).lower()
     assert "exclude" in str(exc_info.value).lower()

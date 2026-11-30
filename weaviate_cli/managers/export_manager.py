@@ -64,8 +64,8 @@ class ExportManager:
         export_id: str | None = CreateExportCollectionDefaults.export_id,
         backend: str = CreateExportCollectionDefaults.backend,
         file_format: str = CreateExportCollectionDefaults.file_format,
-        include: str | None = CreateExportCollectionDefaults.include,
-        exclude: str | None = CreateExportCollectionDefaults.exclude,
+        include: list[str] | None = None,
+        exclude: list[str] | None = None,
         wait: bool = CreateExportCollectionDefaults.wait,
     ) -> dict:
         if not export_id:
@@ -78,19 +78,17 @@ class ExportManager:
         backend_enum = _resolve_backend(backend)
         file_format_enum = _resolve_file_format(file_format)
 
-        include_collections = (
-            [c.strip() for c in include.split(",") if c.strip()] if include else None
-        )
-        exclude_collections = (
-            [c.strip() for c in exclude.split(",") if c.strip()] if exclude else None
-        )
+        if include == [] or exclude == []:
+            raise click.BadParameter(
+                "An export filter must name at least one collection."
+            )
 
         result = self.client.export.create(
             export_id=export_id,
             backend=backend_enum,
             file_format=file_format_enum,
-            include_collections=include_collections,
-            exclude_collections=exclude_collections,
+            include_collections=include,
+            exclude_collections=exclude,
             wait_for_completion=wait,
         )
 
