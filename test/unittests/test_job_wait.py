@@ -8,6 +8,8 @@ from click.testing import CliRunner
 from weaviate.backup.backup import BackupStatus, BackupStatusReturn
 
 from cli import main
+from weaviate_cli.errors import CLIError
+from weaviate_cli.managers import job_wait
 
 
 @pytest.mark.parametrize(
@@ -121,6 +123,33 @@ def test_export_wait_reports_observed_terminal_state(state, exit_code, close_err
         assert payload["data"]["status"] == state
     client.export.create.assert_not_called()
     client.export.cancel.assert_not_called()
+    client.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize("status", ["SUCCESS", "TRANSFERRING"])
+def test_cleanup_deadline_preserves_poll_result(monkeypatch, status):
+    async def slow_close():
+        await asyncio.sleep(0.05)
+
+    monkeypatch.setattr(job_wait, "_CLOSE_TIMEOUT_SECONDS", 0)
+    client = MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=slow_close))
+    warnings = []
+    wait = job_wait.wait_for_job(
+        client,
+        AsyncMock(return_value={"status": status}),
+        job={"operation": "backup create", "id": "job", "backend": "s3"},
+        seconds=1 if status == "SUCCESS" else 0,
+        on_warning=warnings.append,
+    )
+    if status == "SUCCESS":
+        assert asyncio.run(wait) == {"status": "SUCCESS"}
+    else:
+        with pytest.raises(CLIError) as error:
+            asyncio.run(wait)
+        assert error.value.code == "WAIT_TIMEOUT"
+        assert error.value.details is not None
+        assert error.value.details["last_status"] == "TRANSFERRING"
+    assert warnings == ["Could not close the Weaviate client."]
     client.close.assert_awaited_once()
 
 

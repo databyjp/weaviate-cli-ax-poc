@@ -226,7 +226,7 @@ def test_destructive_operations_require_yes(cli_runner: CliRunner, argv: list[st
     [
         ["collection", "delete", "Articles"],
         ["collection", "delete-vector", "Articles", "vec"],
-        ["tenant", "delete", "some tenant", "--collection", "Articles"],
+        ["tenant", "delete", "some-tenant", "--collection", "Articles"],
         ["backup", "restore", "bk", "--include", "Articles"],
     ],
 )
