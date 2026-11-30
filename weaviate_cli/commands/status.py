@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import click
 
@@ -14,11 +14,8 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 def _render_status_text(status: dict[str, Any]) -> None:
@@ -98,20 +95,19 @@ def status_command(ctx: click.Context, json_output: bool | None) -> None:
     """Inspect cluster connectivity, health, identity, enabled modules, and /v1/mcp."""
     runtime = get_runtime(ctx, json_override=json_output)
     command = "status"
-    client: WeaviateClient | None = None
     try:
         config = ctx.obj["config"]
-        client = get_client_from_context(ctx)
-        manager = StatusManager(
-            client,
-            target=config.target_description,
-            config_source=config.source,
-            rest_base_url=config.rest_base_url,
-            api_key=config.get_api_key(),
-        )
-        result = manager.get_status()
-        for warning in result.pop("warnings", ()):
-            emit_warning(runtime, warning)
+        with sdk_client(ctx, runtime) as client:
+            manager = StatusManager(
+                client,
+                target=config.target_description,
+                config_source=config.source,
+                rest_base_url=config.rest_base_url,
+                api_key=config.get_api_key(),
+            )
+            result = manager.get_status()
+            for warning in result.pop("warnings", ()):
+                emit_warning(runtime, warning)
 
         emit_success(
             runtime,
@@ -121,6 +117,3 @@ def status_command(ctx: click.Context, json_output: bool | None) -> None:
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

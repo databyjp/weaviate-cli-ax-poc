@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import click
 
 from weaviate_cli.completion.complete import collection_name_complete
@@ -16,11 +14,8 @@ from weaviate_cli.runtime import (
     emit_success_message,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 @click.group("alias", cls=AXGroup)
@@ -46,11 +41,10 @@ def create_alias_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "alias create"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        alias_man = AliasManager(client)
-        alias_man.create_alias(alias_name=alias_name, collection=collection)
+        with sdk_client(ctx, runtime) as client:
+            alias_man = AliasManager(client)
+            alias_man.create_alias(alias_name=alias_name, collection=collection)
         emit_success_message(
             runtime,
             command,
@@ -58,9 +52,6 @@ def create_alias_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @alias_group.command("list", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -85,23 +76,22 @@ def list_aliases_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "alias list"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        alias_man = AliasManager(client)
-        aliases = (
-            alias_man.list_aliases(collection=collection)
-            if collection
-            else alias_man.list_aliases()
-        )
-        aliases_data = [
-            {"alias": a.alias, "collection": a.collection} for a in aliases.values()
-        ]
-        payload: dict[str, object] = (
-            {"collection": collection, "aliases": aliases_data}
-            if collection
-            else {"aliases": aliases_data}
-        )
+        with sdk_client(ctx, runtime) as client:
+            alias_man = AliasManager(client)
+            aliases = (
+                alias_man.list_aliases(collection=collection)
+                if collection
+                else alias_man.list_aliases()
+            )
+            aliases_data = [
+                {"alias": a.alias, "collection": a.collection} for a in aliases.values()
+            ]
+            payload: dict[str, object] = (
+                {"collection": collection, "aliases": aliases_data}
+                if collection
+                else {"aliases": aliases_data}
+            )
 
         def _render_text() -> None:
             separator = "-" * 50
@@ -124,9 +114,6 @@ def list_aliases_cli(
         emit_success(runtime, payload, command=command, text_renderer=_render_text)
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @alias_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -146,18 +133,17 @@ def get_alias_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "alias get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        alias_man = AliasManager(client)
-        alias = alias_man.get_alias(alias_name=alias_name)
-        if alias is None:
-            raise CLIError(
-                code="ALIAS_NOT_FOUND",
-                message=f"Alias '{alias_name}' not found.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli alias list' to see existing aliases.",
-            )
+        with sdk_client(ctx, runtime) as client:
+            alias_man = AliasManager(client)
+            alias = alias_man.get_alias(alias_name=alias_name)
+            if alias is None:
+                raise CLIError(
+                    code="ALIAS_NOT_FOUND",
+                    message=f"Alias '{alias_name}' not found.",
+                    exit_code=ExitCode.NOT_FOUND,
+                    hint="Run 'weaviate-cli alias list' to see existing aliases.",
+                )
 
         def _render_text() -> None:
             separator = "-" * 50
@@ -174,9 +160,6 @@ def get_alias_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @alias_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -197,11 +180,10 @@ def update_alias_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "alias update"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        alias_man = AliasManager(client)
-        alias_man.update_alias(alias_name=alias_name, collection=collection)
+        with sdk_client(ctx, runtime) as client:
+            alias_man = AliasManager(client)
+            alias_man.update_alias(alias_name=alias_name, collection=collection)
         emit_success_message(
             runtime,
             command,
@@ -209,9 +191,6 @@ def update_alias_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @alias_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -231,16 +210,12 @@ def delete_alias_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "alias delete"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        alias_man = AliasManager(client)
-        alias_man.delete_alias(alias_name=alias_name)
+        with sdk_client(ctx, runtime) as client:
+            alias_man = AliasManager(client)
+            alias_man.delete_alias(alias_name=alias_name)
         emit_success_message(
             runtime, command, f"Alias '{alias_name}' deleted successfully."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

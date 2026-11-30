@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 import click
 
 from weaviate_cli.errors import CLIError, ExitCode, classify_exception
 from weaviate_cli.sdk_warnings import prepare_sdk
+
+if TYPE_CHECKING:
+    from weaviate import WeaviateClient
 
 HELP_OPTION_NAMES = ["-h", "--help"]
 DEFAULT_CONTEXT_SETTINGS: dict[str, Any] = {"help_option_names": HELP_OPTION_NAMES}
@@ -56,6 +60,26 @@ def emit_warning(runtime: RuntimeContext, message: str) -> None:
     """Record a warning and route it strictly to stderr."""
     runtime.warnings.append(message)
     click.echo(f"Warning: {message}", err=True)
+
+
+@contextmanager
+def sdk_client(
+    ctx: click.Context, runtime: RuntimeContext
+) -> Generator[WeaviateClient, None, None]:
+    """Yield a client and report close failures as warnings, preserving operation errors.
+
+    Emit the final result after leaving the block so it includes any cleanup warning.
+    """
+    from weaviate_cli.utils import get_client_from_context
+
+    client = get_client_from_context(ctx)
+    try:
+        yield client
+    finally:
+        try:
+            client.close()
+        except Exception:
+            emit_warning(runtime, "Could not close the Weaviate client.")
 
 
 def build_envelope(

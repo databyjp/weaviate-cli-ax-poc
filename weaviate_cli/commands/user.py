@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import click
 
@@ -25,11 +25,8 @@ from weaviate_cli.runtime import (
     get_runtime,
     handle_command_error,
     require_confirmation,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 def _reserve_user_destination(
@@ -133,19 +130,15 @@ def create_user_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "user create"
-    client: WeaviateClient | None = None
     try:
         destination = _reserve_user_destination(ctx, user_name, store, include_key)
-        client = get_client_from_context(ctx)
-        api_key = UserManager(client).create_user(user_name=user_name)
+        with sdk_client(ctx, runtime) as client:
+            api_key = UserManager(client).create_user(user_name=user_name)
         _deliver_user_key(
             runtime, command, user_name, api_key, destination, include_key
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @user_group.command("list", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -179,17 +172,17 @@ def list_users_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "user list"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        user_man = UserManager(client)
         if role_name:
-            assignments = user_man.get_user_assignments_from_role(role_name=role_name)
-            payload: dict[str, Any] = {
-                "role": role_name,
-                "users": [a["user_id"] for a in assignments],
-                "user_assignments": assignments,
-            }
+            with sdk_client(ctx, runtime) as client:
+                assignments = UserManager(client).get_user_assignments_from_role(
+                    role_name=role_name
+                )
+                payload: dict[str, Any] = {
+                    "role": role_name,
+                    "users": [a["user_id"] for a in assignments],
+                    "user_assignments": assignments,
+                }
 
             def _render_role_users() -> None:
                 click.echo(f"Users of role '{role_name}':")
@@ -205,8 +198,12 @@ def list_users_cli(
                 runtime, payload, command=command, text_renderer=_render_role_users
             )
         else:
-            db_users = user_man.get_all_users(include_last_used_time=include_last_used)
-            users_data = [db_user_to_dict(u) for u in db_users]
+            with sdk_client(ctx, runtime) as client:
+                user_man = UserManager(client)
+                db_users = user_man.get_all_users(
+                    include_last_used_time=include_last_used
+                )
+                users_data = [db_user_to_dict(u) for u in db_users]
 
             def _render_all_users() -> None:
                 click.echo("Users:")
@@ -222,9 +219,6 @@ def list_users_cli(
             )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @user_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -254,23 +248,22 @@ def get_user_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "user get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        user_man = UserManager(client)
         if user_name:
-            user = user_man.get_user(
-                user_name=user_name, include_last_used_time=include_last_used
-            )
-            if user is None:
-                raise CLIError(
-                    code="USER_NOT_FOUND",
-                    message=f"User '{user_name}' not found.",
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli user list' to see existing users.",
+            with sdk_client(ctx, runtime) as client:
+                user_man = UserManager(client)
+                user = user_man.get_user(
+                    user_name=user_name, include_last_used_time=include_last_used
                 )
-            assert isinstance(user, UserDB)
-            data = db_user_to_dict(user)
+                if user is None:
+                    raise CLIError(
+                        code="USER_NOT_FOUND",
+                        message=f"User '{user_name}' not found.",
+                        exit_code=ExitCode.NOT_FOUND,
+                        hint="Run 'weaviate-cli user list' to see existing users.",
+                    )
+                assert isinstance(user, UserDB)
+                data = db_user_to_dict(user)
             emit_success(
                 runtime,
                 data,
@@ -278,13 +271,15 @@ def get_user_cli(
                 text_renderer=lambda: user_man.print_db_user(user, json_output=False),
             )
         else:
-            own_user = user_man.get_user()
-            assert isinstance(own_user, OwnUser)
-            data = {
-                "user_id": own_user.user_id,
-                "roles": list(own_user.roles.keys()),
-                "groups": list(getattr(own_user, "groups", None) or []),
-            }
+            with sdk_client(ctx, runtime) as client:
+                user_man = UserManager(client)
+                own_user = user_man.get_user()
+                assert isinstance(own_user, OwnUser)
+                data = {
+                    "user_id": own_user.user_id,
+                    "roles": list(own_user.roles.keys()),
+                    "groups": list(getattr(own_user, "groups", None) or []),
+                }
             emit_success(
                 runtime,
                 data,
@@ -295,9 +290,6 @@ def get_user_cli(
             )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @user_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -363,7 +355,6 @@ def update_user_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "user update"
-    client: WeaviateClient | None = None
     try:
         if not (rotate_api_key or activate or deactivate):
             raise CLIError(
@@ -390,22 +381,22 @@ def update_user_cli(
             if rotate_api_key
             else None
         )
-        client = get_client_from_context(ctx)
-        user_man = UserManager(client)
-        result = user_man.update_user(
-            user_name=user_name,
-            rotate_api_key=rotate_api_key,
-            activate=activate,
-            deactivate=deactivate,
-            revoke_key=revoke_key,
-        )
-
-        if result is False and (activate or deactivate):
-            raise CLIError(
-                "CONFLICT",
-                f"User '{user_name}' was not changed.",
-                exit_code=ExitCode.NOT_FOUND,
+        with sdk_client(ctx, runtime) as client:
+            user_man = UserManager(client)
+            result = user_man.update_user(
+                user_name=user_name,
+                rotate_api_key=rotate_api_key,
+                activate=activate,
+                deactivate=deactivate,
+                revoke_key=revoke_key,
             )
+
+            if result is False and (activate or deactivate):
+                raise CLIError(
+                    "CONFLICT",
+                    f"User '{user_name}' was not changed.",
+                    exit_code=ExitCode.NOT_FOUND,
+                )
         if rotate_api_key and isinstance(result, str):
             _deliver_user_key(
                 runtime, command, user_name, result, destination, include_key
@@ -443,9 +434,6 @@ def update_user_cli(
             )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @user_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -480,12 +468,11 @@ def delete_user_cli(
         hint=f"Re-run with 'weaviate-cli user delete {user_name} --yes' after confirming.",
     )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        user_manager = UserManager(client)
-        user_manager.delete_user(user_name=user_name)
-        msg = f"User '{user_name}' deleted successfully."
+        with sdk_client(ctx, runtime) as client:
+            user_manager = UserManager(client)
+            user_manager.delete_user(user_name=user_name)
+            msg = f"User '{user_name}' deleted successfully."
         emit_success(
             runtime,
             {"status": "success", "user_name": user_name, "message": msg},
@@ -494,6 +481,3 @@ def delete_user_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import click
 
 from weaviate_cli.completion.complete import collection_name_complete
@@ -18,11 +16,8 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 def _render_tenants(result: dict, *, verbose: bool, limit: int | None = None) -> None:
@@ -121,16 +116,15 @@ def create_tenants_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant create"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        tenant_manager = TenantManager(client)
-        result = tenant_manager.create_tenants(
-            collection=collection,
-            tenant_batch_size=batch_size,
-            state=state,
-            tenants_list=list(tenants),
-        )
+        with sdk_client(ctx, runtime) as client:
+            tenant_manager = TenantManager(client)
+            result = tenant_manager.create_tenants(
+                collection=collection,
+                tenant_batch_size=batch_size,
+                state=state,
+                tenants_list=list(tenants),
+            )
         emit_success(
             runtime,
             result,
@@ -139,9 +133,6 @@ def create_tenants_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @tenant_group.command(
@@ -222,17 +213,16 @@ def list_tenants_cli(
             ),
             command=command,
         )
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        tenant_manager = TenantManager(client)
-        result = tenant_manager.get_tenants(
-            collection=collection,
-            tenant_id=None,
-            state=state,
-            prefix=prefix,
-            limit=limit,
-        )
+        with sdk_client(ctx, runtime) as client:
+            tenant_manager = TenantManager(client)
+            result = tenant_manager.get_tenants(
+                collection=collection,
+                tenant_id=None,
+                state=state,
+                prefix=prefix,
+                limit=limit,
+            )
         emit_success(
             runtime,
             result,
@@ -241,9 +231,6 @@ def list_tenants_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @tenant_group.command(
@@ -283,13 +270,12 @@ def get_tenant_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        tenant_manager = TenantManager(client)
-        result = tenant_manager.get_tenants(
-            collection=collection, tenant_ids=list(tenants)
-        )
+        with sdk_client(ctx, runtime) as client:
+            tenant_manager = TenantManager(client)
+            result = tenant_manager.get_tenants(
+                collection=collection, tenant_ids=list(tenants)
+            )
         emit_success(
             runtime,
             result,
@@ -298,9 +284,6 @@ def get_tenant_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @tenant_group.command(
@@ -345,13 +328,12 @@ def update_tenants_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "tenant update"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        tenant_manager = TenantManager(client)
-        result = tenant_manager.update_tenants(
-            collection=collection, state=state, tenants=list(tenants)
-        )
+        with sdk_client(ctx, runtime) as client:
+            tenant_manager = TenantManager(client)
+            result = tenant_manager.update_tenants(
+                collection=collection, state=state, tenants=list(tenants)
+            )
         emit_success(
             runtime,
             result,
@@ -360,9 +342,6 @@ def update_tenants_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @tenant_group.command(
@@ -429,13 +408,12 @@ def delete_tenants_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        tenant_manager = TenantManager(client)
-        result = tenant_manager.delete_tenants(
-            collection=collection, tenants_list=list(tenants)
-        )
+        with sdk_client(ctx, runtime) as client:
+            tenant_manager = TenantManager(client)
+            result = tenant_manager.delete_tenants(
+                collection=collection, tenants_list=list(tenants)
+            )
         emit_success(
             runtime,
             result,
@@ -444,6 +422,3 @@ def delete_tenants_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
