@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
@@ -121,6 +122,10 @@ def _classify_exception_inner(
             message=str(exc) or "Invalid input.",
             exit_code=ExitCode.USAGE,
         )
+
+    # An SDK exception cannot originate in a process that hasn't loaded its types.
+    if "weaviate.exceptions" not in sys.modules:
+        return None
 
     from weaviate.exceptions import (
         AuthenticationFailedError,
