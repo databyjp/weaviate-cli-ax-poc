@@ -1,5 +1,4 @@
-import json
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, call
 
 import pytest
 
@@ -15,25 +14,6 @@ def mock_client():
 @pytest.fixture
 def role_manager(mock_client):
     return RoleManager(mock_client)
-
-
-# ---------------------------------------------------------------------------
-# create_role
-# ---------------------------------------------------------------------------
-
-
-def test_create_role_error(role_manager, mock_client):
-    mock_client.roles.create.side_effect = Exception("connection failed")
-
-    with patch("weaviate_cli.managers.role_manager.parse_permission") as mock_parse:
-        mock_parse.return_value = MagicMock()
-        with pytest.raises(Exception) as exc_info:
-            role_manager.create_role(
-                role_name="test-role",
-                permissions=("read_collections:Movies",),
-            )
-
-    assert "Error creating role 'test-role'" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -61,44 +41,6 @@ def test_delete_role_not_found(role_manager, mock_client):
 
     assert "does not exist" in str(exc_info.value)
     mock_client.roles.delete.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
-# add_permission
-# ---------------------------------------------------------------------------
-
-
-def test_add_permission_error(role_manager, mock_client):
-    mock_client.roles.add_permissions.side_effect = Exception("failed")
-
-    with patch("weaviate_cli.managers.role_manager.parse_permission") as mock_parse:
-        mock_parse.return_value = MagicMock()
-        with pytest.raises(Exception) as exc_info:
-            role_manager.add_permission(
-                permission=("read_collections:Movies",),
-                role_name="test-role",
-            )
-
-    assert "Error adding permission" in str(exc_info.value)
-
-
-# ---------------------------------------------------------------------------
-# revoke_permission
-# ---------------------------------------------------------------------------
-
-
-def test_revoke_permission_error(role_manager, mock_client):
-    mock_client.roles.remove_permissions.side_effect = Exception("failed")
-
-    with patch("weaviate_cli.managers.role_manager.parse_permission") as mock_parse:
-        mock_parse.return_value = MagicMock()
-        with pytest.raises(Exception) as exc_info:
-            role_manager.revoke_permission(
-                permission=("read_collections:Movies",),
-                role_name="test-role",
-            )
-
-    assert "Error revoking permission" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -208,28 +150,3 @@ def test_role_projection_and_cli_include_mcp_groups_replicate_tenant_data(
     )
     mock_client.roles.list_all.return_value = {}
     assert cli_stdout(mock_client, "role list --no-json") == "No roles found.\n"
-
-
-def test_role_check_permission_manager_and_cli(role_manager, mock_client):
-    from click.testing import CliRunner
-
-    from cli import main
-
-    mock_client.roles.has_permissions.return_value = True
-    assert role_manager.has_permissions(("read_mcp",), "mcp-ops") is True
-    mock_client.roles.has_permissions.assert_called_once()
-
-    runner = CliRunner(mix_stderr=False)
-    cfg = MagicMock()
-    cfg.get_client.return_value = mock_client
-    with patch("cli.ConfigManager", return_value=cfg):
-        res = runner.invoke(
-            main, ["role", "check-permission", "mcp-ops", "-p", "read_mcp"]
-        )
-    assert res.exit_code == 0, res.stdout
-    data = json.loads(res.stdout)["data"]
-    assert data == {
-        "role": "mcp-ops",
-        "permissions": ["read_mcp"],
-        "has_permissions": True,
-    }

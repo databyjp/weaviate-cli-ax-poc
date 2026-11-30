@@ -23,12 +23,15 @@ def cli_runner():
 )
 def test_invalid_permission_rejects_entire_batch(cli_runner, action, invalid):
     with patch("cli.ConfigManager") as config:
+        config.return_value.get_client.side_effect = WeaviateConnectionError("offline")
         result = cli_runner.invoke(
             main, ["role", action, "viewer", "-p", "read_mcp", "-p", invalid]
         )
     assert result.exit_code == 2, result.stdout
-    assert json.loads(result.stdout)["data"] is None
-    assert not config.return_value.get_client.return_value.roles.method_calls
+    envelope = json.loads(result.stdout)
+    assert envelope["data"] is None
+    assert envelope["error"]["code"] == "INVALID_INPUT"
+    config.return_value.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
@@ -54,13 +57,27 @@ def test_role_permission_mutation_output(cli_runner, mode, action, sdk_method, m
     with patch("cli.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         result = cli_runner.invoke(
-            main, [mode, "role", action, "viewer", "-p", "read_data:Books"]
+            main,
+            [
+                mode,
+                "role",
+                action,
+                "viewer",
+                "-p",
+                "read_data:Books,Films",
+                "-p",
+                "read_mcp",
+            ],
         )
 
     assert result.exit_code == 0, result.stdout
     assert result.stderr == ""
     getattr(client.roles, sdk_method).assert_called_once_with(
-        role_name="viewer", permissions=Permissions.data(collection="Books", read=True)
+        role_name="viewer",
+        permissions=[
+            *Permissions.data(collection=["Books", "Films"], read=True),
+            *Permissions.mcp(read=True),
+        ],
     )
     if mode == "--json":
         assert json.loads(result.stdout) == {
@@ -70,6 +87,65 @@ def test_role_permission_mutation_output(cli_runner, mode, action, sdk_method, m
         }
     else:
         assert result.stdout == message + "\n"
+
+
+@pytest.mark.parametrize("allowed", [True, False])
+def test_role_check_permission_preserves_requested_expressions(cli_runner, allowed):
+    from weaviate.classes.rbac import Permissions
+
+    with patch("cli.ConfigManager") as config:
+        check = config.return_value.get_client.return_value.roles.has_permissions
+        check.return_value = allowed
+        result = cli_runner.invoke(
+            main,
+            [
+                "role",
+                "check-permission",
+                "viewer",
+                "-p",
+                "read_mcp",
+                "-p",
+                "read_data:Books,Films",
+            ],
+        )
+    assert result.exit_code == 0, result.stdout
+    check.assert_called_once_with(
+        role="viewer",
+        permissions=[
+            *Permissions.mcp(read=True),
+            *Permissions.data(collection=["Books", "Films"], read=True),
+        ],
+    )
+    assert json.loads(result.stdout)["data"] == {
+        "role": "viewer",
+        "permissions": ["read_mcp", "read_data:Books,Films"],
+        "has_permissions": allowed,
+    }
+
+
+@pytest.mark.parametrize(
+    "action,sdk_method,context",
+    [
+        ("create", "create", "Error creating role 'viewer'"),
+        ("add-permission", "add_permissions", "Error adding permission"),
+        ("revoke-permission", "remove_permissions", "Error revoking permission"),
+        ("check-permission", "has_permissions", "Error checking permission"),
+    ],
+)
+def test_role_permission_sdk_failure_preserves_context(
+    cli_runner, action, sdk_method, context
+):
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        getattr(client.roles, sdk_method).side_effect = WeaviateConnectionError(
+            "offline"
+        )
+        result = cli_runner.invoke(main, ["role", action, "viewer", "-p", "read_mcp"])
+    assert result.exit_code == 5
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "CONNECTION_FAILED"
+    assert error["message"].startswith(context)
+    client.close.assert_called_once_with()
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])

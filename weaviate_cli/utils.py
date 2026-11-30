@@ -181,6 +181,11 @@ def warn_removed_async_replication_keys(
     )
 
 
+def parse_permissions(expressions: tuple[str, ...]) -> PermissionsCreateType:
+    """Expand repeated -p expressions into a single SDK permission list in input order."""
+    return [item for expression in expressions for item in parse_permission(expression)]
+
+
 def parse_permission(perm: str) -> PermissionsCreateType:
     """
     Convert a permission string to RBAC permission object(s).
@@ -204,7 +209,7 @@ def parse_permission(perm: str) -> PermissionsCreateType:
         perm (str): Permission string
 
     Returns:
-        PermissionsCreateType: Single permission or list for crud/partial crud
+        PermissionsCreateType: SDK permissions expanded from this expression.
     """
     valid_resources = [
         "collections",

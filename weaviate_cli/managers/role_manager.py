@@ -4,36 +4,16 @@ from weaviate import WeaviateClient
 from weaviate.rbac.models import Role
 
 from weaviate_cli.defaults import (
-    CreateRoleDefaults,
     DeleteRoleDefaults,
     GetRoleDefaults,
 )
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.utils import older_than_version, parse_permission
+from weaviate_cli.utils import older_than_version
 
 
 class RoleManager:
     def __init__(self, client: WeaviateClient):
         self.client = client
-
-    def create_role(
-        self,
-        role_name: str = CreateRoleDefaults.role_name,
-        permissions: tuple = CreateRoleDefaults.permission,
-    ) -> None:
-        """Create a role with the supplied permissions."""
-        try:
-            rbac_permissions = []
-            for perm in permissions:
-                parsed = parse_permission(perm)
-                if isinstance(parsed, list):
-                    rbac_permissions.extend(parsed)
-                else:
-                    rbac_permissions.append(parsed)
-
-            self.client.roles.create(role_name=role_name, permissions=rbac_permissions)
-        except Exception as e:
-            raise Exception(f"Error creating role '{role_name}': {e}") from e
 
     def get_role(self, role_name: str) -> Role | None:
         try:
@@ -87,62 +67,6 @@ class RoleManager:
             return self.client.users.get_my_user().roles
         except Exception as e:
             raise Exception(f"Error getting role of current user: {e}") from e
-
-    def add_permission(self, permission: tuple[str, ...], role_name: str) -> None:
-        """Add the specified permissions to a role."""
-        try:
-            rbac_permissions = []
-            for perm in permission:
-                parsed = parse_permission(perm)
-                if isinstance(parsed, list):
-                    rbac_permissions.extend(parsed)
-                else:
-                    rbac_permissions.append(parsed)
-            self.client.roles.add_permissions(
-                permissions=rbac_permissions, role_name=role_name
-            )
-        except Exception as e:
-            raise Exception(
-                f"Error adding permission '{permission}' to role '{role_name}': {e}"
-            ) from e
-
-    def revoke_permission(self, permission: tuple[str, ...], role_name: str) -> None:
-        """Remove the specified permissions from a role."""
-        try:
-            rbac_permissions = []
-            for perm in permission:
-                parsed = parse_permission(perm)
-                if isinstance(parsed, list):
-                    rbac_permissions.extend(parsed)
-                else:
-                    rbac_permissions.append(parsed)
-            self.client.roles.remove_permissions(
-                permissions=rbac_permissions, role_name=role_name
-            )
-        except Exception as e:
-            raise Exception(
-                f"Error revoking permission '{permission}' from role '{role_name}': {e}"
-            ) from e
-
-    def has_permissions(self, permission: tuple[str, ...], role_name: str) -> bool:
-        """Check whether a role has all specified permissions."""
-        try:
-            rbac_permissions = []
-            for perm in permission:
-                parsed = parse_permission(perm)
-                if isinstance(parsed, list):
-                    rbac_permissions.extend(parsed)
-                else:
-                    rbac_permissions.append(parsed)
-            return bool(
-                self.client.roles.has_permissions(
-                    permissions=rbac_permissions, role=role_name
-                )
-            )
-        except Exception as e:
-            raise Exception(
-                f"Error checking permission '{permission}' on role '{role_name}': {e}"
-            ) from e
 
     @staticmethod
     def role_to_dict(role: Role) -> dict:
