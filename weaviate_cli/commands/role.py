@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 import click
@@ -13,6 +15,7 @@ from weaviate_cli.identifiers import ROLE
 from weaviate_cli.runtime import (
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
+    RuntimeContext,
     emit_success,
     emit_success_message,
     get_runtime,
@@ -20,9 +23,11 @@ from weaviate_cli.runtime import (
     require_confirmation,
     sdk_client,
 )
+from weaviate_cli.utils import parse_permissions
 
 if TYPE_CHECKING:
-    from weaviate.rbac.models import Role
+    from weaviate import WeaviateClient
+    from weaviate.rbac.models import PermissionsCreateType, Role
 
 
 _PERMISSION_TEXT = {
@@ -72,6 +77,27 @@ def _render_role(role: dict) -> None:
             click.echo("  - " + row.format_map(fields))
 
 
+@contextmanager
+def _role_permission_batch(
+    ctx: click.Context,
+    runtime: RuntimeContext,
+    expressions: tuple[str, ...],
+    *,
+    error_context: str,
+) -> Generator[tuple[WeaviateClient, PermissionsCreateType], None, None]:
+    """Prepare every permission before connecting. Keep connection errors distinct from role errors."""
+    try:
+        permissions = parse_permissions(expressions)
+    except Exception as exc:
+        raise Exception(f"{error_context}: {exc}") from exc
+
+    with sdk_client(ctx, runtime) as client:
+        try:
+            yield client, permissions
+        except Exception as exc:
+            raise Exception(f"{error_context}: {exc}") from exc
+
+
 @click.group("role", cls=AXGroup)
 def role_group() -> None:
     """Manage RBAC roles and permissions in Weaviate."""
@@ -110,13 +136,13 @@ def create_role_cli(
     json_output: bool | None,
 ) -> None:
     """Create an RBAC role with permissions."""
-    from weaviate_cli.managers.role_manager import RoleManager
-
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role create"
     try:
-        with sdk_client(ctx, runtime) as client:
-            RoleManager(client).create_role(role_name=role_name, permissions=permission)
+        with _role_permission_batch(
+            ctx, runtime, permission, error_context=f"Error creating role '{role_name}'"
+        ) as (client, permissions):
+            client.roles.create(role_name=role_name, permissions=permissions)
         emit_success_message(
             runtime, command, f"Role '{role_name}' created successfully in Weaviate."
         )
@@ -463,15 +489,16 @@ def add_permission_cli(
     json_output: bool | None,
 ) -> None:
     """Add one or more permissions to a role."""
-    from weaviate_cli.managers.role_manager import RoleManager
-
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role add-permission"
     try:
-        with sdk_client(ctx, runtime) as client:
-            RoleManager(client).add_permission(
-                permission=permission, role_name=role_name
-            )
+        with _role_permission_batch(
+            ctx,
+            runtime,
+            permission,
+            error_context=f"Error adding permission '{permission}' to role '{role_name}'",
+        ) as (client, permissions):
+            client.roles.add_permissions(permissions=permissions, role_name=role_name)
         emit_success_message(
             runtime, command, f"Permission(s) added to role '{role_name}' successfully."
         )
@@ -502,14 +529,17 @@ def revoke_permission_cli(
     json_output: bool | None,
 ) -> None:
     """Revoke one or more permissions from a role."""
-    from weaviate_cli.managers.role_manager import RoleManager
-
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role revoke-permission"
     try:
-        with sdk_client(ctx, runtime) as client:
-            RoleManager(client).revoke_permission(
-                permission=permission, role_name=role_name
+        with _role_permission_batch(
+            ctx,
+            runtime,
+            permission,
+            error_context=f"Error revoking permission '{permission}' from role '{role_name}'",
+        ) as (client, permissions):
+            client.roles.remove_permissions(
+                permissions=permissions, role_name=role_name
             )
         emit_success_message(
             runtime,
@@ -552,24 +582,25 @@ def check_permission_cli(
     json_output: bool | None,
 ) -> None:
     """Check whether a role includes one or more permissions."""
-    from weaviate_cli.managers.role_manager import RoleManager
-
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role check-permission"
     try:
-        with sdk_client(ctx, runtime) as client:
-            role_manager = RoleManager(client)
-            allowed = role_manager.has_permissions(
-                permission=permission, role_name=role_name
+        with _role_permission_batch(
+            ctx,
+            runtime,
+            permission,
+            error_context=f"Error checking permission '{permission}' on role '{role_name}'",
+        ) as (client, permissions):
+            allowed = bool(
+                client.roles.has_permissions(permissions=permissions, role=role_name)
             )
-            data = {
+        emit_success(
+            runtime,
+            {
                 "role": role_name,
                 "permissions": list(permission),
                 "has_permissions": allowed,
-            }
-        emit_success(
-            runtime,
-            data,
+            },
             command=command,
             text_renderer=lambda: click.echo(
                 f"Role '{role_name}' {'has' if allowed else 'does NOT have'} the requested permission(s)."
