@@ -99,7 +99,8 @@ def _local_socket(runner, *, empty_storage=True):
 
 
 @pytest.mark.parametrize("source", ["active-context", "DOCKER_CONTEXT", "DOCKER_HOST"])
-def test_start_refuses_remote_daemon_without_mutation(monkeypatch, source):
+@pytest.mark.parametrize("operation", ["start", "stop", "destroy"])
+def test_local_mutations_refuse_remote_daemon(monkeypatch, source, operation):
     remote = "ssh://fixture.test"
     if source == "DOCKER_HOST":
         monkeypatch.setenv(source, remote)
@@ -114,7 +115,7 @@ def test_start_refuses_remote_daemon_without_mutation(monkeypatch, source):
         return CommandResult(0, remote, "")
 
     with pytest.raises(CLIError, match="local Docker socket"):
-        LocalManager(runner=runner).start()
+        getattr(LocalManager(runner=runner), operation)()
 
 
 def test_template_and_default_compose_yaml_contents():
@@ -357,7 +358,11 @@ def test_degraded_default_start_only_restarts_stopped_vectorizer():
                 ),
             ]
             return CommandResult(0, json.dumps(entries), "")
-        assert list(args) == ["docker", "start", "vectorizer"]
+        assert list(args) == [
+            "docker",
+            "start",
+            hashlib.sha256(b"vectorizer").hexdigest(),
+        ]
         sidecar_running = True
         return CommandResult(0, "vectorizer", "")
 
@@ -686,6 +691,9 @@ def test_local_stop_logs_and_destroy_only_target_managed_project():
                 "",
             )
         if cmd[:2] == ["docker", "stop"]:
+            assert cmd[2:] == [
+                hashlib.sha256(b"weaviate-cli-local-weaviate-1").hexdigest()
+            ]
             return CommandResult(0, "weaviate-cli-local-weaviate-1\n", "")
         if cmd[:2] == ["docker", "logs"]:
             return CommandResult(0, "ready\n", "")
@@ -715,7 +723,7 @@ def test_local_stop_logs_and_destroy_only_target_managed_project():
 
     manager = LocalManager(runner=runner)
 
-    stop_res = manager.stop()
+    stop_res = LocalManager(runner=_local_socket(runner)).stop()
     assert stop_res["action"] == "stopped"
     assert stop_res["stopped_services"] == ["weaviate"]
 
@@ -785,8 +793,15 @@ def test_destroy_reports_discovery_and_cleanup_failures(failure, message):
     assert "docker refused" in err.value.message
 
 
-@pytest.mark.parametrize("action", ["start", "destroy"])
-@pytest.mark.parametrize("unmarked", ["container", "network", "volume"])
+@pytest.mark.parametrize(
+    ("action", "unmarked"),
+    [
+        (action, kind)
+        for action in ("start", "destroy")
+        for kind in ("container", "network", "volume")
+    ]
+    + [("stop", "container")],
+)
 def test_unmarked_project_resource_blocks_all_mutation(action, unmarked, tmp_path):
     path = tmp_path / "custom.yml"
     path.write_text("services: {}")
@@ -830,7 +845,7 @@ def test_unmarked_project_resource_blocks_all_mutation(action, unmarked, tmp_pat
         if action == "start":
             manager.start(compose_file=str(path))
         else:
-            manager.destroy()
+            getattr(manager, action)()
     assert error.value.code == "LOCAL_OWNERSHIP_UNVERIFIED"
     assert error.value.exit_code == ExitCode.NOT_FOUND
     assert unmarked in error.value.message

@@ -6,11 +6,11 @@ import socket
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
 
 import click
 
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.managers.endpoint import Endpoint, parse_endpoint
 
 if TYPE_CHECKING:
     import weaviate
@@ -212,7 +212,8 @@ class ConfigManager:
             self._apply_url_override(env_url)
             self.source = env_source
         if env_grpc_url:
-            self._apply_grpc_url_override(env_grpc_url)
+            self.config["grpc_host"] = env_grpc_url
+            self.config.pop("grpc_port", None)
             if self.source == "default_localhost":
                 self.source = env_source
         if env_api_key:
@@ -225,13 +226,17 @@ class ConfigManager:
             self._apply_url_override(url.strip())
             self.source = "flag"
         if grpc_url and grpc_url.strip():
-            self._apply_grpc_url_override(grpc_url.strip())
+            self.config["grpc_host"] = grpc_url.strip()
+            self.config.pop("grpc_port", None)
             if self.source != "flag":
                 self.source = "flag"
         if api_key and api_key.strip():
             self.config["auth"] = {"type": "api_key", "api_key": api_key.strip()}
             if self.source != "flag":
                 self.source = "flag"
+
+        self._rest = self._parse_rest()
+        self._grpc = self._resolve_grpc_details()
 
     def _load_json_config(self, path: str | Path) -> dict[str, Any]:
         with open(path, "r", encoding="utf-8") as config_data:
@@ -253,67 +258,32 @@ class ConfigManager:
                 message=f"Config file '{path}' must contain a JSON object.",
                 exit_code=ExitCode.USAGE,
             )
-        for field in ("host", "grpc_host"):
-            if isinstance(loaded.get(field), str):
-                self._validate_endpoint(loaded[field])
         return loaded
 
-    @staticmethod
-    def _validate_endpoint(endpoint: str) -> None:
-        # These URL components have no connection semantics here and can carry
-        # secrets. Do not interpolate the input into diagnostics.
-        if any(char in endpoint for char in "@?#"):
-            raise CLIError(
-                code="INVALID_ENDPOINT",
-                message="Connection endpoints cannot contain userinfo, queries, or fragments.",
-                exit_code=ExitCode.USAGE,
-            )
+    def _parse_rest(self) -> Endpoint:
+        return parse_endpoint(
+            self.config.get("host", self.default_host),
+            configured_port=self.config.get("http_port"),
+        )
 
     def _apply_url_override(self, raw_url: str) -> None:
-        self._validate_endpoint(raw_url)
-        cleaned = raw_url.rstrip("/")
-        previous = urlparse(self.rest_base_url)
-        previous_port = self.__get_port(previous)
-        # Custom SDK connections honor a profile's separate HTTP port even if
-        # its host URL omits the port.
-        if self.__is_url(str(self.config.get("host", ""))) and not (
-            self._is_weaviate_cloud_host(str(self.config["host"]))
-            and not self.config.get("grpc_host")
-        ):
-            previous_port = int(self.config.get("http_port") or previous_port)
-        self.config["host"] = cleaned
-        if self.__is_url(cleaned):
-            self.config["http_port"] = self.__get_port(urlparse(cleaned))
-        current = urlparse(self.rest_base_url)
-        origin_changed = (previous.scheme, previous.hostname, previous_port) != (
-            current.scheme,
-            current.hostname,
-            self.__get_port(current),
-        )
-        if origin_changed:
+        try:
+            previous = self._parse_rest()
+            current = parse_endpoint(raw_url)
+            same_origin = previous.origin == current.origin
+            same_target = same_origin and previous.path == current.path
+        except CLIError:
+            # An invalid intermediate endpoint cannot establish ownership of credentials.
+            # The winning endpoint is validated after all overrides have been applied.
+            same_origin = same_target = False
+        self.config["host"] = raw_url.rstrip("/")
+        self.config.pop("http_port", None)
+        if not same_origin:
             self.config.pop("auth", None)
             self.config.pop("headers", None)
-        if origin_changed or previous.path != current.path:
-            # A saved gRPC endpoint belongs to the old REST target. This layer's
-            # explicit gRPC override, if supplied, is applied after the REST URL.
+        if not same_target:
             self.config.pop("grpc_host", None)
             self.config.pop("grpc_port", None)
-
-    def _apply_grpc_url_override(self, raw_grpc_url: str) -> None:
-        self._validate_endpoint(raw_grpc_url)
-        cleaned = raw_grpc_url.rstrip("/")
-        if self.__is_url(cleaned):
-            parsed = urlparse(cleaned)
-            self.config["grpc_host"] = cleaned
-            self.config["grpc_port"] = self.__get_port(parsed)
-            return
-        if ":" in cleaned and not cleaned.startswith("["):
-            host_part, port_part = cleaned.rsplit(":", 1)
-            if host_part and port_part.isdigit():
-                self.config["grpc_host"] = host_part
-                self.config["grpc_port"] = int(port_part)
-                return
-        self.config["grpc_host"] = cleaned
 
     @property
     def target_description(self) -> str:
@@ -327,18 +297,7 @@ class ConfigManager:
     @property
     def rest_base_url(self) -> str:
         """Resolved HTTP(S) base URL for the target Weaviate instance (no trailing slash)."""
-        host = str(self.config.get("host", self.default_host)).rstrip("/")
-        if self.__is_url(host):
-            return host
-        if self._is_weaviate_cloud_host(host):
-            return f"https://{host}"
-        http_port = int(self.config.get("http_port", self.default_port))
-        scheme = "https" if http_port == 443 else "http"
-        if (scheme == "https" and http_port == 443) or (
-            scheme == "http" and http_port == 80
-        ):
-            return f"{scheme}://{host}"
-        return f"{scheme}://{host}:{http_port}"
+        return self._rest.url
 
     def get_api_key(self) -> str | None:
         """Return the configured Bearer API key if auth is configured, else None."""
@@ -355,36 +314,27 @@ class ConfigManager:
 
     def _resolve_grpc_details(self) -> dict[str, Any]:
         """Resolve effective gRPC host, port, and TLS mode without network calls."""
-        raw_host = str(self.config.get("host", self.default_host)).rstrip("/")
-        rest = urlparse(self.rest_base_url)
-        cloud = self._is_weaviate_cloud_host(raw_host)
+        rest = self._rest
         grpc_host = self.config.get("grpc_host")
         configured_port = self.config.get("grpc_port")
-        if grpc_host:
-            if self.__is_url(grpc_host):
-                grpc = urlparse(grpc_host)
-                return {
-                    "host": grpc.hostname,
-                    "port": int(configured_port or self.__get_port(grpc)),
-                    "secure": grpc.scheme == "https",
-                }
-            port = int(configured_port or (443 if cloud else self.default_grpc_port))
-            return {"host": grpc_host, "port": port, "secure": port == 443}
-
-        if cloud:
-            hostname = rest.hostname or ""
-            ident, _, domain = hostname.partition(".")
-            grpc_hostname = (
-                f"{ident}.grpc.{domain}"
-                if hostname.endswith(".weaviate.network")
-                else f"grpc-{hostname}"
-            )
-            return {"host": grpc_hostname, "port": 443, "secure": True}
-        if self.__is_url(raw_host) and rest.scheme == "https":
-            return {"host": rest.hostname, "port": 443, "secure": True}
-        port = int(configured_port or self.default_grpc_port)
-        secure = not self.__is_url(raw_host) and raw_host != "localhost" and port == 443
-        return {"host": rest.hostname, "port": port, "secure": secure}
+        if grpc_host is None:
+            host = rest.host
+            if rest.cloud:
+                ident, _, domain = host.partition(".")
+                host = (
+                    f"{ident}.grpc.{domain}"
+                    if host.endswith(".weaviate.network")
+                    else f"grpc-{host}"
+                )
+            grpc_host = f"[{host}]" if ":" in host else host
+        grpc = parse_endpoint(
+            grpc_host,
+            configured_port=configured_port,
+            grpc=True,
+            default_secure=rest.cloud
+            or (not self.config.get("grpc_host") and rest.secure),
+        )
+        return {"host": grpc.host, "port": grpc.port, "secure": grpc.secure}
 
     def describe_connection(self) -> dict[str, Any]:
         """Return resolved connection settings with all secret values redacted."""
@@ -422,7 +372,7 @@ class ConfigManager:
             "target": self.target_description,
             "rest_url": self.rest_base_url,
             "mcp_endpoint": f"{self.rest_base_url}/v1/mcp",
-            "grpc": self._resolve_grpc_details(),
+            "grpc": self._grpc.copy(),
             "source": self.source,
             "env_file": self.env_file,
             "config_file": str(self.config_path) if self.config_file_loaded else None,
@@ -455,27 +405,6 @@ class ConfigManager:
         if self.__check_host_docker_internal(port):
             return "host.docker.internal"
         return "localhost"
-
-    def __get_port(self, url_parsed: Any) -> int:
-        if url_parsed.port:
-            return int(url_parsed.port)
-        if url_parsed.scheme == "https":
-            return 443
-        return 80
-
-    def __is_url(self, host: str) -> bool:
-        """Check if the host is a URL (has a scheme and a network location)."""
-        try:
-            result = urlparse(host)
-            return all([result.scheme, result.netloc])
-        except ValueError:
-            return False
-
-    def _is_weaviate_cloud_host(self, host: str) -> bool:
-        cleaned = host.rstrip("/")
-        if self.__is_url(cleaned):
-            cleaned = urlparse(cleaned).hostname or ""
-        return cleaned.lower().endswith((".weaviate.cloud", ".weaviate.network"))
 
     def get_client(self) -> weaviate.WeaviateClient:
         """Get synchronous Weaviate client from config."""
@@ -516,12 +445,18 @@ class ConfigManager:
                 auth_config = weaviate.auth.AuthApiKey(api_key=auth_section["api_key"])
 
         headers = self.config["headers"] if "headers" in self.config else None
-        raw_host = str(self.config["host"]).rstrip("/")
+        raw_host = self.config.get("host", self.default_host)
+        rest, grpc = self._rest, self._grpc
 
         # Localhost handling uses special helpers
-        if raw_host == "localhost" and not self.config.get("grpc_host"):
-            http_port = int(self.config.get("http_port", self.default_port))
-            grpc_port = self._resolve_grpc_details()["port"]
+        if (
+            raw_host == "localhost"
+            and not rest.secure
+            and not grpc["secure"]
+            and not self.config.get("grpc_host")
+        ):
+            http_port = rest.port
+            grpc_port = grpc["port"]
             common_kwargs: dict[str, Any] = dict(
                 host=self.__get_host(http_port),
                 port=http_port,
@@ -535,9 +470,17 @@ class ConfigManager:
             return weaviate.connect_to_local(**common_kwargs)
 
         # Weaviate Cloud handling with retry fallback (warnings strictly on stderr)
-        if self._is_weaviate_cloud_host(raw_host) and not self.config.get("grpc_host"):
+        if (
+            rest.cloud
+            and rest.secure
+            and rest.port == grpc["port"] == 443
+            and not self.config.get("grpc_host")
+        ):
             common_kwargs = dict(
-                cluster_url=raw_host,
+                # The cloud helper adds port 443 itself to both hostnames.
+                cluster_url=raw_host
+                if raw_host == rest.host
+                else f"https://{rest.host}",
                 auth_credentials=auth_config,
                 headers=headers,
                 additional_config=additional_config,
@@ -564,17 +507,12 @@ class ConfigManager:
                     **{**common_kwargs, "skip_init_checks": True}
                 )
 
-        rest = urlparse(self.rest_base_url)
-        http_port = self.__get_port(rest)
-        if self.__is_url(raw_host):
-            http_port = int(self.config.get("http_port") or http_port)
-        grpc = self._resolve_grpc_details()
         common_kwargs = dict(
-            http_host=self.__get_host(http_port)
+            http_host=self.__get_host(rest.port)
             if raw_host == "localhost"
-            else rest.hostname,
-            http_port=http_port,
-            http_secure=rest.scheme == "https" and raw_host != "localhost",
+            else rest.host,
+            http_port=rest.port,
+            http_secure=rest.secure,
             grpc_host=grpc["host"],
             grpc_port=grpc["port"],
             grpc_secure=grpc["secure"],

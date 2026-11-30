@@ -309,6 +309,19 @@ def test_guide_cli_topic_filter_and_unknown_topic(cli_runner: CliRunner):
     assert "collection" in payload["error"]["hint"]
 
 
+@pytest.mark.parametrize("command", [["guide", "config"], ["local", "template"]])
+def test_file_ready_commands_honor_explicit_json(cli_runner, command):
+    raw = cli_runner.invoke(main, command)
+    global_json = cli_runner.invoke(main, ["--json", *command])
+    leaf_json = cli_runner.invoke(main, [*command, "--json"])
+    leaf_text = cli_runner.invoke(main, ["--json", *command, "--no-json"])
+    assert all(
+        result.exit_code == 0 for result in (raw, global_json, leaf_json, leaf_text)
+    )
+    assert json.loads(global_json.stdout) == json.loads(leaf_json.stdout)
+    assert raw.stdout.startswith("#") and leaf_text.stdout == raw.stdout
+
+
 def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
     result = cli_runner.invoke(main, ["guide", "--schema"])
     assert result.exit_code == 0

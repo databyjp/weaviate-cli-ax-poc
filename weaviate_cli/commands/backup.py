@@ -139,7 +139,7 @@ def list_backups_cli(
 
 def _validate_selector(
     ctx: click.Context, param: click.Parameter, value: str | None
-) -> str | None:
+) -> list[str] | None:
     if value is not None:
         names = [name.strip() for name in value.split(",")]
         if not all(names):
@@ -148,7 +148,8 @@ def _validate_selector(
             raise click.BadParameter(
                 "Namespace-qualified backup filters are unsupported because the SDK rewrites the namespace."
             )
-    return value
+        return names
+    return None
 
 
 @backup_group.command(
@@ -236,15 +237,15 @@ def create_backup_cli(
     ctx: click.Context,
     backup_id: str,
     backend: str,
-    include: str | None,
-    exclude: str | None,
+    include: list[str] | None,
+    exclude: list[str] | None,
     wait: bool,
     cpu_for_backup: int,
     compression_level: str | None,
     bucket: str | None,
     path: str | None,
-    include_roles: str | None,
-    include_users: str | None,
+    include_roles: list[str] | None,
+    include_users: list[str] | None,
     incremental_base_backup_id: str | None,
     json_output: bool | None,
 ) -> None:
@@ -438,8 +439,8 @@ def restore_backup_cli(
     backup_id: str,
     backend: str,
     wait: bool,
-    include: str | None,
-    exclude: str | None,
+    include: list[str] | None,
+    exclude: list[str] | None,
     override_alias: bool,
     roles_restore: str | None,
     users_restore: str | None,

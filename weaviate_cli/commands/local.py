@@ -15,7 +15,6 @@ from weaviate_cli.managers.local_manager import (
 from weaviate_cli.runtime import (
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    RuntimeContext,
     emit_success,
     emit_warning,
     get_runtime,
@@ -213,12 +212,14 @@ def local_start(
     default=None,
     help="Emit JSON envelope when --json is explicitly set (defaults to raw YAML even when piped).",
 )
-def local_template(json_output: bool | None) -> None:
+@click.pass_context
+def local_template(ctx: click.Context, json_output: bool | None) -> None:
     """Print a starter docker-compose.yml (with pinned version and commented RBAC settings)."""
     yaml_body = render_template_compose_yaml()
-    if json_output is True:
+    runtime = get_runtime(ctx, json_override=json_output)
+    if runtime.explicit_json is True:
         emit_success(
-            RuntimeContext(json_output=True),
+            runtime,
             {
                 "pinned_version": WEAVIATE_PINNED_VERSION,
                 "template": yaml_body,
@@ -284,7 +285,11 @@ def local_status(ctx: click.Context, show_env: bool, json_output: bool | None) -
 )
 @click.pass_context
 def local_stop(ctx: click.Context, json_output: bool | None) -> None:
-    """Stop the managed local Weaviate cluster while preserving its data volume."""
+    """Stop the managed local Weaviate cluster while preserving its data volume.
+
+    Requires a local Docker endpoint. If any project container lacks the CLI's
+    ownership label, no containers are stopped.
+    """
     runtime = get_runtime(ctx, json_override=json_output)
     command = "local stop"
     try:
