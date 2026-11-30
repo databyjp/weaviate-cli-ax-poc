@@ -17,6 +17,7 @@ from weaviate_cli.runtime import (
     AXGroup,
     emit_success,
     emit_success_message,
+    emit_warning,
     get_runtime,
     handle_command_error,
     leaf_json_option,
@@ -167,6 +168,7 @@ def get_export_cli(
                     export_id,
                     backend,
                     wait_seconds,
+                    on_warning=lambda message: emit_warning(runtime, message),
                 )
             )
         emit_success(

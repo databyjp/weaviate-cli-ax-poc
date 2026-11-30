@@ -1,3 +1,6 @@
+import logging
+from collections.abc import Callable
+
 import click
 from weaviate.client import WeaviateAsyncClient, WeaviateClient
 from weaviate.export.export import (
@@ -161,7 +164,12 @@ def _export_status_data(result: ExportStatusReturn) -> dict:
 
 
 async def wait_for_export(
-    client: WeaviateAsyncClient, export_id: str, backend: str, seconds: int
+    client: WeaviateAsyncClient,
+    export_id: str,
+    backend: str,
+    seconds: int,
+    *,
+    on_warning: Callable[[str], None] = logging.getLogger(__name__).warning,
 ) -> dict:
     """Poll an existing export without creating or cancelling it."""
     from weaviate_cli.managers.job_wait import wait_for_job
@@ -178,4 +186,5 @@ async def wait_for_export(
         read_status,
         job={"operation": "export create", "id": export_id, "backend": backend},
         seconds=seconds,
+        on_warning=on_warning,
     )

@@ -78,8 +78,9 @@ def test_wait_for_existing_backup_at_selected_location(restore):
 @pytest.mark.parametrize(
     "state,exit_code", [("SUCCESS", 0), ("FAILED", 1), ("CANCELED", 1)]
 )
-def test_export_wait_reports_observed_terminal_state(state, exit_code):
-    client = MagicMock(connect=AsyncMock(), close=AsyncMock())
+@pytest.mark.parametrize("close_error", [None, RuntimeError("cleanup failed")])
+def test_export_wait_reports_observed_terminal_state(state, exit_code, close_error):
+    client = MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
     client.export.get_status = AsyncMock(
         return_value=SimpleNamespace(
             export_id="job",
@@ -95,7 +96,7 @@ def test_export_wait_reports_observed_terminal_state(state, exit_code):
     )
     with patch("cli.ConfigManager") as factory:
         factory.return_value.get_async_client.return_value = client
-        result = CliRunner().invoke(
+        result = CliRunner(mix_stderr=False).invoke(
             main,
             [
                 "--json",
@@ -109,7 +110,10 @@ def test_export_wait_reports_observed_terminal_state(state, exit_code):
             ],
         )
     assert result.exit_code == exit_code, result.output
-    payload = json.loads(result.output)
+    payload = json.loads(result.stdout)
+    warning = "Could not close the Weaviate client."
+    assert payload["metadata"].get("warnings", []) == ([warning] if close_error else [])
+    assert result.stderr == (f"Warning: {warning}\n" if close_error else "")
     if exit_code:
         assert payload["error"]["code"] == "JOB_UNSUCCESSFUL"
         assert payload["error"]["details"]["status"] == state
@@ -144,11 +148,16 @@ def test_deadline_interrupts_stalled_read_and_preserves_last_status(
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         factory.return_value.get_async_client.return_value = client
-        result = CliRunner().invoke(
+        result = CliRunner(mix_stderr=False).invoke(
             main, ["--json", "backup", "get", "job", "--wait-seconds", "60"]
         )
     assert result.exit_code == 1, result.output
-    error = json.loads(result.output)["error"]
+    payload = json.loads(result.stdout)
+    if close_error:
+        assert payload["metadata"]["warnings"] == [
+            "Could not close the Weaviate client."
+        ]
+    error = payload["error"]
     assert error["code"] == "WAIT_TIMEOUT"
     assert error["details"]["id"] == "job"
     assert error["details"]["backend"] == "s3"

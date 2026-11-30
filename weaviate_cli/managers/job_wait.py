@@ -1,7 +1,6 @@
 """Observe an already-submitted backup, restore or export until its deadline."""
 
 import asyncio
-import sys
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -16,6 +15,7 @@ async def wait_for_job(
     *,
     job: dict[str, Any],
     seconds: int,
+    on_warning: Callable[[str], None],
 ) -> dict:
     """Bound connection, status reads and sleeps without cancelling the remote job."""
     last_status = None
@@ -45,13 +45,7 @@ async def wait_for_job(
             details={**job, "last_status": last_status},
         ) from None
     finally:
-        # A cleanup failure must not replace a timeout receipt or remote failure.
-        primary_error = sys.exception()
         try:
             await client.close()
-        except Exception as close_error:
-            if primary_error is None:
-                raise
-            primary_error.add_note(
-                f"Client cleanup also failed: {type(close_error).__name__}"
-            )
+        except Exception:
+            on_warning("Could not close the Weaviate client.")

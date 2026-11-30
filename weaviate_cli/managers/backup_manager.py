@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from typing import Any, Literal
 
 import semver
@@ -143,6 +145,7 @@ async def wait_for_backup(
     bucket: str | None,
     path: str | None,
     seconds: int,
+    on_warning: Callable[[str], None] = logging.getLogger(__name__).warning,
 ) -> dict:
     """Observe the specified backup or restore at its original storage location."""
     from weaviate_cli.managers.job_wait import wait_for_job
@@ -172,6 +175,7 @@ async def wait_for_backup(
             "path": path,
         },
         seconds=seconds,
+        on_warning=on_warning,
     )
 
 

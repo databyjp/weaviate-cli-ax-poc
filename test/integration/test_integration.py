@@ -23,7 +23,7 @@ def test_collection_lifecycle(collection_manager, create_temp_collection):
     name = create_temp_collection(
         "Lifecycle",
         {
-            "vectorizer": "text2vec-contextionary",
+            "vectorizer": "none",
             "invertedIndexConfig": {"indexTimestamps": True},
             "replicationConfig": {"factor": 1},
         },
@@ -45,7 +45,7 @@ def test_multiple_collections(collection_manager, create_temp_collection):
             purpose,
             {
                 "vectorIndexType": "flat",
-                "vectorizer": "text2vec-contextionary",
+                "vectorizer": "none",
                 "shardingConfig": {"desiredCount": 2},
                 "replicationConfig": {"factor": 1},
             },
