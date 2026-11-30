@@ -247,12 +247,17 @@ def _command_label_from_ctx(ctx: click.Context | None) -> str:
 
 
 class ConfiguredCommand(click.Command):
-    """Initialize the target only when Click invokes an operational leaf (not help)."""
+    """Load the target on invocation. Commands that use no SDK types can opt out of SDK setup."""
+
+    def __init__(self, *args: Any, requires_sdk: bool = True, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.requires_sdk = requires_sdk
 
     def invoke(self, ctx: click.Context) -> Any:
         if isinstance(ctx.obj, dict) and "load_config" in ctx.obj:
             try:
-                prepare_sdk()
+                if self.requires_sdk:
+                    prepare_sdk()
                 ctx.obj["config"] = ctx.obj["load_config"]()
             except Exception as exc:
                 emit_error(

@@ -187,6 +187,7 @@ def mcp_group() -> None:
 
 @mcp_group.command(
     "config",
+    requires_sdk=False,
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"

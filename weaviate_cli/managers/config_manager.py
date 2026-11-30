@@ -377,7 +377,7 @@ class ConfigManager:
             "config_file": str(self.config_path) if self.config_file_loaded else None,
             "auth": auth_info,
             "header_names": header_names,
-            "slow_connection": self.__additional_config_if_slow() is not None,
+            "slow_connection": self._slow_connection_enabled(),
         }
 
     def create_default_config(self) -> None:
@@ -513,12 +513,13 @@ class ConfigManager:
             return weaviate.use_async_with_custom(**common_kwargs)
         return weaviate.connect_to_custom(**common_kwargs)
 
+    def _slow_connection_enabled(self) -> bool:
+        flag = self._env.get("SLOW_CONNECTION") or os.getenv("SLOW_CONNECTION", "")
+        return flag.strip().lower() in {"1", "true", "yes", "on"}
+
     def __additional_config_if_slow(self) -> AdditionalConfig | None:
         """Return AdditionalConfig with doubled timeouts when SLOW_CONNECTION is set."""
-        env_flag = self._env.get("SLOW_CONNECTION") or os.getenv("SLOW_CONNECTION")
-        if not env_flag:
-            return None
-        if str(env_flag).strip().lower() not in {"1", "true", "yes", "on"}:
+        if not self._slow_connection_enabled():
             return None
         from weaviate.config import AdditionalConfig
         from weaviate.config import Timeout as WeaviateTimeout

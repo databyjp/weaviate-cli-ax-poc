@@ -114,7 +114,7 @@ def role_group() -> None:
         "  weaviate-cli role create ops-backup -p 'read_backups:*' -p 'crud_replicate:Articles:*'"
     ),
 )
-@click.argument("role_name", shell_complete=role_name_complete)
+@click.argument("role_name")
 @click.option(
     "-p",
     "--permission",

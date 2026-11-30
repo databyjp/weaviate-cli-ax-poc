@@ -70,6 +70,7 @@ def config_group() -> None:
 
 @config_group.command(
     "show",
+    requires_sdk=False,
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"

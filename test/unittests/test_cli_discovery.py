@@ -20,18 +20,29 @@ from weaviate_cli.specs.collection import (
     VALID_VECTOR_INDEX_TYPES,
 )
 
-_DISCOVER = """\
+_CLI_WITHOUT_SDK = """\
 import sys
 
 class RejectSDK:
     def find_spec(self, fullname, path=None, target=None):
         if fullname == 'weaviate' or fullname.startswith('weaviate.'):
-            sys.exit(f'Discovery attempted to import {fullname}')
+            sys.exit(f'CLI attempted to import {fullname}')
 
 sys.meta_path.insert(0, RejectSDK())
 from cli import main
 main(prog_name='weaviate-cli')
 """
+
+
+def invoke_without_sdk(args, env):
+    return subprocess.run(
+        [sys.executable, "-c", _CLI_WITHOUT_SDK, *args],
+        cwd=Path(__file__).resolve().parents[2],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
 
 
 @pytest.fixture
@@ -59,17 +70,38 @@ def malformed_profile_env(tmp_path):
     ],
 )
 def test_cli_discovery_without_sdk_or_profile(malformed_profile_env, args, expected):
-    result = subprocess.run(
-        [sys.executable, "-c", _DISCOVER, *args],
-        cwd=Path(__file__).resolve().parents[2],
-        env=malformed_profile_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+    result = invoke_without_sdk(args, malformed_profile_env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stderr == ""
     assert expected in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["--json", "config", "show"], '"slow_connection": true'),
+        (["mcp", "config", "--raw"], '"mcpServers"'),
+        (["local", "template"], "services:"),
+    ],
+)
+def test_configured_commands_without_sdk(monkeypatch, tmp_path, args, expected):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SLOW_CONNECTION", "1")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("WEAVIATE_")}
+    result = invoke_without_sdk(args, env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stderr == ""
+    assert expected in result.stdout
+
+
+def test_config_read_failure_without_sdk(malformed_profile_env):
+    profile = Path(malformed_profile_env["HOME"]) / ".config/weaviate/config.json"
+    profile.unlink()
+    profile.mkdir()
+    result = invoke_without_sdk(["--json", "config", "show"], malformed_profile_env)
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["error"]["code"] == "RUNTIME_ERROR"
 
 
 @pytest.mark.parametrize(
@@ -82,20 +114,28 @@ def test_cli_discovery_without_sdk_or_profile(malformed_profile_env, args, expec
 def test_cli_parses_command_before_loading_profile(
     malformed_profile_env, argv, error_code, command
 ):
-    result = subprocess.run(
-        [sys.executable, "-m", "cli", "--json", *argv],
-        cwd=Path(__file__).resolve().parents[2],
-        env=malformed_profile_env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
+    result = invoke_without_sdk(["--json", *argv], malformed_profile_env)
     assert result.returncode == 2
     assert result.stderr == ""
     payload = json.loads(result.stdout)
     assert payload["data"] is None
     assert payload["error"]["code"] == error_code
     assert payload["metadata"] == {"command": command, "exit_code": 2}
+
+
+def test_new_role_name_completion_without_sdk(malformed_profile_env):
+    result = invoke_without_sdk(
+        [],
+        {
+            **malformed_profile_env,
+            "_WEAVIATE_CLI_COMPLETE": "bash_complete",
+            "COMP_WORDS": "weaviate-cli role create rea",
+            "COMP_CWORD": "3",
+        },
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip() == ""
+    assert result.stderr == ""
 
 
 @pytest.mark.parametrize(

@@ -198,6 +198,7 @@ def local_start(
 
 @local_group.command(
     "template",
+    requires_sdk=False,
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
