@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, mock_open, patch
 import pytest
 import weaviate
 
+from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.config_manager import ConfigManager
 
 
@@ -26,22 +27,35 @@ def test_create_default_config():
         assert config.config["grpc_port"] == "50051"
 
 
-@patch("socket.create_connection")
-def test_check_host_docker_internal(mock_socket):
-    config = ConfigManager()
+@pytest.mark.parametrize("async_client", [False, True])
+def test_default_sdk_host_matches_reported_localhost(tmp_path, async_client):
+    config = ConfigManager(env={"HOME": str(tmp_path)})
+    connector = "use_async_with_local" if async_client else "connect_to_local"
+    with (
+        patch("socket.create_connection") as probe,
+        patch.object(weaviate, connector) as connect,
+    ):
+        (config.get_async_client if async_client else config.get_client)()
+    assert config.rest_base_url == "http://localhost:8080"
+    assert connect.call_args.kwargs["host"] == "localhost"
+    probe.assert_not_called()
 
-    # Test successful connection
-    mock_socket.return_value = MagicMock()
-    assert config._ConfigManager__check_host_docker_internal() is True  # type: ignore[attr-defined]
 
-
-@patch("socket.create_connection")
-def test_check_host_docker_internal_failed(mock_socket):
-    config = ConfigManager()
-
-    # Test failed connection
-    mock_socket.side_effect = OSError()
-    assert config._ConfigManager__check_host_docker_internal() is False  # type: ignore[attr-defined]
+@pytest.mark.parametrize("async_client", [False, True])
+def test_sdk_rejects_path_prefix_but_mcp_preserves_it(tmp_path, async_client):
+    config = ConfigManager(
+        url="https://proxy.example/team-a", env={"HOME": str(tmp_path)}
+    )
+    connector = "use_async_with_custom" if async_client else "connect_to_custom"
+    assert (
+        config.describe_connection()["mcp_endpoint"]
+        == "https://proxy.example/team-a/v1/mcp"
+    )
+    with patch.object(weaviate, connector) as connect, pytest.raises(CLIError) as exc:
+        (config.get_async_client if async_client else config.get_client)()
+    assert exc.value.code == "UNSUPPORTED_ENDPOINT_PATH"
+    assert exc.value.exit_code == 2
+    connect.assert_not_called()
 
 
 def test_init_with_user():
@@ -364,10 +378,7 @@ def test_explicit_grpc_target_matches_config_show(
         if async_client
         else "weaviate.connect_to_custom"
     )
-    with (
-        patch(constructor) as connect,
-        patch("socket.create_connection", side_effect=OSError),
-    ):
+    with patch(constructor) as connect:
         (config.get_async_client if async_client else config.get_client)()
     kwargs = connect.call_args.kwargs
     assert (kwargs["http_host"], kwargs["http_port"], kwargs["http_secure"]) == (
@@ -453,8 +464,8 @@ def test_sdk_credentials_bound_to_profile_origin(
         ({"host": "127.0.0.1:21001"}, "http://127.0.0.1:21001", "127.0.0.1", 21001),
         ({"host": "[::1]:21001"}, "http://[::1]:21001", "::1", 21001),
         (
-            {"host": "https://example.test/base", "http_port": 8443},
-            "https://example.test:8443/base",
+            {"host": "https://example.test", "http_port": 8443},
+            "https://example.test:8443",
             "example.test",
             8443,
         ),

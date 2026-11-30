@@ -65,7 +65,7 @@ def print_version(ctx: click.Context, param: click.Parameter, value: bool) -> No
     required=False,
     type=str,
     default=None,
-    help="Weaviate REST endpoint URL (overrides WEAVIATE_URL).",
+    help="Weaviate REST endpoint URL (overrides WEAVIATE_URL). SDK commands require a cluster URL without a path prefix.",
 )
 @click.option(
     "--api-key",

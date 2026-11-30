@@ -443,9 +443,9 @@ def _create_permission(
     elif resource == "nodes":
         if verbosity == "minimal":
             if collection not in ("*", ["*"]):
-                click.echo(
-                    f"Warning: Collection is not supported for minimal verbosity. Ignoring collection: {collection}",
-                    err=True,
+                raise ValueError(
+                    "Minimal node permissions are cluster-wide. Use read_nodes:verbose:<collection> "
+                    "for a collection selector, or read_nodes:minimal without one."
                 )
             return Permissions.Nodes.minimal(read=True)
         else:

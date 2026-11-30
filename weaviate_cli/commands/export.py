@@ -9,7 +9,7 @@ from weaviate_cli.defaults import (
     CreateExportCollectionDefaults,
     GetExportCollectionDefaults,
 )
-from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID
+from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, resource_names
 from weaviate_cli.runtime import (
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
@@ -77,11 +77,13 @@ def export_group() -> None:
 @click.option(
     "--include",
     default=CreateExportCollectionDefaults.include,
+    callback=resource_names,
     help="Comma separated list of collections to include in the export.",
 )
 @click.option(
     "--exclude",
     default=CreateExportCollectionDefaults.exclude,
+    callback=resource_names,
     help="Comma separated list of collections to exclude from the export.",
 )
 @click.option(
@@ -102,8 +104,8 @@ def create_export_cli(
     export_id: str,
     backend: str,
     file_format: str,
-    include: str | None,
-    exclude: str | None,
+    include: list[str] | None,
+    exclude: list[str] | None,
     wait: bool,
     json_output: bool | None,
 ) -> None:

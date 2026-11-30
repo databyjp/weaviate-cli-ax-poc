@@ -29,6 +29,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    require_confirmation,
     sdk_client,
 )
 from weaviate_cli.utils import (
@@ -1159,6 +1160,12 @@ def delete_property_index_cli(
     help="With --from-file/--from-json, validate the update patch locally without applying it.",
 )
 @click.option(
+    "--yes",
+    "-y",
+    is_flag=True,
+    help="Confirm applying a TTL that can expire existing objects.",
+)
+@click.option(
     "--async-enabled",
     default=UpdateCollectionDefaults.async_enabled,
     type=bool,
@@ -1285,6 +1292,7 @@ def update_collection_cli(
     from_file: str | None,
     from_json: str | None,
     dry_run: bool,
+    yes: bool,
     async_enabled: bool | None,
     replication_factor: int | None,
     vector_index: str | None,
@@ -1312,6 +1320,15 @@ def update_collection_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "collection update"
+
+    def confirm_ttl() -> None:
+        require_confirmation(
+            runtime,
+            yes=yes,
+            command=command,
+            message=f"Applying an object TTL can delete existing objects in '{name}' and requires --yes.",
+            hint=CONFIRMATION_HINT,
+        )
 
     if from_file is not None and from_json is not None:
         emit_error(
@@ -1410,6 +1427,9 @@ def update_collection_cli(
                 )
                 return
 
+            ttl = prepared_spec.get("objectTtlConfig")
+            if ttl is not None and ttl.get("enabled") is not False:
+                confirm_ttl()
             with sdk_client(ctx, runtime) as client:
                 collection_man = CollectionManager(client)
                 available_modules = collection_man.get_available_modules()
@@ -1442,6 +1462,8 @@ def update_collection_cli(
                     exit_code=ExitCode.USAGE,
                 ) from exc
 
+            if object_ttl_time is not None and object_ttl_type != "disable":
+                confirm_ttl()
             with sdk_client(ctx, runtime) as client:
                 collection_man = CollectionManager(client)
                 result = collection_man.update_collection(

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import socket
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -389,23 +388,6 @@ class ConfigManager:
             "grpc_port": f"{self.default_grpc_port}",
         }
 
-    def __check_host_docker_internal(self, port: int = 8080) -> bool:
-        """Check if host.docker.internal is reachable."""
-        try:
-            fd = socket.create_connection(
-                ("host.docker.internal", int(port)), timeout=2
-            )
-            fd.close()
-            return True
-        except (TimeoutError, OSError):
-            return False
-
-    def __get_host(self, port: int = 8080) -> str:
-        """Determine the appropriate local host based on the environment."""
-        if self.__check_host_docker_internal(port):
-            return "host.docker.internal"
-        return "localhost"
-
     def get_client(self) -> weaviate.WeaviateClient:
         """Get synchronous Weaviate client from config."""
         return self._create_client(async_client=False)  # type: ignore[return-value]
@@ -448,6 +430,14 @@ class ConfigManager:
         raw_host = self.config.get("host", self.default_host)
         rest, grpc = self._rest, self._grpc
 
+        if rest.path:
+            raise CLIError(
+                "UNSUPPORTED_ENDPOINT_PATH",
+                "SDK commands cannot connect to a REST endpoint with a path prefix.",
+                exit_code=ExitCode.USAGE,
+                hint="Provide a direct cluster endpoint. MCP configuration supports path prefixes.",
+            )
+
         # Localhost handling uses special helpers
         if (
             raw_host == "localhost"
@@ -458,7 +448,7 @@ class ConfigManager:
             http_port = rest.port
             grpc_port = grpc["port"]
             common_kwargs: dict[str, Any] = dict(
-                host=self.__get_host(http_port),
+                host=rest.host,
                 port=http_port,
                 grpc_port=grpc_port,
                 auth_credentials=auth_config,
@@ -508,9 +498,7 @@ class ConfigManager:
                 )
 
         common_kwargs = dict(
-            http_host=self.__get_host(rest.port)
-            if raw_host == "localhost"
-            else rest.host,
+            http_host=rest.host,
             http_port=rest.port,
             http_secure=rest.secure,
             grpc_host=grpc["host"],

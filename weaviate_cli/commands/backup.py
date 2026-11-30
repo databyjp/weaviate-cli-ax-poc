@@ -12,11 +12,12 @@ from weaviate_cli.defaults import (
     GetBackupDefaults,
     RestoreBackupDefaults,
 )
-from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID
+from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, resource_names
 from weaviate_cli.runtime import (
     CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
+    RuntimeContext,
     emit_success,
     emit_success_message,
     get_runtime,
@@ -26,6 +27,28 @@ from weaviate_cli.runtime import (
 )
 
 BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
+
+
+def _emit_job_result(
+    runtime: RuntimeContext, *, command: str, backup_id: str, job_status: str
+) -> None:
+    completed = job_status == "SUCCESS"
+    if completed:
+        action = "created" if command == "backup create" else "restored"
+        message = f"Backup '{backup_id}' {action} successfully in Weaviate."
+    else:
+        message = f"Submitted {command} for '{backup_id}' (status: {job_status})."
+    emit_success(
+        runtime,
+        {
+            "status": "success" if completed else "submitted",
+            "backup_id": backup_id,
+            "job_status": job_status,
+            "message": message,
+        },
+        command=command,
+        text_renderer=lambda: click.echo(message),
+    )
 
 
 def _render_backup(result: dict) -> None:
@@ -131,16 +154,16 @@ def list_backups_cli(
 def _validate_selector(
     ctx: click.Context, param: click.Parameter, value: str | None
 ) -> list[str] | None:
-    if value is not None:
-        names = [name.strip() for name in value.split(",")]
-        if not all(names):
-            raise click.BadParameter("Each list item must name a resource.")
-        if param.name in {"include", "exclude"} and any(":" in name for name in names):
-            raise click.BadParameter(
-                "Namespace-qualified backup filters are unsupported because the SDK rewrites the namespace."
-            )
-        return names
-    return None
+    names = resource_names(ctx, param, value)
+    if (
+        names
+        and param.name in {"include", "exclude"}
+        and any(":" in name for name in names)
+    ):
+        raise click.BadParameter(
+            "Namespace-qualified backup filters are unsupported because the SDK rewrites the namespace."
+        )
+    return names
 
 
 @backup_group.command(
@@ -248,7 +271,7 @@ def create_backup_cli(
     try:
         with sdk_client(ctx, runtime) as client:
             backup_manager = BackupManager(client)
-            backup_manager.create_backup(
+            status = backup_manager.create_backup(
                 backend=backend,
                 backup_id=backup_id,
                 include=include,
@@ -262,8 +285,8 @@ def create_backup_cli(
                 include_users=include_users,
                 incremental_base_backup_id=incremental_base_backup_id,
             )
-        emit_success_message(
-            runtime, command, f"Backup '{backup_id}' created successfully in Weaviate."
+        _emit_job_result(
+            runtime, command=command, backup_id=backup_id, job_status=status
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -449,7 +472,7 @@ def restore_backup_cli(
     try:
         with sdk_client(ctx, runtime) as client:
             backup_manager = BackupManager(client)
-            backup_manager.restore_backup(
+            status = backup_manager.restore_backup(
                 backend=backend,
                 backup_id=backup_id,
                 include=include,
@@ -462,8 +485,8 @@ def restore_backup_cli(
                 bucket=bucket,
                 path=path,
             )
-        emit_success_message(
-            runtime, command, f"Backup '{backup_id}' restored successfully in Weaviate."
+        _emit_job_result(
+            runtime, command=command, backup_id=backup_id, job_status=status
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)

@@ -300,13 +300,11 @@ def test_parse_permission_nodes(capsys):
     assert captured.out == ""
     assert captured.err == ""
 
-    # Specifying collection with minimal verbosity warns strictly on stderr, never stdout
-    assert parse_permission("read_nodes:minimal:Movies") == Permissions.Nodes.minimal(
+    with pytest.raises(ValueError, match="cluster-wide"):
+        parse_permission("read_nodes:minimal:Movies")
+    assert parse_permission("read_nodes:minimal:*") == Permissions.Nodes.minimal(
         read=True
     )
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "Collection is not supported for minimal verbosity" in captured.err
 
     # Test verbose node permissions
     assert parse_permission("read_nodes:verbose:Movies") == Permissions.Nodes.verbose(
