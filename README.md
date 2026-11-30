@@ -1,200 +1,60 @@
 # Weaviate CLI
 
-<img src="https://raw.githubusercontent.com/semi-technologies/weaviate/19de0956c69b66c5552447e84d016f4fe29d12c9/docs/assets/weaviate-logo.png" width="180" align="right" alt="Weaviate logo">
+Use `weaviate-cli` with a shell-capable coding agent to manage Weaviate clusters, define collections and tenants, and administer access, backups and replication. You can run the same commands yourself. The first prompt below needs neither a cluster nor credentials.
 
-[![Build Status](https://github.com/weaviate/weaviate-cli/actions/workflows/main.yaml/badge.svg)](https://github.com/weaviate/weaviate-cli/actions/workflows/main.yaml)
-[![PyPI version](https://badge.fury.io/py/weaviate-cli.svg)](https://badge.fury.io/py/weaviate-cli)
+## Install this fork
 
-A powerful command-line interface for managing and interacting with Weaviate vector databases directly from your terminal.
-
-## Key Features
-- **Collections**: Create, update, delete and get collection configurations
-- **Data Management**: Import, query, update and delete data with various search types (vector, keyword, hybrid)
-- **Multi-tenancy**: Manage tenants and their states across collections
-- **Backup & Restore**: Create and restore backups with support for S3, GCS and filesystem
-- **Sharding**: Monitor and manage collection shards
-- **Flexible Configuration**: Configure vector indexes, replication, consistency levels and more
-- **Role Management**: Assign and revoke roles and permissions to users
-
-## Quick Start
-Install using pip:
+From a checkout of this repository, install the CLI with [uv](https://docs.astral.sh/uv/) and Python 3.10 or later:
 
 ```bash
-pip install weaviate-cli
+uv tool install .
+weaviate-cli --version
+weaviate-cli collection create --help
 ```
 
-On Mac, install using Homebrew:
-```bash
-brew install weaviate-cli
-```
+Start your agent in a shell where those commands work. If it needs syntax, point it to `weaviate-cli guide` or a command's `--help`. Commands use resource-first names: `collection get`, not `get collection`.
 
-## Basic Usage
+## Usage examples:
 
-```bash
-# Show available commands
-weaviate-cli --help
+### Try it without a cluster: fix a schema
 
-# Create a collection
-weaviate-cli create collection --collection movies --vectorizer transformers
+Paste this into your agent:
 
-# Import test data
-weaviate-cli create data --collection movies --limit 1000
+> I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviate-cli` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","type":"text"}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.
 
-# Query data
-weaviate-cli query data --collection movies --search-type hybrid --query "action movies"
-```
+The two field names are deliberately wrong: the collection name goes in `class`, and the property's type goes in `dataType` as an array. Look for a **second dry-run** that reports `valid: true` and `cluster_checked: false`. That tells you the CLI accepted the correction, not that a particular server will accept it or that the name is available.
 
-## Core Commands
+### Try it on a disposable cluster: create and read back
 
-- **create**: Create collections, tenants, backups, replications or import data
-- **delete**: Remove collections, tenants, replications or data
-- **update**: Modify collection settings, tenant states or data
-- **get**: Retrieve collection info, tenant details, replication operations or shard status
-- **query**: Search data using various methods
-- **restore**: Restore backups from supported backends
-- **assign**: Assign roles and permissions to users
-- **revoke**: Revoke roles and permissions from users
-## Configuration
-
-Weaviate CLI allows you to configure your cluster endpoints and parameters through a configuration file. By default, the CLI looks for a
-configuration file at `~/.config/weaviate/config.json`. If this file does not exist, it will be created with the following default values:
-
-```json
-{
-    "host": "localhost",
-    "http_port": "8080",
-    "grpc_port": "50051"
-}
-```
-
-You can also specify your own configuration file using the `--config-file` option:
+**Choose the target first.** If you already have a disposable cluster, set `WEAVIATE_URL` to its REST endpoint and, if needed, `WEAVIATE_API_KEY` and `WEAVIATE_GRPC_URL` in the agent's environment. Keep the key out of the prompt. If you use an env file instead, tell the agent to pass `--env-file <path>` before the command on every invocation; the CLI does not automatically load a project `.env`.
 
 ```bash
-weaviate-cli --config-file /path/to/your/config.json
+weaviate-cli config show    # Show the resolved target with credentials redacted; no connection
+weaviate-cli status         # Inspect the live cluster
 ```
 
-The configuration file should be a JSON file with the following structure:
+**Need a local target?** With Docker and Compose v2 running, first run `weaviate-cli local status`. If the CLI project `weaviate-cli-local` already exists, don't stop or reuse it without its owner's approval: changing directories does not create a separate stack. Otherwise, `weaviate-cli local start --vectorizer none` starts an admin-only stack for this exercise. Check that `config show` points to the REST and gRPC endpoints reported by `local start` before continuing.
 
-```json
-{
-    "host": "your-weaviate-host",
-    "http_port": your-http-port, # note, this should be a number, NOT a string
-    "grpc_port": your-grpc-port, # note, this should be a number, NOT a string
-    "grpc_host": "your-grpc-host",
-    "auth": {
-        "type": "api_key",
-        "api_key": "your-api-key"
-    }
-}
-```
+Once you've confirmed the disposable target, give your agent this prompt:
 
-`host` and `grpc_host` accept a hostname, `host:port`, or a URL. Bracket IPv6 addresses, for example `[::1]:8080`. If a port appears in both the host and its separate port field, the values must agree. For example:
+> Use `weaviate-cli` on the disposable cluster I've configured. First check whether `PilotNotes` exists. If it does, stop and ask me before changing it. If the CLI confirms it's missing, create it with one text property called `body` and no vectorizer. Read the schema back from the server and tell me the property name, its type and the vectorizer. Leave the collection in place. Don't start, stop or destroy any clusters.
 
-```
-{
-    "host": "https://your-weaviate-host:443",
-    "grpc_host": "https://your-grpc-host:443",
-    "auth": {
-        "type": "api_key",
-        "api_key": "your-api-key"
-    }
-}
-```
+The evidence is the schema returned by `weaviate-cli collection get PilotNotes`, not the create command's success message. Expect `body` with `dataType: ["text"]` and `vectorizer: "none"`. If you started the local stack for this task, `weaviate-cli local stop` stops it and keeps its data. `local destroy --yes` removes its managed volumes as well.
 
-Use `weaviate-cli config show` to inspect the resolved REST and gRPC endpoints without connecting.
+### Other tasks to give your agent
 
-If you are using a remote Weaviate instance, you can use the `weaviate-cli` command to authenticate with your Weaviate instance.
-Here you can see an example on how the configuration file should look like if you are connecting to a WCD cluster:
+- **Inspect without changing anything:** "Use `weaviate-cli` to show me which cluster I'm targeting, whether it's ready, and which collections my identity can see. Distinguish a permissions error from an empty list. Don't change anything."
+- **Prepare a Cloud sandbox:** "Use `weaviate-cli guide cloud` and check whether I'm signed in. Show me the proposed region and where you'll save the one-time admin key. Ask before provisioning anything, and don't print the key." Cloud provisioning delegates to `wcloud`. Complete `cloud login` in an interactive terminal if needed. Use a new, gitignored file with `--wait --write-env <path>` to capture the key. This fork provisions sandboxes; it does not delete Cloud clusters.
+- **Inspect backups:** "Use `weaviate-cli` to list backups on the filesystem backend and report the most recent successful backup you can find. If that backend isn't configured, tell me. Don't start a backup or restore one."
 
-Use the cluster's REST hostname or HTTPS URL for `host`, not its gRPC endpoint. Weaviate Cloud connections require TLS.
+## Which tool should the agent use?
 
-```json
- {
-     "host": "thisisaninventedcluster.url.s3.us-west3.prov.weaviate.cloud",
-     "auth": {
-         "type": "api_key",
-         "api_key": "jfeRFsdfRfSasgsDoNOtTrYToUsErRQwqqdZfghasd"
-     },
-    "headers":{
-        "X-OpenAI-Api-Key":"OPEN_AI_KEY",
-        "X-Cohere-Api-Key":"Cohere_AI_KEY",
-        "X-JinaAI-Api-Key":"JINA_AI_KEY"
-        }
- }
-```
+| Task | Tool |
+| --- | --- |
+| Manage clusters, schemas, tenants, aliases, roles, users, shards, backups or exports | **CLI.** `weaviate-cli guide <topic>` lists the relevant commands; `weaviate-cli guide --schema` returns the command tree as JSON. |
+| Search or upsert objects from an agent | **Native Weaviate MCP** (`/v1/mcp`). Use `weaviate-cli mcp config` to generate the client configuration. |
+| Build an application or a repeatable ingestion pipeline | **Weaviate SDK** in the application's language. |
 
-If you want to allow using different users for different actions in your cluster, you can specify the different users in the configuration file and use the `--user` option to specify which user to use for a specific action.
-An example of how the configuration file should look like is the following:
+For scripts, use `--json` for structured command results (`data`, `error`, `metadata`) and check the process exit code. Run `weaviate-cli --help` for exit codes and connection precedence. For development setup and tests, see [Contributing](CONTRIBUTING.md).
 
-```json
-{
-    "host": "your-weaviate-host",
-    "auth": {
-        "type": "user",
-        "user1": "your-api-key-for-user1",
-        "user2": "your-api-key-for-user2"
-    }
-}
-```
-It's important to note that the "type" key must be set to "user" and the users must be specified in the auth section.
-When using the `weaviate-cli` command, you can specify the user to use for an action by using the `--user` option. For example:
-
-```bash
-weaviate-cli --user user1 create collection --collection movies --vectorizer transformers
-weaviate-cli --user user2 get collection --collection movies
-```
-
-## Shell Completion
-
-Execute the following commands to enable shell completion.
-
-> **Warning**
-> Warp is currently not supporting [dynamic auto completion](https://github.com/warpdotdev/Warp/issues/2925) and thus can not support weaviate-cli completion.
-
-### Zsh
-
-```zsh
-_WEAVIATE_CLI_COMPLETE=zsh_source weaviate-cli > ${fpath[1]}/_weaviate-cli
-autoload -U compinit && compinit
-echo 'autoload -U compinit && compinit' >> ~/.zshrc
-```
-
-### Bash
-
-```bash
-echo 'eval "$(_WEAVIATE_CLI_COMPLETE=bash_source weaviate-cli)"' >> ~/.bashrc
-```
-
-## Requirements
-
-- Python 3.10+
-- Weaviate instance (local or remote)
-
-## Documentation
-
-Detailed documentation will be added soon.
-
-## Supported Model Provider
-
-- Weaviate Embeddings Service (WCD clusters only)
-- Contextionary
-- Transformers
-- OpenAI
-- Ollama
-- Cohere
-- JinaAI
-
-## Community & Support
-
-- [Slack Community](https://weaviate.io/slack) - Join our active community
-- [Stack Overflow](https://stackoverflow.com/questions/tagged/weaviate) - Search using the `weaviate` tag
-- [GitHub Issues](https://github.com/weaviate/weaviate-cli/issues) - Report bugs or request features
-
-## Contributing
-
-We welcome contributions! Please see our [Contributing Guidelines](https://github.com/weaviate/weaviate-cli/blob/main/CONTRIBUTING.md) for
-details.
-
-## License
-
-BSD-3-Clause License
+[BSD 3-Clause License](LICENSE)
