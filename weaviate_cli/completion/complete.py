@@ -1,72 +1,50 @@
-import os
+"""Complete existing role and collection names against the selected CLI target."""
+
+from contextlib import closing
 
 import click
-from click.parser import split_arg_string
+from click.core import ParameterSource
 
-from weaviate_cli.managers.config_manager import ConfigManager
+from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.sdk_warnings import prepare_sdk
-from weaviate_cli.utils import get_client_from_context
 
 
-def get_config_parameter(ctx, args, incomplete):
-    args = split_arg_string(os.environ["COMP_WORDS"])
-    config_file = None
-    if "--config-file" in args:
-        idx = args.index("--config-file")
-        config_file = args[idx + 1]
-
-    return os.path.expanduser(config_file) if config_file is not None else None
-
-
-def get_user_parameter(ctx, args, incomplete):
-    args = split_arg_string(os.environ["COMP_WORDS"])
-    user = None
-    if "--user" in args:
-        idx = args.index("--user")
-        user = args[idx + 1]
-
-    return user
+def _completion_config(ctx: click.Context) -> ConfigManager | None:
+    root = ctx.find_root()
+    options = connection_options(root.params)
+    # Click's resilient parser turns invalid values (e.g. a missing --config-file)
+    # into None. Don't interpret an invalid explicit target as the default target.
+    if any(
+        value is None and root.get_parameter_source(name) is ParameterSource.COMMANDLINE
+        for name, value in options.items()
+    ):
+        return None
+    return ConfigManager(**options)
 
 
-def role_name_complete(ctx: click.Context, param: str, incomplete: str) -> list[str]:
+def role_name_complete(
+    ctx: click.Context, param: click.Parameter, incomplete: str
+) -> list[str]:
+    config = _completion_config(ctx)
+    if config is None:
+        return []
     prepare_sdk()
     from weaviate_cli.managers.role_manager import RoleManager
 
-    config = get_config_parameter(ctx, param, incomplete)
-    user = get_user_parameter(ctx, param, incomplete)
-    ctx.obj = {"config": ConfigManager(config, user)}
-    client = get_client_from_context(ctx)
-    role_man = RoleManager(client)
-    roles = role_man.get_all_roles().values()
-    role_names = []
-
-    for role in roles:
-        if incomplete == "" or (incomplete.lower() in role.name.lower()):
-            role_names.append(role.name)
-
-    client.close()
-
-    return role_names
+    with closing(config.get_client()) as client:
+        roles = RoleManager(client).get_all_roles().values()
+        return [role.name for role in roles if incomplete.lower() in role.name.lower()]
 
 
 def collection_name_complete(
-    ctx: click.Context, param: str, incomplete: str
+    ctx: click.Context, param: click.Parameter, incomplete: str
 ) -> list[str]:
+    config = _completion_config(ctx)
+    if config is None:
+        return []
     prepare_sdk()
     from weaviate_cli.managers.collection_manager import CollectionManager
 
-    config = get_config_parameter(ctx, param, incomplete)
-    user = get_user_parameter(ctx, param, incomplete)
-    ctx.obj = {"config": ConfigManager(config, user)}
-    client = get_client_from_context(ctx)
-    collection_manager = CollectionManager(client)
-    collections = collection_manager.get_all_collections()
-    collection_names = []
-
-    for collection in collections:
-        if incomplete == "" or (incomplete.lower() in collection.lower()):
-            collection_names.append(collection)
-
-    client.close()
-
-    return collection_names
+    with closing(config.get_client()) as client:
+        names = CollectionManager(client).get_all_collections()
+        return [name for name in names if incomplete.lower() in name.lower()]
