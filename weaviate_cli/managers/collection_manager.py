@@ -23,6 +23,7 @@ from weaviate.exceptions import (
 
 from weaviate_cli.defaults import UpdateCollectionDefaults
 from weaviate_cli.errors import CLIError, ExitCode, ValidationIssue
+from weaviate_cli.managers.object_ttl import ttl_from_flags, ttl_from_patch
 from weaviate_cli.specs.collection import (
     is_cross_reference_data_type,
     validate_vector_index_update_fields,
@@ -873,44 +874,8 @@ class CollectionManager:
                 ),
             )
 
-        if "objectTtlConfig" in spec and spec["objectTtlConfig"] is not None:
-            ttl = spec["objectTtlConfig"]
-            if ttl.get("enabled") is False:
-                update_kwargs["object_ttl_config"] = wvc.Reconfigure.ObjectTTL.disable()
-            else:
-                delete_on = _camel_or_snake(ttl, "deleteOn", "delete_on")
-                default_ttl = _camel_or_snake(ttl, "defaultTtl", "default_ttl")
-                filter_expired = _camel_or_snake(
-                    ttl, "filterExpiredObjects", "filter_expired_objects"
-                )
-                if delete_on == "_creationTimeUnix":
-                    update_kwargs["object_ttl_config"] = (
-                        wvc.Reconfigure.ObjectTTL.delete_by_creation_time(
-                            time_to_live=default_ttl,
-                            filter_expired_objects=filter_expired,
-                        )
-                    )
-                elif delete_on == "_lastUpdateTimeUnix":
-                    update_kwargs["object_ttl_config"] = (
-                        wvc.Reconfigure.ObjectTTL.delete_by_update_time(
-                            time_to_live=default_ttl,
-                            filter_expired_objects=filter_expired,
-                        )
-                    )
-                elif isinstance(delete_on, str) and delete_on:
-                    update_kwargs["object_ttl_config"] = (
-                        wvc.Reconfigure.ObjectTTL.delete_by_date_property(
-                            property_name=delete_on,
-                            ttl_offset=default_ttl,
-                            filter_expired_objects=filter_expired,
-                        )
-                    )
-                else:
-                    raise CLIError(
-                        code="INVALID_TTL_CONFIG",
-                        message="objectTtlConfig requires 'enabled: false' or a valid 'deleteOn' target ('_creationTimeUnix', '_lastUpdateTimeUnix', or a date property name).",
-                        exit_code=ExitCode.USAGE,
-                    )
+        if (ttl_patch := spec.get("objectTtlConfig")) is not None:
+            update_kwargs["object_ttl_config"] = ttl_from_patch(ttl_patch)
 
         if "vectorIndexConfig" in spec and spec["vectorIndexConfig"] is not None:
             vic = spec["vectorIndexConfig"]
@@ -1089,26 +1054,12 @@ class CollectionManager:
                 message="Collection name is required.",
                 exit_code=ExitCode.USAGE,
             )
-        if (
-            object_ttl_type not in ("property", "disable")
-            and object_ttl_property_name
-            != UpdateCollectionDefaults.object_ttl_property_name
-        ):
-            raise CLIError(
-                code="INVALID_TTL_CONFIG",
-                message="object_ttl_property_name is only valid when object_ttl_type is 'property'.",
-                exit_code=ExitCode.USAGE,
-            )
-        if (
-            object_ttl_type == "property"
-            and object_ttl_time is not None
-            and not object_ttl_property_name
-        ):
-            raise CLIError(
-                code="INVALID_TTL_CONFIG",
-                message="object_ttl_property_name is required when object_ttl_type is 'property'.",
-                exit_code=ExitCode.USAGE,
-            )
+        object_ttl_config = ttl_from_flags(
+            object_ttl_type,
+            seconds=object_ttl_time,
+            property_name=object_ttl_property_name,
+            filter_expired=object_ttl_filter_expired,
+        )
         if async_enabled is not None:
             self._require_async_enabled_support()
         if async_replication_config is not None and async_enabled is False:
@@ -1186,28 +1137,6 @@ class CollectionManager:
             vec_update = wvc.Reconfigure.VectorIndex.hnsw(
                 filter_strategy=resolved_filter
             )
-
-        object_ttl_config: Any = None
-        if object_ttl_type == "disable":
-            object_ttl_config = wvc.Reconfigure.ObjectTTL.disable()
-        elif object_ttl_time is not None:
-            if object_ttl_type == "create":
-                object_ttl_config = wvc.Reconfigure.ObjectTTL.delete_by_creation_time(
-                    time_to_live=object_ttl_time,
-                    filter_expired_objects=object_ttl_filter_expired,
-                )
-            elif object_ttl_type == "update":
-                object_ttl_config = wvc.Reconfigure.ObjectTTL.delete_by_update_time(
-                    time_to_live=object_ttl_time,
-                    filter_expired_objects=object_ttl_filter_expired,
-                )
-            elif object_ttl_type == "property":
-                assert object_ttl_property_name is not None
-                object_ttl_config = wvc.Reconfigure.ObjectTTL.delete_by_date_property(
-                    property_name=object_ttl_property_name,
-                    ttl_offset=object_ttl_time,
-                    filter_expired_objects=object_ttl_filter_expired,
-                )
 
         col_obj: Collection = self.client.collections.get(collection)
         current_cfg = col_obj.config.get()
