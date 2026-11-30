@@ -18,6 +18,7 @@ from weaviate_cli.runtime import (
     get_runtime,
     handle_command_error,
     require_confirmation,
+    sdk_client,
 )
 from weaviate_cli.utils import get_client_from_context
 
@@ -166,7 +167,6 @@ def list_roles_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role list"
-    client: WeaviateClient | None = None
     try:
         if mine and user_name:
             raise CLIError(
@@ -175,21 +175,21 @@ def list_roles_cli(
                 exit_code=ExitCode.USAGE,
             )
 
-        client = get_client_from_context(ctx)
-        role_man = RoleManager(client)
-        roles: list[Role] = []
-        if mine:
-            roles = list(role_man.role_of_current_user().values())
-        elif user_name:
-            roles = list(
-                role_man.get_roles_from_user(
-                    user_name=user_name, user_type=user_type
-                ).values()
-            )
-        else:
-            roles = list(role_man.get_all_roles().values())
+        with sdk_client(ctx, runtime) as client:
+            role_man = RoleManager(client)
+            roles: list[Role]
+            if mine:
+                roles = list(role_man.role_of_current_user().values())
+            elif user_name:
+                roles = list(
+                    role_man.get_roles_from_user(
+                        user_name=user_name, user_type=user_type
+                    ).values()
+                )
+            else:
+                roles = list(role_man.get_all_roles().values())
 
-        roles_data = [RoleManager.role_to_dict(role) for role in roles]
+            roles_data = [RoleManager.role_to_dict(role) for role in roles]
 
         def _render_text() -> None:
             if not roles_data:
@@ -206,9 +206,6 @@ def list_roles_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -284,18 +281,15 @@ def delete_role_cli(
         hint=f"Re-run with 'weaviate-cli role delete {role_name} --yes' after confirming.",
     )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        RoleManager(client).delete_role(role_name=role_name)
+        with sdk_client(ctx, runtime) as client:
+            RoleManager(client).delete_role(role_name=role_name)
+
         emit_success_message(
             runtime, command, f"Role '{role_name}' deleted successfully."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command("assign", context_settings=DEFAULT_CONTEXT_SETTINGS)

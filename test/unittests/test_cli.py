@@ -123,24 +123,95 @@ def test_shard_update_reports_only_completed_collections(cli_runner, mode):
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
-def test_role_delete_success_output(cli_runner, mode):
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_role_delete_success_output(cli_runner, mode, close_fails):
     with patch("cli.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.roles.exists.side_effect = [True, False]
+        if close_fails:
+            client.close.side_effect = RuntimeError("private connection details")
         result = cli_runner.invoke(main, [mode, "role", "delete", "viewer", "--yes"])
 
     assert result.exit_code == 0, result.stdout
-    assert result.stderr == ""
+    warning = "Could not close the Weaviate client."
+    assert result.stderr == (f"Warning: {warning}\n" if close_fails else "")
     client.roles.delete.assert_called_once_with(role_name="viewer")
+    client.close.assert_called_once_with()
     message = "Role 'viewer' deleted successfully."
     if mode == "--json":
         assert json.loads(result.stdout) == {
             "data": {"status": "success", "message": message},
             "error": None,
-            "metadata": {"command": "role delete", "exit_code": 0},
+            "metadata": {
+                "command": "role delete",
+                "exit_code": 0,
+                **({"warnings": [warning]} if close_fails else {}),
+            },
         }
     else:
         assert result.stdout == message + "\n"
+
+
+@pytest.mark.parametrize("operation_fails", [False, True])
+def test_role_list_close_failure_preserves_operation_outcome(
+    cli_runner, operation_fails
+):
+    with patch("cli.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        client.close.side_effect = RuntimeError("private connection details")
+        if operation_fails:
+            client.roles.list_all.side_effect = WeaviateConnectionError(
+                "connection lost while listing"
+            )
+        else:
+            client.roles.list_all.return_value = {}
+        result = cli_runner.invoke(main, ["--json", "role", "list"])
+
+    warning = "Could not close the Weaviate client."
+    assert result.stderr == f"Warning: {warning}\n"
+    envelope = json.loads(result.stdout)
+    assert envelope["metadata"] == {
+        "command": "role list",
+        "exit_code": result.exit_code,
+        "warnings": [warning],
+    }
+    if operation_fails:
+        assert result.exit_code == 5
+        assert envelope["error"]["code"] == "CONNECTION_FAILED"
+        assert envelope["data"] is None
+    else:
+        assert result.exit_code == 0
+        assert envelope["data"] == {"roles": []}
+        assert envelope["error"] is None
+    client.close.assert_called_once_with()
+
+
+def test_role_list_acquisition_failure_has_no_cleanup_warning(cli_runner):
+    with patch("cli.ConfigManager") as config:
+        acquire = config.return_value.get_client
+        acquire.side_effect = WeaviateConnectionError("unavailable")
+        result = cli_runner.invoke(main, ["--json", "role", "list"])
+    assert result.exit_code == 5
+    envelope = json.loads(result.stdout)
+    assert envelope["error"]["code"] == "CONNECTION_FAILED"
+    assert "warnings" not in envelope["metadata"]
+    assert result.stderr == ""
+    acquire.return_value.close.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("args", "code"),
+    [
+        (["delete", "viewer"], "CONFIRMATION_REQUIRED"),
+        (["list", "--mine", "--user", "alex"], "CONFLICTING_OPTIONS"),
+    ],
+)
+def test_role_pilot_guards_precede_acquisition(cli_runner, args, code):
+    with patch("cli.ConfigManager") as config:
+        result = cli_runner.invoke(main, ["--json", "role", *args])
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == code
+    config.return_value.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
