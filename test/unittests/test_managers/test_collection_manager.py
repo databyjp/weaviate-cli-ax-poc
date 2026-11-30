@@ -263,16 +263,36 @@ def test_delete_only_named_collection(mock_client):
     mock_collections.list_all.assert_not_called()
 
 
-def test_delete_collection_missing_raises_not_found(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = False
+@pytest.mark.parametrize(
+    "operation, args",
+    [
+        ("add_property", ({"name": "title", "dataType": ["text"]},)),
+        ("add_vector", ({"title": {}},)),
+        ("delete_vector", ("title",)),
+        ("delete_property_index", ("title", "searchable")),
+        ("update_collection_from_spec", ({"description": "new"},)),
+        ("update_collection", ()),
+        ("delete_collection", ()),
+    ],
+)
+def test_mutation_rejects_missing_collection(mock_client, operation, args):
+    mock_client.collections = MagicMock()
+    mock_client.collections.exists.return_value = False
     manager = CollectionManager(mock_client)
 
     with pytest.raises(CLIError) as exc_info:
-        manager.delete_collection("Missing")
+        getattr(manager, operation)("Missing", *args)
+
     assert exc_info.value.code == "COLLECTION_NOT_FOUND"
     assert exc_info.value.exit_code == ExitCode.NOT_FOUND
+    assert exc_info.value.message == "Collection 'Missing' does not exist."
+    assert (
+        exc_info.value.hint
+        == "Run 'weaviate-cli collection list' to see existing collections."
+    )
+    mock_client.collections.exists.assert_called_once_with("Missing")
+    mock_client.collections.get.assert_not_called()
+    mock_client.collections.delete.assert_not_called()
 
 
 def test_update_collection_with_ttl_and_warnings(mock_client):
@@ -542,6 +562,45 @@ def test_update_collection_from_spec_and_named_vector_flags(mock_client):
         manager.update_collection(collection="Articles", vector_index="hnsw_pathseer")
     assert multi_exc.value.code == "MISSING_VECTOR_NAME"
     assert multi_exc.value.exit_code == ExitCode.USAGE
+
+
+def test_declarative_update_builds_inferred_hfresh_and_nested_dynamic_indexes(
+    mock_client,
+):
+    mock_client.collections = MagicMock()
+    mock_client.collections.exists.return_value = True
+    manager = CollectionManager(mock_client)
+    config = mock_client.collections.get.return_value.config
+    current = config.get.return_value
+    current.vector_index_type = None
+    manager.update_collection_from_spec(
+        "Articles", {"vectorIndexConfig": {"searchProbe": 13}}
+    )
+    assert config.update.call_args.kwargs["vectorizer_config"].searchProbe == 13
+
+    current.vector_config = {"body": MagicMock()}
+    manager.update_collection_from_spec(
+        "Articles",
+        {
+            "vectorConfig": {
+                "body": {
+                    "vectorIndexConfig": {
+                        "threshold": 6000,
+                        "hnsw": {"ef": 54},
+                        "flat": {"vectorCacheMaxObjects": 700},
+                    }
+                }
+            }
+        },
+    )
+    vector = config.update.call_args.kwargs["vector_config"]
+    assert vector.name == "body"
+    index = vector.vectorIndexConfig
+    assert (index.threshold, index.hnsw.ef, index.flat.vectorCacheMaxObjects) == (
+        6000,
+        54,
+        700,
+    )
 
 
 def test_update_collection_from_spec_rejects_index_type_incompatible_fields(

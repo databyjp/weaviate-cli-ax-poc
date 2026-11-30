@@ -124,9 +124,12 @@ def test_status_manager_degrades_gracefully_on_forbidden_nodes_and_collections()
     assert len(status["warnings"]) == 2
 
 
-def test_status_manager_handles_anonymous_cluster_without_user():
+@pytest.mark.parametrize(
+    "error", [AuthenticationFailedError("not enabled"), RuntimeError("unavailable")]
+)
+def test_status_treats_user_identity_as_optional(error):
     client = _mock_client()
-    client.users.get_my_user.side_effect = AuthenticationFailedError("not enabled")
+    client.users.get_my_user.side_effect = error
 
     manager = StatusManager(
         client,
@@ -137,6 +140,7 @@ def test_status_manager_handles_anonymous_cluster_without_user():
     )
     status = manager.get_status()
     assert status["user"] is None
+    assert status["warnings"] == []
 
 
 def test_probe_mcp_endpoint_handles_200_404_403_and_error():

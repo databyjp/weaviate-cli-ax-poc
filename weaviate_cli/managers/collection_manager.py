@@ -339,14 +339,8 @@ def _infer_index_type(
     return "hnsw"
 
 
-def _build_vector_index_update(
-    index_type: str | None,
-    vic: dict[str, Any],
-    *,
-    fallback_type: str | None = None,
-) -> Any:
-    """Convert a vectorIndexConfig patch dict into a Reconfigure.VectorIndex object."""
-    resolved_type = _infer_index_type(index_type, vic, fallback_type)
+def _build_vector_index_update(resolved_type: str, vic: dict[str, Any]) -> Any:
+    """Build the SDK update for the index type used to validate this patch."""
     quantizer = _build_quantizer_update(vic)
 
     if resolved_type == "flat":
@@ -601,6 +595,15 @@ class CollectionManager:
             "already_exists": False,
         }
 
+    def _require_existing_collection(self, collection: str) -> None:
+        if not self.client.collections.exists(collection):
+            raise CLIError(
+                code="COLLECTION_NOT_FOUND",
+                message=f"Collection '{collection}' does not exist.",
+                exit_code=ExitCode.NOT_FOUND,
+                hint="Run 'weaviate-cli collection list' to see existing collections.",
+            )
+
     def add_property(
         self,
         collection: str,
@@ -609,13 +612,7 @@ class CollectionManager:
         if_not_exists: bool = False,
     ) -> dict[str, Any]:
         """Add a property or cross-reference to an existing collection."""
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         prop_name = str(prop_spec["name"])
         data_type = list(prop_spec["dataType"])
@@ -680,13 +677,7 @@ class CollectionManager:
         if_not_exists: bool = False,
     ) -> dict[str, Any]:
         """Add one or more named vectors to an existing collection."""
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         current_cfg = col_obj.config.get()
@@ -727,13 +718,7 @@ class CollectionManager:
         vector_name: str,
     ) -> dict[str, Any]:
         """Drop a named vector index (and its vectors) asynchronously."""
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         col_obj.config.delete_vector_index(vector_name)
@@ -770,13 +755,7 @@ class CollectionManager:
                 hint="Valid index types: searchable, filterable, range-filters.",
             )
 
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         deleted = bool(
@@ -799,13 +778,7 @@ class CollectionManager:
     ) -> dict[str, Any]:
         """Apply a validated declarative JSON update patch to an existing collection."""
         self.check_replication_compatibility(spec)
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         current_cfg = col_obj.config.get()
@@ -919,9 +892,7 @@ class CollectionManager:
                     issues=live_vic_issues,
                 )
             update_kwargs["vectorizer_config"] = _build_vector_index_update(
-                explicit_type,
-                vic,
-                fallback_type=fallback_type,
+                resolved_type, vic
             )
 
         if "vectorConfig" in spec and spec["vectorConfig"] is not None:
@@ -990,9 +961,8 @@ class CollectionManager:
                     wvc.Reconfigure.Vectors.update(
                         name=vec_name,
                         vector_index_config=_build_vector_index_update(
-                            explicit_vec_type,
+                            resolved_vec_type,
                             vic_patch,
-                            fallback_type=existing_type,
                         ),
                     )
                 )
@@ -1078,13 +1048,7 @@ class CollectionManager:
 
         warnings = self._collect_async_replication_warnings(async_replication_config)
 
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         resolved_filter = (
             VectorFilterStrategy(filter_strategy)
@@ -1251,13 +1215,7 @@ class CollectionManager:
 
     def delete_collection(self, collection: str) -> dict[str, Any]:
         """Delete the named collection, or raise COLLECTION_NOT_FOUND if it is absent."""
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
+        self._require_existing_collection(collection)
 
         self.client.collections.delete(collection)
         return {"deleted": [collection], "count": 1}

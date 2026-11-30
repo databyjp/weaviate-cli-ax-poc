@@ -16,6 +16,7 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     sdk_client,
 )
 
@@ -96,12 +97,7 @@ def tenant_group() -> None:
     type=int,
     help="Number of tenants to create per batch (default: all in one batch).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_tenants_cli(
     ctx: click.Context,
@@ -182,12 +178,7 @@ def create_tenants_cli(
     help="Maximum number of tenants to return/display (counts still reflect all matching tenants).",
 )
 @click.option("--verbose", is_flag=True, help="Print each tenant name and status.")
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_tenants_cli(
     ctx: click.Context,
@@ -251,12 +242,7 @@ def list_tenants_cli(
     shell_complete=collection_name_complete,
 )
 @click.option("--verbose", is_flag=True, help="Print verbose output.")
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_tenant_cli(
     ctx: click.Context,
@@ -309,12 +295,7 @@ def get_tenant_cli(
     type=click.Choice(["hot", "active", "cold", "inactive", "frozen", "offloaded"]),
     help="Target activity state for the tenants.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def update_tenants_cli(
     ctx: click.Context,
@@ -368,12 +349,7 @@ def update_tenants_cli(
     default=False,
     help="Confirm destructive tenant deletion (required).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_tenants_cli(
     ctx: click.Context,

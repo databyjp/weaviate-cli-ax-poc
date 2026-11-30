@@ -15,6 +15,7 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
     sdk_client,
 )
@@ -92,12 +93,7 @@ def replication_group() -> None:
     show_default=True,
     help="Maximum seconds to wait when --wait is enabled.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_replication_cli(
     ctx: click.Context,
@@ -174,12 +170,7 @@ def create_replication_cli(
     default=False,
     help="Include replication operation history.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_replications_cli(
     ctx: click.Context,
@@ -231,12 +222,7 @@ def list_replications_cli(
     default=False,
     help="Include replication operation history.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_replication_cli(
     ctx: click.Context, op_id: str, history: bool, json_output: bool | None
@@ -269,12 +255,7 @@ def get_replication_cli(
 
 @replication_group.command("cancel", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("op_id")
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cancel_replication_cli(
     ctx: click.Context, op_id: str, json_output: bool | None
@@ -314,12 +295,7 @@ def cancel_replication_cli(
     default=False,
     help="Confirm deleting all replication operations (required with --all).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_replication_cli(
     ctx: click.Context,

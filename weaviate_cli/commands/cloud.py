@@ -23,6 +23,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
 )
 
 
@@ -182,12 +183,7 @@ def cloud_group() -> None:
     default=False,
     help="Re-download and overwrite an existing cached wcloud binary.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_install_wcloud(
     ctx: click.Context,
@@ -239,12 +235,7 @@ def cloud_install_wcloud(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_login(
     ctx: click.Context,
@@ -284,12 +275,7 @@ def cloud_login(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_whoami(
     ctx: click.Context, install_wcloud: bool, json_output: bool | None
@@ -321,12 +307,7 @@ def cloud_whoami(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_logout(
     ctx: click.Context, install_wcloud: bool, json_output: bool | None
@@ -358,12 +339,7 @@ def cloud_logout(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_regions(
     ctx: click.Context, install_wcloud: bool, json_output: bool | None
@@ -458,12 +434,7 @@ def cloud_regions(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_create(
     ctx: click.Context,
@@ -510,12 +481,7 @@ def cloud_create(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_list(
     ctx: click.Context, install_wcloud: bool, json_output: bool | None
@@ -578,12 +544,7 @@ def cloud_list(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_get(
     ctx: click.Context,
@@ -623,12 +584,7 @@ def cloud_get(
     default=False,
     help="Download and install pinned wcloud (SHA-256 verified) if not found.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cloud_status(
     ctx: click.Context,

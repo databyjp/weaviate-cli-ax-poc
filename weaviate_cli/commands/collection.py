@@ -29,6 +29,7 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
     sdk_client,
 )
@@ -156,12 +157,7 @@ def collection_group() -> None:
     default=False,
     help="Succeed without error if the collection already exists.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_collection_cli(
     ctx: click.Context,
@@ -350,12 +346,7 @@ def create_collection_cli(
 
 
 @collection_group.command("list", context_settings=DEFAULT_CONTEXT_SETTINGS)
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_collections_cli(ctx: click.Context, json_output: bool | None) -> None:
     """List collections and their schema settings, without tenant or object counts."""
@@ -388,12 +379,7 @@ def list_collections_cli(ctx: click.Context, json_output: bool | None) -> None:
     type=TENANT,
     help="Required for multi-tenant collections; count only this tenant.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def count_collection_cli(
     ctx: click.Context, name: str, tenant: str | None, json_output: bool | None
@@ -423,12 +409,7 @@ def count_collection_cli(
 @click.argument(
     "name", type=QUALIFIED_COLLECTION, shell_complete=collection_name_complete
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_collection_cli(ctx: click.Context, name: str, json_output: bool | None) -> None:
     """Get the /v1/schema configuration for a specific collection."""
@@ -551,12 +532,7 @@ def get_collection_cli(ctx: click.Context, name: str, json_output: bool | None) 
     default=False,
     help="Succeed without error if the property or cross-reference already exists.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def add_property_cli(
     ctx: click.Context,
@@ -792,12 +768,7 @@ def add_property_cli(
     default=False,
     help="Skip named vectors that already exist instead of failing.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def add_vector_cli(
     ctx: click.Context,
@@ -990,12 +961,7 @@ def add_vector_cli(
     default=False,
     help="Confirm destructive and irreversible named vector deletion (required).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_vector_cli(
     ctx: click.Context,
@@ -1066,12 +1032,7 @@ def delete_vector_cli(
     default=False,
     help="Confirm destructive property index deletion (required).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_property_index_cli(
     ctx: click.Context,
@@ -1280,12 +1241,7 @@ def delete_property_index_cli(
     multiple=True,
     help=ASYNC_REPLICATION_CONFIG_HELP,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def update_collection_cli(
     ctx: click.Context,
@@ -1511,12 +1467,7 @@ def update_collection_cli(
     default=False,
     help="Confirm destructive collection deletion (required).",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_collection_cli(
     ctx: click.Context,

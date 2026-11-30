@@ -36,24 +36,6 @@ def _is_forbidden_error(exc: Exception) -> bool:
     return False
 
 
-def _is_auth_or_not_supported_error(exc: Exception) -> bool:
-    from weaviate.exceptions import (
-        AuthenticationFailedError,
-        InsufficientPermissionsError,
-        MissingScopeError,
-        UnexpectedStatusCodeError,
-    )
-
-    if isinstance(
-        exc,
-        (AuthenticationFailedError, InsufficientPermissionsError, MissingScopeError),
-    ):
-        return True
-    if isinstance(exc, UnexpectedStatusCodeError):
-        return getattr(exc, "status_code", None) in {401, 403, 404, 405, 501}
-    return False
-
-
 def _parse_mcp_jsonrpc_body(response: httpx.Response) -> dict[str, Any] | None:
     """Parse a Streamable HTTP MCP response (application/json or text/event-stream)."""
     content_type = (response.headers.get("content-type") or "").lower()
@@ -227,9 +209,7 @@ class StatusManager:
     def _inspect_user(self) -> dict[str, Any] | None:
         try:
             own_user = self.client.users.get_my_user()
-        except Exception as exc:
-            if _is_auth_or_not_supported_error(exc):
-                return None
+        except Exception:
             return None
 
         user_id = getattr(own_user, "user_id", None)

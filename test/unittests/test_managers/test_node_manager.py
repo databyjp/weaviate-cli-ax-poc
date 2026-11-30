@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from unittest.mock import Mock
 
 import pytest
@@ -260,6 +260,45 @@ def test_get_collection_shards_nonexistent_collection(
     shards = node_manager.get_collection_shards("NonexistentCollection")
 
     assert len(shards) == 0
+
+
+def test_replica_fold_keeps_collection_identity_and_first_replica_state(
+    mock_client, populated_cluster_nodes
+):
+    first, second = populated_cluster_nodes[:2]
+    books = replace(
+        first.shards[0],
+        collection="Books",
+        name="shared",
+        vector_queue_length=2,
+        compressed=False,
+        loaded=True,
+        vector_indexing_status="READY",
+    )
+    first.shards = [books, replace(books, collection="Articles")]
+    second.shards = [
+        replace(
+            books,
+            vector_queue_length=3,
+            compressed=True,
+            loaded=False,
+            vector_indexing_status="INDEXING",
+        )
+    ]
+    manager = NodeManager(mock_client)
+
+    all_shards = manager.get_shards_objects(nodes=[first, second])
+    assert [shard.collection for shard in all_shards] == ["Books", "Articles"]
+    assert all_shards[1].vector_queue_length == 2
+    assert manager.get_collection_shards("Books", nodes=[first, second]) == [
+        all_shards[0]
+    ]
+    merged = all_shards[0]
+    assert (merged.vector_queue_length, merged.compressed) == (5, True)
+    assert (merged.loaded, merged.vector_indexing_status) == (True, "READY")
+    assert manager.get_shards_objects(nodes=[]) == []
+    assert manager.get_collection_shards("Books", nodes=[]) == []
+    mock_client.cluster.nodes.assert_not_called()
 
 
 def test_node_list_surfaces_queue_length_compressed_and_shard_filter(

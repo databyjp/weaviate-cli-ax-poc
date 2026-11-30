@@ -20,6 +20,7 @@ from weaviate_cli.runtime import (
     emit_success_message,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
     sdk_client,
 )
@@ -122,12 +123,7 @@ def role_group() -> None:
     required=True,
     help=PERMISSION_HELP_STRING,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_role_cli(
     ctx: click.Context,
@@ -168,12 +164,7 @@ def create_role_cli(
     is_flag=True,
     help="List roles assigned to the current authenticated user.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_roles_cli(
     ctx: click.Context,
@@ -230,12 +221,7 @@ def list_roles_cli(
 
 @role_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("role_name", shell_complete=role_name_complete)
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_role_cli(ctx: click.Context, role_name: str, json_output: bool | None) -> None:
     """Get details for a specific role."""
@@ -274,12 +260,7 @@ def get_role_cli(ctx: click.Context, role_name: str, json_output: bool | None) -
     default=False,
     help="Confirm deleting the RBAC role.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def delete_role_cli(
     ctx: click.Context, role_name: str, yes: bool, json_output: bool | None
@@ -335,12 +316,7 @@ def delete_role_cli(
     default="db",
     help="Type of user when --user is specified (default: 'db').",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def assign_role_cli(
     ctx: click.Context,
@@ -410,12 +386,7 @@ def assign_role_cli(
     default="db",
     help="Type of user when --user is specified (default: 'db').",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def revoke_role_cli(
     ctx: click.Context,
@@ -475,12 +446,7 @@ _SHORT_PERMISSION_HELP = (
     required=True,
     help=_SHORT_PERMISSION_HELP,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def add_permission_cli(
     ctx: click.Context,
@@ -515,12 +481,7 @@ def add_permission_cli(
     required=True,
     help=_SHORT_PERMISSION_HELP,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def revoke_permission_cli(
     ctx: click.Context,
@@ -568,12 +529,7 @@ def revoke_permission_cli(
     required=True,
     help=_SHORT_PERMISSION_HELP,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def check_permission_cli(
     ctx: click.Context,

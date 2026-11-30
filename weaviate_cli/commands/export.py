@@ -17,6 +17,7 @@ from weaviate_cli.runtime import (
     emit_success_message,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     sdk_client,
 )
 
@@ -92,12 +93,7 @@ def export_group() -> None:
     default=CreateExportCollectionDefaults.wait,
     help="Wait for the export to complete before returning.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_export_cli(
     ctx: click.Context,
@@ -147,12 +143,7 @@ def create_export_cli(
     type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
     help=f"Export storage backend (default: '{GetExportCollectionDefaults.backend}').",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_export_cli(
     ctx: click.Context,
@@ -189,12 +180,7 @@ def get_export_cli(
     type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
     help=f"Export storage backend (default: '{CancelExportCollectionDefaults.backend}').",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cancel_export_cli(
     ctx: click.Context,

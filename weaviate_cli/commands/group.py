@@ -14,6 +14,7 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     sdk_client,
 )
 
@@ -40,12 +41,7 @@ def group_group() -> None:
     help="List groups assigned to a specific RBAC role.",
     shell_complete=role_name_complete,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_groups_cli(
     ctx: click.Context,
@@ -115,12 +111,7 @@ def list_groups_cli(
     default=False,
     help="Include full permissions for each role assigned to the group.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_group_cli(
     ctx: click.Context,
@@ -175,12 +166,7 @@ def get_group_cli(
     help="Role name to assign to the OIDC group (repeatable).",
     shell_complete=role_name_complete,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def assign_group_role_cli(
     ctx: click.Context,
@@ -223,12 +209,7 @@ def assign_group_role_cli(
     help="Role name to revoke from the OIDC group (repeatable).",
     shell_complete=role_name_complete,
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def revoke_group_role_cli(
     ctx: click.Context,

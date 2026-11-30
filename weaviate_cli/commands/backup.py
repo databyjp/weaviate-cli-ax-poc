@@ -22,6 +22,7 @@ from weaviate_cli.runtime import (
     emit_success_message,
     get_runtime,
     handle_command_error,
+    leaf_json_option,
     require_confirmation,
     sdk_client,
 )
@@ -117,12 +118,7 @@ def backup_group() -> None:
     default=False,
     help="Sort backups by starting time ascending.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def list_backups_cli(
     ctx: click.Context,
@@ -240,12 +236,7 @@ def _validate_selector(
     default=CreateBackupDefaults.incremental_base_backup_id,
     help="Backup ID of the previous backup to create an incremental backup from.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def create_backup_cli(
     ctx: click.Context,
@@ -316,12 +307,7 @@ def create_backup_cli(
     default=None,
     help="Custom storage path within the backend or bucket.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def get_backup_cli(
     ctx: click.Context,
@@ -433,12 +419,7 @@ def get_backup_cli(
     default=False,
     help="Confirm restoring the backup onto the cluster.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def restore_backup_cli(
     ctx: click.Context,
@@ -525,12 +506,7 @@ def restore_backup_cli(
     default=CancelBackupDefaults.path,
     help="Custom storage path within the backend or bucket.",
 )
-@click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+@leaf_json_option
 @click.pass_context
 def cancel_backup_cli(
     ctx: click.Context,

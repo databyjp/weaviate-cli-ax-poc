@@ -216,9 +216,11 @@ def test_auth_precheck_fails_fast_in_non_tty_and_prompts_in_tty(tmp_path):
     fake_bin.chmod(0o755)
 
     logged_in = False
+    calls = []
 
     def runner(args: Sequence[str]) -> CommandResult:
         cmd = list(args)
+        calls.append(cmd[1:3])
         if cmd[1:3] == ["auth", "whoami"]:
             if not logged_in:
                 return CommandResult(
@@ -263,10 +265,13 @@ def test_auth_precheck_fails_fast_in_non_tty_and_prompts_in_tty(tmp_path):
     assert login_err.value.code == "WCLOUD_AUTH_INTERACTIVE_REQUIRED"
     assert login_err.value.exit_code == ExitCode.AUTH
 
+    assert calls == [["auth", "whoami"]]
+    calls.clear()
+
     # Interactive TTY prompts and runs interactive login
     def interactive_login(args: Sequence[str]) -> int:
         nonlocal logged_in
-        assert list(args)[1:3] == ["auth", "login"]
+        calls.append(list(args[1:3]))
         logged_in = True
         return 0
 
@@ -278,6 +283,12 @@ def test_auth_precheck_fails_fast_in_non_tty_and_prompts_in_tty(tmp_path):
         prompt_fn=lambda _: True,
     )
     regions = tty_mgr.list_regions()
+    assert calls == [
+        ["auth", "whoami"],
+        ["auth", "login"],
+        ["auth", "whoami"],
+        ["region", "list"],
+    ]
     assert regions["count"] == 1
     assert regions["regions"][0]["id"] == "eu-central-1"
 

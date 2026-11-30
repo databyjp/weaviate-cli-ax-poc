@@ -210,7 +210,12 @@ class NodeManager:
     ) -> list[ShardInfo]:
         if nodes is None:
             nodes = self.__get_nodes_verbose(shard=shard_name)
+        return self._collect_shards(nodes, shard_name=shard_name)
 
+    @staticmethod
+    def _collect_shards(
+        nodes, *, collection: str | None = None, shard_name: str | None = None
+    ) -> list[ShardInfo]:
         shard_dict: dict[str, ShardInfo] = {}
 
         for node in nodes:
@@ -218,6 +223,8 @@ class NodeManager:
                 continue
 
             for shard in node.shards:
+                if collection is not None and shard.collection != collection:
+                    continue
                 if shard_name is not None and shard.name != shard_name:
                     continue
                 shard_key = f"{shard.collection}:{shard.name}"
@@ -280,37 +287,9 @@ class NodeManager:
                 collection=collection_name, shard=shard_name
             )
 
-        shard_dict: dict[str, ShardInfo] = {}
-
-        for node in nodes:
-            if not node.shards:
-                continue
-
-            for shard in node.shards:
-                if shard.collection != collection_name:
-                    continue
-                if shard_name is not None and shard.name != shard_name:
-                    continue
-
-                qlen = int(getattr(shard, "vector_queue_length", 0) or 0)
-                compressed = getattr(shard, "compressed", None)
-                if shard.name not in shard_dict:
-                    shard_dict[shard.name] = ShardInfo(
-                        name=shard.name,
-                        collection=shard.collection,
-                        node_objects={},
-                        vector_indexing_status=shard.vector_indexing_status,
-                        loaded=shard.loaded,
-                        vector_queue_length=qlen,
-                        compressed=compressed,
-                    )
-                else:
-                    shard_dict[shard.name].vector_queue_length += qlen
-                    if compressed is True:
-                        shard_dict[shard.name].compressed = True
-                shard_dict[shard.name].node_objects[node.name] = shard.object_count
-
-        return list(shard_dict.values())
+        return self._collect_shards(
+            nodes, collection=collection_name, shard_name=shard_name
+        )
 
     def __get_nodes_verbose(
         self, collection: str | None = None, shard: str | None = None
