@@ -3,8 +3,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import weaviate
 
-from weaviate_cli.managers.config_manager import ConfigManager
-
 
 @pytest.fixture
 def mock_client():
@@ -28,16 +26,3 @@ def cli_stdout():
         return result.stdout
 
     return invoke
-
-
-@pytest.fixture
-def mock_config():
-    config = MagicMock(spec=ConfigManager)
-    return config
-
-
-@pytest.fixture
-def mock_click_context(mock_config):
-    ctx = MagicMock()
-    ctx.obj = {"config": mock_config}
-    return ctx

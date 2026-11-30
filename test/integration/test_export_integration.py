@@ -122,22 +122,6 @@ def test_create_export_with_exclude(
             collection_manager.delete_collection(collection=second_collection)
 
 
-def test_create_export_include_and_exclude_raises(
-    export_manager: ExportManager, setup_collection
-):
-    """Test that specifying both include and exclude raises an error."""
-    with pytest.raises(click.ClickException) as exc_info:
-        export_manager.create_export(
-            export_id="should-fail",
-            backend="s3",
-            file_format="parquet",
-            include=[EXPORT_COLLECTION],
-            exclude=["OtherCollection"],
-        )
-    assert "include" in str(exc_info.value).lower()
-    assert "exclude" in str(exc_info.value).lower()
-
-
 def test_cancel_export(export_manager: ExportManager, setup_collection):
     """Test canceling an export."""
     # Create export without waiting

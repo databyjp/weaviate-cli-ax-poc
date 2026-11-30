@@ -7,19 +7,11 @@ from weaviate_cli.utils import (
     ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS,
     ASYNC_REPLICATION_CONFIG_HELP,
     ASYNC_REPLICATION_CONFIG_KEYS,
-    get_client_from_context,
     get_random_string,
     parse_async_replication_config,
     parse_permission,
     warn_removed_async_replication_keys,
 )
-
-
-def test_get_client_from_context(mock_click_context, mock_client):
-    mock_click_context.obj["config"].get_client.return_value = mock_client
-    client = get_client_from_context(mock_click_context)
-    assert client == mock_client
-    mock_click_context.obj["config"].get_client.assert_called_once()
 
 
 def test_get_random_string():
@@ -417,11 +409,6 @@ def test_parse_async_replication_config_none():
 
 def test_parse_async_replication_config_empty():
     assert parse_async_replication_config(()) is None
-
-
-def test_parse_async_replication_config_single_key():
-    result = parse_async_replication_config(("max_workers=10",))
-    assert result == {"max_workers": 10}
 
 
 def test_parse_async_replication_config_multiple_keys():

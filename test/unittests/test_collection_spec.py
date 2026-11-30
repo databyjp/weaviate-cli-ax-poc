@@ -20,14 +20,11 @@ from weaviate_cli.specs.collection import (
 
 def test_template_is_valid():
     template = get_collection_template()
-    prepared, issues = validate_collection_spec(template)
+    parsed = parse_collection_json(json.dumps(template))
+    assert parsed == template
+    prepared, issues = validate_collection_spec(parsed)
     assert issues == []
     assert prepared["class"] == "Articles"
-
-
-def test_parse_collection_json_valid():
-    parsed = parse_collection_json('{"class": "Articles"}')
-    assert parsed == {"class": "Articles"}
 
 
 def test_parse_collection_json_invalid_syntax():
@@ -234,13 +231,6 @@ def test_validate_cluster_available_modules():
         available_modules=["text2vec-weaviate"],
     )
     assert ok_issues == []
-
-
-def test_template_json_round_trip():
-    raw = json.dumps(get_collection_template())
-    parsed = parse_collection_json(raw)
-    _, issues = validate_collection_spec(parsed)
-    assert issues == []
 
 
 def test_validate_rejects_vectorizer_none_and_index_with_vector_config():

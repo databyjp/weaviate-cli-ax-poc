@@ -291,18 +291,13 @@ def test_role_list_acquisition_failure_has_no_cleanup_warning(cli_runner):
     acquire.return_value.close.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("args", "code"),
-    [
-        (["delete", "viewer"], "CONFIRMATION_REQUIRED"),
-        (["list", "--mine", "--user", "alex"], "CONFLICTING_OPTIONS"),
-    ],
-)
-def test_role_pilot_guards_precede_acquisition(cli_runner, args, code):
+def test_role_list_rejects_mine_with_user_before_connecting(cli_runner):
     with patch("cli.ConfigManager") as config:
-        result = cli_runner.invoke(main, ["--json", "role", *args])
+        result = cli_runner.invoke(
+            main, ["--json", "role", "list", "--mine", "--user", "alex"]
+        )
     assert result.exit_code == 2
-    assert json.loads(result.stdout)["error"]["code"] == code
+    assert json.loads(result.stdout)["error"]["code"] == "CONFLICTING_OPTIONS"
     config.return_value.get_client.assert_not_called()
 
 

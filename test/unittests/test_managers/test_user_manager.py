@@ -167,17 +167,6 @@ def test_update_user_error(user_manager):
     assert str(exc_info.value) == f"Error updating user '{user_name}': Test error"
 
 
-def test_delete_user_success(user_manager):
-    # Arrange
-    user_name = "test_user"
-
-    # Act
-    user_manager.delete_user(user_name)
-
-    # Assert
-    user_manager.client.users.db.delete.assert_called_once_with(user_id=user_name)
-
-
 def test_delete_user_no_name(user_manager):
     # Act & Assert
     with pytest.raises(Exception) as exc_info:

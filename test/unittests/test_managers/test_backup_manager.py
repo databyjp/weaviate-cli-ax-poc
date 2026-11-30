@@ -324,144 +324,46 @@ def test_restore_backup_with_wait_non_success_raises(
 
 
 # ---------------------------------------------------------------------------
-# get_backup — restore=True (get_restore_status)
+# get_backup — status routing and output
 # ---------------------------------------------------------------------------
 
 
-def _make_backup_status_mock(
-    backup_id: str = "my-backup",
-    path: str = "/backups/my-backup",
-    status: str = "SUCCESS",
-) -> MagicMock:
-    """Return a status response without collection details."""
-    mock_status = MagicMock()
-    mock_status.backup_id = backup_id
-    mock_status.path = path
-    mock_status.status = status
-    return mock_status
-
-
-def test_get_backup_restore_true_text_output(
-    mock_client_with_backup: MagicMock, cli_stdout
-) -> None:
-    """
-    get_backup with restore=True calls get_restore_status and prints text output.
-    """
-    mock_status = _make_backup_status_mock()
-    mock_client_with_backup.backup.get_restore_status.return_value = mock_status
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+@pytest.mark.parametrize(
+    "options, expected_method, other_method",
+    [
+        ("", "get_create_status", "get_restore_status"),
+        ("--restore", "get_restore_status", "get_create_status"),
+    ],
+    ids=["create-status", "restore-status"],
+)
+def test_backup_get_routes_and_renders_status(
+    mock_client_with_backup, cli_stdout, mode, options, expected_method, other_method
+):
+    backup = mock_client_with_backup.backup
+    lookup = getattr(backup, expected_method)
+    lookup.return_value = MagicMock(
+        backup_id="my-backup", path="/snapshots/latest", status="SUCCESS"
+    )
 
     stdout = cli_stdout(
-        mock_client_with_backup, "--no-json backup get my-backup --backend s3 --restore"
+        mock_client_with_backup, f"{mode} backup get my-backup {options}"
     )
 
-    mock_client_with_backup.backup.get_restore_status.assert_called_once_with(
-        backup_id="my-backup",
-        backend="s3",
-    )
-    assert "my-backup" in stdout
-    assert "/backups/my-backup" in stdout
-    assert "SUCCESS" in stdout
-
-
-def test_get_backup_restore_true_json_output(
-    mock_client_with_backup: MagicMock, cli_stdout
-) -> None:
-    """
-    get_backup with restore=True and json_output=True emits JSON.
-    """
-    mock_status = _make_backup_status_mock()
-    mock_client_with_backup.backup.get_restore_status.return_value = mock_status
-
-    stdout = cli_stdout(
-        mock_client_with_backup, "--json backup get my-backup --backend s3 --restore"
-    )
-
-    data = json.loads(stdout)["data"]
-    assert data["backup_id"] == "my-backup"
-    assert data["path"] == "/backups/my-backup"
-    assert "SUCCESS" in data["status"]
-
-
-def test_get_backup_restore_true_does_not_call_get_create_status(
-    backup_manager: BackupManager, mock_client_with_backup: MagicMock, capsys
-) -> None:
-    """
-    get_backup with restore=True never calls get_create_status.
-    """
-    mock_status = _make_backup_status_mock()
-    mock_client_with_backup.backup.get_restore_status.return_value = mock_status
-
-    backup_manager.get_backup(
-        backend="s3",
-        backup_id="my-backup",
-        restore=True,
-    )
-
-    mock_client_with_backup.backup.get_create_status.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
-# get_backup — restore=False with backup_id (get_create_status)
-# ---------------------------------------------------------------------------
-
-
-def test_get_backup_restore_false_with_id_text_output(
-    mock_client_with_backup: MagicMock, cli_stdout
-) -> None:
-    """
-    get_backup with restore=False and a backup_id calls get_create_status and prints text.
-    """
-    mock_status = _make_backup_status_mock()
-    mock_client_with_backup.backup.get_create_status.return_value = mock_status
-
-    stdout = cli_stdout(
-        mock_client_with_backup, "--no-json backup get my-backup --backend s3"
-    )
-
-    mock_client_with_backup.backup.get_create_status.assert_called_once_with(
-        backup_id="my-backup",
-        backend="s3",
-    )
-    assert "my-backup" in stdout
-    assert "/backups/my-backup" in stdout
-    assert "SUCCESS" in stdout
-
-
-def test_get_backup_restore_false_with_id_json_output(
-    mock_client_with_backup: MagicMock, cli_stdout
-) -> None:
-    """
-    get_backup with restore=False and a backup_id and json_output=True emits JSON.
-    """
-    mock_status = _make_backup_status_mock()
-    mock_client_with_backup.backup.get_create_status.return_value = mock_status
-
-    stdout = cli_stdout(
-        mock_client_with_backup, "--json backup get my-backup --backend s3"
-    )
-
-    data = json.loads(stdout)["data"]
-    assert data["backup_id"] == "my-backup"
-    assert data["path"] == "/backups/my-backup"
-    assert "SUCCESS" in data["status"]
-
-
-def test_get_backup_restore_false_with_id_does_not_call_get_restore_status(
-    backup_manager: BackupManager, mock_client_with_backup: MagicMock, capsys
-) -> None:
-    """
-    get_backup with restore=False never calls get_restore_status.
-    """
-    mock_status = _make_backup_status_mock()
-    mock_client_with_backup.backup.get_create_status.return_value = mock_status
-
-    backup_manager.get_backup(
-        backend="s3",
-        backup_id="my-backup",
-        restore=False,
-    )
-
-    mock_client_with_backup.backup.get_restore_status.assert_not_called()
+    lookup.assert_called_once_with(backup_id="my-backup", backend="s3")
+    getattr(backup, other_method).assert_not_called()
+    if mode == "--json":
+        assert json.loads(stdout)["data"] == {
+            "backup_id": "my-backup",
+            "path": "/snapshots/latest",
+            "status": "SUCCESS",
+        }
+    else:
+        assert (
+            "my-backup" in stdout
+            and "/snapshots/latest" in stdout
+            and "SUCCESS" in stdout
+        )
 
 
 def test_get_backup_restore_false_no_backup_id_raises(

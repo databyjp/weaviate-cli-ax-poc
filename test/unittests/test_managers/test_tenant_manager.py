@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 
 import pytest
-from weaviate.collections.classes.tenants import TenantActivityStatus
+from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
 from weaviate_cli.managers.tenant_manager import TenantManager
 
@@ -95,13 +95,7 @@ class TestCreateTenants:
         with pytest.raises(Exception, match="does not have multi-tenancy enabled"):
             manager.create_tenants(collection="TestCollection")
 
-    def test_happy_path_creates_n_tenants_from_zero_message(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        With no existing tenants, creates N tenants named Tenant-0 … Tenant-N-1
-        and returns the success message.
-        """
+    def test_creates_numbered_tenants_from_zero(self, mock_client: MagicMock) -> None:
         manager, mock_collection = _make_manager_and_collection(mock_client)
 
         # No existing tenants
@@ -124,38 +118,17 @@ class TestCreateTenants:
             state="active",
         )
 
-        message = result["message"]
-        assert str(number_tenants) in message
-        assert "tenants added" in message
-        assert "'ACTIVE'" in message
-        assert "TenantActivityStatus." not in message
-
-    def test_happy_path_creates_n_tenants_from_zero_result(
-        self, mock_client: MagicMock
-    ) -> None:
-        """create_tenants returns the mutation result."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        mock_collection.tenants.get.return_value = {}
-
-        number_tenants = 2
-        tenant_suffix = "Tenant"
-        expected_names = [f"{tenant_suffix}-{i}" for i in range(number_tenants)]
-        created = {
-            name: _make_tenant(TenantActivityStatus.ACTIVE) for name in expected_names
-        }
-        mock_collection.tenants.get_by_names.return_value = created
-
-        result = manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix=tenant_suffix,
-            number_tenants=number_tenants,
-            state="active",
+        mock_collection.tenants.create.assert_called_once_with(
+            [
+                Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE)
+                for name in expected_names
+            ]
         )
-
         assert result["status"] == "success"
         assert result["tenants_created"] == number_tenants
-        assert str(number_tenants) in result["message"]
+        message = result["message"]
+        assert str(number_tenants) in message and "tenants added" in message
+        assert "'ACTIVE'" in message and "TenantActivityStatus." not in message
 
     def test_continues_numbering_from_highest_plus_one(
         self, mock_client: MagicMock
@@ -372,8 +345,7 @@ class TestDeleteTenants:
                 number_tenants=1,
             )
 
-    def test_happy_path_deletes_tenants_message(self, mock_client: MagicMock) -> None:
-        """delete_tenants deletes the requested number and prints text output."""
+    def test_deletes_selected_tenants(self, mock_client: MagicMock) -> None:
         manager, mock_collection = _make_manager_and_collection(mock_client)
 
         tenant_name = "Tenant-0"
@@ -390,27 +362,9 @@ class TestDeleteTenants:
         )
 
         mock_collection.tenants.remove.assert_called_once_with([mock_tenant])
-        message = result["message"]
-        assert "1" in message
-        assert "deleted" in message
-
-    def test_happy_path_deletes_tenants_result(self, mock_client: MagicMock) -> None:
-        """delete_tenants returns the mutation result."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        mock_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        mock_collection.tenants.get.return_value = {"Tenant-0": mock_tenant}
-        mock_collection.tenants.get_by_names.return_value = {}
-
-        result = manager.delete_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-        )
-
         assert result["status"] == "success"
         assert result["tenants_deleted"] == 1
-        assert "deleted" in result["message"]
+        assert "1" in result["message"] and "deleted" in result["message"]
 
     def test_deletes_only_up_to_number_tenants(self, mock_client: MagicMock) -> None:
         """
@@ -644,19 +598,16 @@ class TestUpdateTenants:
                 state="active",
             )
 
-    def test_happy_path_updates_state_result(self, mock_client: MagicMock) -> None:
-        """update_tenants returns the updated tenant count."""
+    def test_updates_selected_tenants_to_active(self, mock_client: MagicMock) -> None:
         manager, mock_collection = _make_manager_and_collection(mock_client)
 
         inactive_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
         inactive_tenant.name = "Tenant-0"
 
-        # tenants.get() used for suffix-filter
         mock_collection.tenants.get.return_value = {
             "Tenant-0": inactive_tenant,
         }
 
-        # After update, get_by_names returns the tenant with ACTIVE status
         updated_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
         updated_tenant.name = "Tenant-0"
         mock_collection.tenants.get_by_names.return_value = {
@@ -671,34 +622,11 @@ class TestUpdateTenants:
             tenants=None,
         )
 
+        mock_collection.tenants.update.assert_called_once_with(
+            [Tenant(name="Tenant-0", activity_status=TenantActivityStatus.ACTIVE)]
+        )
         assert result["status"] == "success"
         assert result["tenants_updated"] == 1
-
-    def test_happy_path_updates_state_message(self, mock_client: MagicMock) -> None:
-        """update_tenants reports the target status in the success message."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        inactive_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
-        inactive_tenant.name = "Tenant-0"
-
-        mock_collection.tenants.get.return_value = {
-            "Tenant-0": inactive_tenant,
-        }
-
-        updated_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        updated_tenant.name = "Tenant-0"
-        mock_collection.tenants.get_by_names.return_value = {
-            "Tenant-0": updated_tenant,
-        }
-
-        result = manager.update_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="active",
-            tenants=None,
-        )
-
         message = result["message"]
         assert "1" in message
         assert "updated" in message
