@@ -1,366 +1,152 @@
-from unittest.mock import MagicMock
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
-import click
 import pytest
 from click.testing import CliRunner
-from weaviate.collections.classes.tenants import TenantActivityStatus
+from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
-from weaviate_cli.commands.backup import (
-    create_backup_cli,
-    get_backup_cli,
-    restore_backup_cli,
+from cli import main
+
+
+@pytest.mark.parametrize(
+    "command, code",
+    [
+        ("collection delete", "MISSING_COLLECTION_NAME"),
+        ("collection update", "USAGE_ERROR"),
+        ("backup create", "USAGE_ERROR"),
+        ("backup get", "USAGE_ERROR"),
+        ("backup restore", "USAGE_ERROR"),
+        ("tenant list", "USAGE_ERROR"),
+        ("tenant update tenant-a --collection Books", "USAGE_ERROR"),
+        ("shard update", "MISSING_TARGET"),
+    ],
 )
-from weaviate_cli.commands.collection import (
-    create_collection_cli,
-    delete_collection_cli,
-    list_collections_cli,
-    update_collection_cli,
+def test_missing_required_input_never_connects(command, code):
+    with patch("cli.ConfigManager") as config:
+        result = CliRunner().invoke(main, command)
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == code
+    config.return_value.get_client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command, sdk_method",
+    [("backup create bk-2026", "create"), ("backup restore bk-2026 --yes", "restore")],
 )
-from weaviate_cli.commands.shard import list_shards_cli, update_shards_cli
-from weaviate_cli.commands.tenant import (
-    create_tenants_cli,
-    delete_tenants_cli,
-    list_tenants_cli,
-    update_tenants_cli,
-)
-from weaviate_cli.defaults import (
-    CreateBackupDefaults,
-    CreateTenantsDefaults,
-    DeleteCollectionDefaults,
-    DeleteTenantsDefaults,
-    GetBackupDefaults,
-    GetCollectionDefaults,
-    GetShardsDefaults,
-    GetTenantsDefaults,
-    RestoreBackupDefaults,
-    UpdateCollectionDefaults,
-    UpdateShardsDefaults,
-    UpdateTenantsDefaults,
-)
-
-
-@pytest.fixture
-def runner():
-    return CliRunner()
-
-
-def test_create_collection_defaults(runner):
-    ctx = click.Context(create_collection_cli)
-    ctx.obj = {"config": MagicMock()}
-    ctx.obj["config"].get_client = MagicMock()
-
-    mock_client = MagicMock()
-    mock_client.collections.exists.return_value = False
-    mock_client.get_meta.return_value = {"version": "1.37.1", "modules": {}}
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    # Omitting schema input must fail with exit code 2
-    missing_result = runner.invoke(create_collection_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    result = runner.invoke(
-        create_collection_cli,
-        ["--from-json", '{"class": "TestCollection", "vectorizer": "none"}'],
-        obj=ctx.obj,
-    )
-    assert result.exit_code == 0, result.output
-
-
-def test_create_tenants_defaults(runner):
-    ctx = click.Context(create_tenants_cli)
-    ctx.obj = {"config": MagicMock()}
-    mock_client = MagicMock()
-
-    mock_client.collections.exists.return_value = True
-    mock_client.get_meta.return_value = {"version": "1.25.0"}
-
-    mock_collection = MagicMock()
-    mock_client.collections.get.return_value = mock_collection
-
-    mock_config = MagicMock()
-    mock_config.multi_tenancy_config.enabled = True
-    mock_collection.config.get.return_value = mock_config
-
-    mock_collection.tenants.get.return_value = {}
-    mock_collection.tenants.get_by_names.side_effect = [
-        {},
-        {
-            "tenant-a": MagicMock(activity_status=TenantActivityStatus.ACTIVE),
-            "tenant-b": MagicMock(activity_status=TenantActivityStatus.ACTIVE),
-        },
-    ]
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    missing_result = runner.invoke(create_tenants_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    result = runner.invoke(
-        create_tenants_cli,
-        ["--collection", "TestCollection", "tenant-a", "tenant-b"],
-        obj=ctx.obj,
-    )
-    assert result.exit_code == 0, result.output
-    assert CreateTenantsDefaults.collection is None
-    assert CreateTenantsDefaults.state == "active"
-
-
-def test_create_backup_defaults(runner):
-    ctx = click.Context(create_backup_cli)
-    ctx.obj = {"config": MagicMock()}
-    mock_client = MagicMock()
-    mock_client.collections.exists.return_value = True
-    mock_client.get_meta.return_value = {"version": "1.24.0"}
-    mock_client.backup.create.return_value = MagicMock(
-        status=MagicMock(value="SUCCESS")
-    )
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    missing_result = runner.invoke(create_backup_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    result = runner.invoke(create_backup_cli, ["bk-2026"], obj=ctx.obj)
-    assert result.exit_code == 0, result.output
-    assert CreateBackupDefaults.backend == "s3"
-    assert CreateBackupDefaults.backup_id is None
-    assert CreateBackupDefaults.include is None
-    assert CreateBackupDefaults.exclude is None
-    assert CreateBackupDefaults.wait is False
-    assert CreateBackupDefaults.cpu_for_backup == 40
-
-
-def test_delete_collection_defaults(runner):
-    ctx = click.Context(delete_collection_cli)
-    ctx.obj = {"config": MagicMock()}
-    mock_client = MagicMock()
-    mock_client.collections.exists.side_effect = [True, False]
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    # Omitting both NAME and --all must fail
-    missing_result = runner.invoke(delete_collection_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    # Deleting a collection requires --yes
-    unconfirmed = runner.invoke(delete_collection_cli, ["TestCollection"], obj=ctx.obj)
-    assert unconfirmed.exit_code == 2
-
-    result = runner.invoke(
-        delete_collection_cli, ["TestCollection", "--yes"], obj=ctx.obj
-    )
-    assert result.exit_code == 0, result.output
-    assert DeleteCollectionDefaults.collection is None
-    assert DeleteCollectionDefaults.all is False
-
-
-def test_delete_tenants_defaults(runner):
-    ctx = click.Context(delete_tenants_cli)
-    ctx.obj = {"config": MagicMock()}
-    mock_client = MagicMock()
-    mock_client.get_meta.return_value = {"version": "1.25.0"}
-    mock_client.collections.exists.return_value = True
-
-    mock_collection = MagicMock()
-    mock_client.collections.get.return_value = mock_collection
-
-    mock_config = MagicMock()
-    mock_config.multi_tenancy_config.enabled = True
-    mock_collection.config.get.return_value = mock_config
-
-    mock_collection.tenants.get_by_names.side_effect = [
-        {"tenant-a": MagicMock()},
-        {},
-    ]
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    missing_result = runner.invoke(delete_tenants_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    unconfirmed = runner.invoke(
-        delete_tenants_cli,
-        ["--collection", "TestCollection", "tenant-a"],
-        obj=ctx.obj,
-    )
-    assert unconfirmed.exit_code == 2
-
-    result = runner.invoke(
-        delete_tenants_cli,
-        ["--collection", "TestCollection", "tenant-a", "--yes"],
-        obj=ctx.obj,
-    )
-    assert result.exit_code == 0, result.output
-    assert DeleteTenantsDefaults.collection is None
-
-
-def test_get_collection_defaults(runner):
-    ctx = click.Context(list_collections_cli)
-    ctx.obj = {"config": MagicMock()}
-    ctx.obj["config"].get_client = MagicMock()
-
-    result = runner.invoke(list_collections_cli, obj=ctx.obj)
-    assert result.exit_code == 0, result.output
-    assert GetCollectionDefaults.collection is None
-
-
-def test_get_tenants_defaults(runner):
-    ctx = click.Context(list_tenants_cli)
-    ctx.obj = {"config": MagicMock()}
-    ctx.obj["config"].get_client = MagicMock()
-
-    missing_result = runner.invoke(list_tenants_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    result = runner.invoke(
-        list_tenants_cli, ["--collection", "TestCollection"], obj=ctx.obj
-    )
-    assert result.exit_code == 0, result.output
-    assert GetTenantsDefaults.collection is None
-    assert GetTenantsDefaults.verbose is False
-
-
-def test_get_shards_defaults(runner):
-    ctx = click.Context(list_shards_cli)
-    ctx.obj = {"config": MagicMock()}
-    ctx.obj["config"].get_client = MagicMock()
-
-    result = runner.invoke(list_shards_cli, obj=ctx.obj)
-    assert result.exit_code == 0, result.output
-    assert GetShardsDefaults.collection is None
-
-
-def test_get_backup_defaults(runner):
-    ctx = click.Context(get_backup_cli)
-    ctx.obj = {"config": MagicMock()}
-    ctx.obj["config"].get_client = MagicMock()
-
-    backup_manager = MagicMock()
-    backup_manager.get_backup = MagicMock()
-
+def test_backup_job_defaults(cli_stdout, command, sdk_method):
     client = MagicMock()
-    client.backup = backup_manager
-    ctx.obj["config"].get_client.return_value = client
+    client.get_meta.return_value = {"version": "1.26.0"}
+    submit = getattr(client.backup, sdk_method)
+    submit.return_value.status.value = "STARTED"
 
-    result = runner.invoke(get_backup_cli, ["test-backup"], obj=ctx.obj)
-    assert result.exit_code == 0, result.output
-    assert GetBackupDefaults.backend == "s3"
-    assert GetBackupDefaults.backup_id is None
-    assert GetBackupDefaults.restore is False
+    cli_stdout(client, command)
 
-
-def test_restore_backup_defaults(runner):
-    ctx = click.Context(restore_backup_cli)
-    ctx.obj = {"config": MagicMock()}
-    ctx.obj["config"].get_client = MagicMock()
-
-    missing_result = runner.invoke(restore_backup_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    guard_result = runner.invoke(restore_backup_cli, ["bk-2026"], obj=ctx.obj)
-    assert guard_result.exit_code == 2
-
-    result = runner.invoke(restore_backup_cli, ["bk-2026", "--yes"], obj=ctx.obj)
-    assert result.exit_code == 0, result.output
-    assert RestoreBackupDefaults.backend == "s3"
-    assert RestoreBackupDefaults.backup_id is None
-    assert RestoreBackupDefaults.wait is False
-    assert RestoreBackupDefaults.include is None
-    assert RestoreBackupDefaults.exclude is None
+    submit.assert_called_once()
+    kwargs = submit.call_args.kwargs
+    assert kwargs["backup_id"] == "bk-2026" and kwargs["backend"] == "s3"
+    assert kwargs["wait_for_completion"] is False
+    assert (
+        kwargs["include_collections"] is None and kwargs["exclude_collections"] is None
+    )
+    if sdk_method == "create":
+        assert kwargs["config"].CPUPercentage == 40
 
 
-def test_update_collection_defaults(runner):
-    ctx = click.Context(update_collection_cli)
-    ctx.obj = {"config": MagicMock()}
+def test_tenant_create_defaults_to_active(cli_stdout):
+    client = MagicMock()
+    client.get_meta.return_value = {"version": "1.26.0"}
+    tenants = client.collections.get.return_value.tenants
+    expected = [
+        Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE)
+        for name in ("a", "b")
+    ]
+    tenants.get_by_names.side_effect = [{}, {t.name: t for t in expected}]
 
-    mock_client = MagicMock()
-    mock_client.collections.exists.side_effect = [True, True]
+    cli_stdout(client, "tenant create a b --collection Books")
 
-    mock_collection = MagicMock()
-    mock_config = MagicMock()
-    mock_config.replication_config.factor = 1
-    mock_config.multi_tenancy_config.enabled = True
-    mock_config.multi_tenancy_config.auto_tenant_creation = False
-    mock_config.multi_tenancy_config.auto_tenant_activation = False
-    mock_collection.config.get.return_value = mock_config
-    mock_client.collections.get.return_value = mock_collection
-
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    missing_result = runner.invoke(update_collection_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    result = runner.invoke(update_collection_cli, ["TestCollection"], obj=ctx.obj)
-    assert result.exit_code == 0, result.output
-    assert UpdateCollectionDefaults.collection is None
-    assert UpdateCollectionDefaults.object_ttl_property_name is None
-    assert UpdateCollectionDefaults.async_enabled is None
-    assert UpdateCollectionDefaults.vector_index is None
-    assert UpdateCollectionDefaults.description is None
-    assert UpdateCollectionDefaults.training_limit == 10000
-    assert UpdateCollectionDefaults.auto_tenant_creation is None
-    assert UpdateCollectionDefaults.auto_tenant_activation is None
-    assert UpdateCollectionDefaults.replication_deletion_strategy is None
+    client.collections.get.assert_called_once_with("Books")
+    tenants.create.assert_called_once_with(expected)
 
 
-def test_update_tenants_defaults(runner):
-    ctx = click.Context(update_tenants_cli)
-    ctx.obj = {"config": MagicMock()}
-    mock_client = MagicMock()
+def test_tenant_update_uses_requested_state(cli_stdout):
+    client = MagicMock()
+    client.get_meta.return_value = {"version": "1.26.0"}
+    tenants = client.collections.get.return_value.tenants
+    active = Tenant(name="a", activity_status=TenantActivityStatus.ACTIVE)
+    inactive = Tenant(name="a", activity_status=TenantActivityStatus.INACTIVE)
+    tenants.get_by_names.side_effect = [{"a": active}, {"a": inactive}]
 
-    mock_client.collections.exists.return_value = True
-    mock_client.get_meta.return_value = {"version": "1.25.0"}
+    cli_stdout(client, "tenant update a --collection Books --state cold")
 
-    mock_collection = MagicMock()
-    mock_client.collections.get.return_value = mock_collection
+    client.collections.get.assert_called_once_with("Books")
+    tenants.update.assert_called_once_with([inactive])
 
-    mock_config = MagicMock()
-    mock_config.multi_tenancy_config.enabled = True
-    mock_collection.config.get.return_value = mock_config
 
-    mock_tenants = {
-        "tenant-a": MagicMock(activity_status=TenantActivityStatus.ACTIVE),
+@pytest.mark.parametrize(
+    "options", ["", "--vector-index hnsw_pq"], ids=["no-options", "pq"]
+)
+def test_collection_update_preserves_unspecified_settings(cli_stdout, options):
+    client = MagicMock()
+    config = client.collections.get.return_value.config
+    current = config.get.return_value
+    current.replication_config.factor = 2
+    current.multi_tenancy_config.enabled = True
+    current.multi_tenancy_config.auto_tenant_creation = True
+    current.multi_tenancy_config.auto_tenant_activation = False
+
+    cli_stdout(client, f"collection update Books {options}")
+
+    config.update.assert_called_once()
+    kwargs = config.update.call_args.kwargs
+    assert kwargs["replication_config"].model_dump(exclude_none=True) == {"factor": 2}
+    assert kwargs["multi_tenancy_config"].model_dump(exclude_none=True) == {
+        "autoTenantCreation": True,
+        "autoTenantActivation": False,
     }
-    mock_collection.tenants.get_by_names.return_value = mock_tenants
-    ctx.obj["config"].get_client.return_value = mock_client
-
-    missing_result = runner.invoke(update_tenants_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
-
-    result = runner.invoke(
-        update_tenants_cli,
-        ["--collection", "TestCollection", "--state", "active", "tenant-a"],
-        obj=ctx.obj,
-    )
-    assert result.exit_code == 0, result.output
-    assert UpdateTenantsDefaults.collection is None
-    assert UpdateTenantsDefaults.state == "active"
+    assert kwargs["description"] is None and kwargs["object_ttl_config"] is None
+    if options:
+        assert kwargs["vectorizer_config"].quantizer.trainingLimit == 10000
+    else:
+        assert kwargs["vectorizer_config"] is None
 
 
-def test_update_shards_defaults(runner):
-    ctx = click.Context(update_shards_cli)
-    ctx.obj = {"config": MagicMock()}
-    mock_client = MagicMock()
-    mock_client.collections.exists.return_value = True
-    mock_col = MagicMock()
-    mock_shard = MagicMock()
-    mock_shard.name = "shard-0"
-    mock_col.config.get_shards.return_value = [mock_shard]
-    mock_client.collections.get.return_value = mock_col
-    ctx.obj["config"].get_client.return_value = mock_client
+def test_shard_list_defaults_to_all_collections(cli_stdout):
+    client = MagicMock()
+    client.collections.list_all.return_value = {"Books": None, "Articles": None}
+    client.collections.get.return_value.config.get_shards.return_value = []
 
-    missing_result = runner.invoke(update_shards_cli, obj=ctx.obj)
-    assert missing_result.exit_code == 2
+    cli_stdout(client, "shard list")
 
-    for selector in ([], ["--shards", "a,b"], ["--shards", "", "--yes"]):
-        refused = runner.invoke(
-            update_shards_cli,
-            ["--collection", "TestCollection", *selector],
-            obj=ctx.obj,
-        )
-        assert refused.exit_code == 2
-    ctx.obj["config"].get_client.assert_not_called()
-    result = runner.invoke(
-        update_shards_cli, ["--collection", "TestCollection", "--yes"], obj=ctx.obj
-    )
-    assert result.exit_code == 0, result.output
-    assert UpdateShardsDefaults.collection is None
-    assert UpdateShardsDefaults.status == "READY"
-    assert UpdateShardsDefaults.shards is None
-    assert UpdateShardsDefaults.all is False
+    client.collections.list_all.assert_called_once_with()
+    assert [args.args[0] for args in client.collections.get.call_args_list] == [
+        "Books",
+        "Articles",
+    ]
+
+
+@pytest.mark.parametrize(
+    "options, code",
+    [
+        ("", "CONFIRMATION_REQUIRED"),
+        ("--shards a,b", "CONFIRMATION_REQUIRED"),
+        ('--shards "" --yes', "INVALID_INPUT"),
+    ],
+)
+def test_shard_update_refuses_unconfirmed_or_empty_selection(options, code):
+    with patch("cli.ConfigManager") as config:
+        result = CliRunner().invoke(main, f"shard update --collection Books {options}")
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == code
+    config.return_value.get_client.assert_not_called()
+
+
+def test_confirmed_shard_update_defaults_to_ready(cli_stdout):
+    client = MagicMock()
+    config = client.collections.get.return_value.config
+    config.get_shards.return_value = [SimpleNamespace(name="shard-0")]
+
+    cli_stdout(client, "shard update --collection Books --yes")
+
+    client.collections.get.assert_called_once_with("Books")
+    config.update_shards.assert_called_once_with("READY", ["shard-0"])

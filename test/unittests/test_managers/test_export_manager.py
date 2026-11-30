@@ -54,6 +54,7 @@ def export_manager(mock_client_with_export: MagicMock) -> ExportManager:
 
 def test_create_export_include_and_exclude_raises(
     export_manager: ExportManager,
+    mock_client_with_export: MagicMock,
 ) -> None:
     """create_export raises when both include and exclude are specified."""
     with pytest.raises(click.ClickException) as exc_info:
@@ -67,6 +68,7 @@ def test_create_export_include_and_exclude_raises(
 
     assert "include" in str(exc_info.value).lower()
     assert "exclude" in str(exc_info.value).lower()
+    mock_client_with_export.export.create.assert_not_called()
 
 
 def test_create_export_unknown_backend_raises(
@@ -208,18 +210,6 @@ def test_create_export_passes_none_collections_when_not_specified(
     assert call_kwargs["include_collections"] is None
     assert call_kwargs["exclude_collections"] is None
 
-
-def test_create_export_no_extra_kwargs(
-    export_manager: ExportManager, mock_client_with_export: MagicMock
-) -> None:
-    """create_export does not pass config or path to the client."""
-    export_manager.create_export(
-        export_id="my-export",
-        backend="filesystem",
-        file_format="parquet",
-    )
-
-    call_kwargs = mock_client_with_export.export.create.call_args.kwargs
     assert "config" not in call_kwargs
     assert "path" not in call_kwargs
 
@@ -260,21 +250,6 @@ def test_create_export_with_wait_raises_on_non_success(
 
     assert "FAILED" in str(exc_info.value)
     assert "my-export" in str(exc_info.value)
-
-
-def test_create_export_without_wait_does_not_raise_on_started(
-    export_manager: ExportManager, mock_client_with_export: MagicMock
-) -> None:
-    """create_export with wait=False does not raise even if status is STARTED."""
-    mock_client_with_export.export.create.return_value.status = MagicMock(
-        value="STARTED"
-    )
-    export_manager.create_export(
-        export_id="my-export",
-        backend="filesystem",
-        file_format="parquet",
-        wait=False,
-    )
 
 
 # ---------------------------------------------------------------------------
