@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import click
 
@@ -14,11 +14,8 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 @click.group("group", cls=AXGroup)
@@ -60,17 +57,15 @@ def list_groups_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "group list"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        group_man = GroupManager(client)
         if role_name:
-            assignments = group_man.get_groups_for_role(role_name)
-            payload: dict[str, Any] = {
-                "role": role_name,
-                "groups": assignments,
-                "total": len(assignments),
-            }
+            with sdk_client(ctx, runtime) as client:
+                assignments = GroupManager(client).get_groups_for_role(role_name)
+                payload: dict[str, Any] = {
+                    "role": role_name,
+                    "groups": assignments,
+                    "total": len(assignments),
+                }
 
             def _render_role_groups() -> None:
                 if not assignments:
@@ -84,8 +79,9 @@ def list_groups_cli(
                 runtime, payload, command=command, text_renderer=_render_role_groups
             )
         else:
-            groups = group_man.list_known_groups()
-            payload = {"groups": groups, "total": len(groups)}
+            with sdk_client(ctx, runtime) as client:
+                groups = GroupManager(client).list_known_groups()
+                payload = {"groups": groups, "total": len(groups)}
 
             def _render_all_groups() -> None:
                 if not groups:
@@ -100,9 +96,6 @@ def list_groups_cli(
             )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @group_group.command(
@@ -140,13 +133,12 @@ def get_group_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "group get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        group_man = GroupManager(client)
-        data = group_man.get_group_roles(
-            group_id, include_permissions=include_permissions
-        )
+        with sdk_client(ctx, runtime) as client:
+            group_man = GroupManager(client)
+            data = group_man.get_group_roles(
+                group_id, include_permissions=include_permissions
+            )
 
         def _render_group() -> None:
             click.echo(f"Group: {data['group_id']} ({data['group_type']})")
@@ -163,9 +155,6 @@ def get_group_cli(
         emit_success(runtime, data, command=command, text_renderer=_render_group)
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @group_group.command(
@@ -204,11 +193,10 @@ def assign_group_role_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "group assign-role"
-    client: WeaviateClient | None = None
     try:
         GroupManager.validate_grant_subject(group_id)
-        client = get_client_from_context(ctx)
-        result = GroupManager(client).assign_roles(group_id, role_names)
+        with sdk_client(ctx, runtime) as client:
+            result = GroupManager(client).assign_roles(group_id, role_names)
         emit_success(
             runtime,
             result,
@@ -217,9 +205,6 @@ def assign_group_role_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @group_group.command(
@@ -256,10 +241,9 @@ def revoke_group_role_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "group revoke-role"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        result = GroupManager(client).revoke_roles(group_id, role_names)
+        with sdk_client(ctx, runtime) as client:
+            result = GroupManager(client).revoke_roles(group_id, role_names)
         emit_success(
             runtime,
             result,
@@ -268,6 +252,3 @@ def revoke_group_role_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

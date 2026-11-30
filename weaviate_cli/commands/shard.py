@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import click
 
 from weaviate_cli.completion.complete import collection_name_complete
@@ -17,11 +15,8 @@ from weaviate_cli.runtime import (
     get_runtime,
     handle_command_error,
     require_confirmation,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 @click.group("shard", cls=AXGroup)
@@ -51,51 +46,48 @@ def list_shards_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "shard list"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        groups = ShardManager(client).iter_shards(collection)
-        if runtime.json_output:
-            rows = [
-                {
-                    "collection": name,
-                    "shards": [
-                        {
-                            "name": getattr(s, "name", "N/A"),
-                            "status": str(getattr(s, "status", "N/A")),
-                            "vector_queue_length": getattr(
-                                s, "vector_queue_size", None
-                            ),
-                        }
-                        for s in shards
-                    ],
-                    "total_shards": len(shards),
-                }
-                for name, shards in groups
-            ]
-            data = (
-                rows[0]
-                if collection is not None
-                else {"collections": rows, "total_collections": len(rows)}
-            )
-            emit_success(runtime, data, command=command)
-        else:
-            total = 0
-            for name, shards in groups:
-                total += 1
-                click.echo(f"Collection {name:<29}: Shards {len(shards):<15}")
-                for shard in shards:
-                    click.echo(
-                        f"Shard Name: {getattr(shard, 'name', 'N/A')}, Status: {getattr(shard, 'status', 'N/A')}, Queue Length: {getattr(shard, 'vector_queue_size', 'N/A')}"
-                    )
-            if collection is None:
-                click.echo(f"{'':<30}{'':<16}")
-                click.echo(f"Total: {total} collections")
+        with sdk_client(ctx, runtime) as client:
+            groups = ShardManager(client).iter_shards(collection)
+            if runtime.json_output:
+                rows = [
+                    {
+                        "collection": name,
+                        "shards": [
+                            {
+                                "name": getattr(s, "name", "N/A"),
+                                "status": str(getattr(s, "status", "N/A")),
+                                "vector_queue_length": getattr(
+                                    s, "vector_queue_size", None
+                                ),
+                            }
+                            for s in shards
+                        ],
+                        "total_shards": len(shards),
+                    }
+                    for name, shards in groups
+                ]
+                data = (
+                    rows[0]
+                    if collection is not None
+                    else {"collections": rows, "total_collections": len(rows)}
+                )
+            else:
+                total = 0
+                for name, shards in groups:
+                    total += 1
+                    click.echo(f"Collection {name:<29}: Shards {len(shards):<15}")
+                    for shard in shards:
+                        click.echo(
+                            f"Shard Name: {getattr(shard, 'name', 'N/A')}, Status: {getattr(shard, 'status', 'N/A')}, Queue Length: {getattr(shard, 'vector_queue_size', 'N/A')}"
+                        )
+                if collection is None:
+                    click.echo(f"{'':<30}{'':<16}")
+                    click.echo(f"Total: {total} collections")
+                return
+        emit_success(runtime, data, command=command)
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @shard_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -179,36 +171,33 @@ def update_shards_cli(
             hint=CONFIRMATION_HINT,
         )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        updates = ShardManager(client).iter_shard_updates(
-            status=status, collection=collection, shards=shards, all=update_all
-        )
-        if runtime.json_output:
-            rows = [
-                {"collection": name, "shards_updated": selected}
-                for name, selected in updates
-            ]
-            data = {
-                "status": "success",
-                **(
-                    {"state": status, "collections": rows}
-                    if update_all
-                    else {**rows[0], "state": status}
-                ),
-            }
-            emit_success(runtime, data, command=command)
-        else:
-            for name, selected in updates:
-                click.echo(
-                    f"Shards '{selected}' updated to state '{status}' for collection '{name}'"
-                )
+        with sdk_client(ctx, runtime) as client:
+            updates = ShardManager(client).iter_shard_updates(
+                status=status, collection=collection, shards=shards, all=update_all
+            )
+            if runtime.json_output:
+                rows = [
+                    {"collection": name, "shards_updated": selected}
+                    for name, selected in updates
+                ]
+                data = {
+                    "status": "success",
+                    **(
+                        {"state": status, "collections": rows}
+                        if update_all
+                        else {**rows[0], "state": status}
+                    ),
+                }
+            else:
+                for name, selected in updates:
+                    click.echo(
+                        f"Shards '{selected}' updated to state '{status}' for collection '{name}'"
+                    )
+                return
+        emit_success(runtime, data, command=command)
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @shard_group.command("state", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -238,49 +227,48 @@ def shard_state_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "shard state"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        manager = ClusterManager(client, click.echo)
-        try:
-            state = manager.query_sharding_state(collection, shard)
-        except Exception as exc:
-            status_code = getattr(exc, "status_code", None)
-            if status_code is None and isinstance(
-                exc.__cause__, UnexpectedStatusCodeError
-            ):
-                status_code = getattr(exc.__cause__, "status_code", None)
-            if status_code == 501:
+        with sdk_client(ctx, runtime) as client:
+            manager = ClusterManager(client, click.echo)
+            try:
+                state = manager.query_sharding_state(collection, shard)
+            except Exception as exc:
+                status_code = getattr(exc, "status_code", None)
+                if status_code is None and isinstance(
+                    exc.__cause__, UnexpectedStatusCodeError
+                ):
+                    status_code = getattr(exc.__cause__, "status_code", None)
+                if status_code == 501:
+                    raise CLIError(
+                        code="SHARDING_STATE_UNSUPPORTED",
+                        message=(
+                            f"Sharding state endpoint returned HTTP 501 Not Implemented for "
+                            f"collection '{collection}'."
+                        ),
+                        exit_code=ExitCode.RUNTIME,
+                        hint=(
+                            "The sharding-state endpoint requires a cluster with replication "
+                            "enabled. Use 'weaviate-cli shard list --collection "
+                            f"{collection}' or 'weaviate-cli node list --collection "
+                            f"{collection}' to inspect shard status."
+                        ),
+                        details={"status_code": 501},
+                    ) from exc
+                raise
+            if not state:
                 raise CLIError(
-                    code="SHARDING_STATE_UNSUPPORTED",
-                    message=(
-                        f"Sharding state endpoint returned HTTP 501 Not Implemented for "
-                        f"collection '{collection}'."
-                    ),
-                    exit_code=ExitCode.RUNTIME,
-                    hint=(
-                        "The sharding-state endpoint requires a cluster with replication "
-                        "enabled. Use 'weaviate-cli shard list --collection "
-                        f"{collection}' or 'weaviate-cli node list --collection "
-                        f"{collection}' to inspect shard status."
-                    ),
-                    details={"status_code": 501},
-                ) from exc
-            raise
-        if not state:
-            raise CLIError(
-                code="SHARDING_STATE_NOT_FOUND",
-                message=f"No sharding state found for collection '{collection}'.",
-                exit_code=ExitCode.NOT_FOUND,
-            )
+                    code="SHARDING_STATE_NOT_FOUND",
+                    message=f"No sharding state found for collection '{collection}'.",
+                    exit_code=ExitCode.NOT_FOUND,
+                )
 
-        shards_data = [
-            {
-                "name": s.name,
-                "replicas": list(s.replicas) if s.replicas else [],
-            }
-            for s in state.shards
-        ]
+            shards_data = [
+                {
+                    "name": s.name,
+                    "replicas": list(s.replicas) if s.replicas else [],
+                }
+                for s in state.shards
+            ]
 
         def _render_text() -> None:
             if shard:
@@ -299,6 +287,3 @@ def shard_state_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

@@ -42,7 +42,7 @@ make test           # Run unit tests
 - **Stream hygiene**: Keep `stdout` strictly for command output; route all warnings, progress notices, and text-mode errors to `stderr` (`emit_warning()` / `click.echo(..., err=True)`).
 - **Exit codes**: Classify all errors through `handle_command_error(ctx, runtime, exc, command=...)` / `CLIError` so semantic exit codes (`0`..`5`) apply consistently.
 - **Safety**: Guard destructive or bulk mutations with `--yes` via `require_confirmation()`. Preflight key destinations before issuing, retrieving, or rotating a key. Do not overwrite credentials. Only `--include-key` opts into plaintext stdout on success. If every requested save fails after issuance, exit nonzero and return the key on stdout for recovery, never on stderr.
-- **Client lifecycle**: Open in `try`, close in `finally`, and handle exceptions via `handle_command_error(...)`.
+- **Client lifecycle**: In synchronous SDK commands, validate the target and obtain any required confirmation before entering `with sdk_client(ctx, runtime) as client:`. Consume SDK iterators inside the block so text output can report completed work incrementally. Emit the final JSON envelope after the block so a close failure appears as a warning without changing the operation's exit code. Route operation errors through `handle_command_error(...)`.
 - **Formatting & typing**: Ruff formatting (88-char line length), `make lint`, and `make typecheck` (0 errors).
 
 ## Testing

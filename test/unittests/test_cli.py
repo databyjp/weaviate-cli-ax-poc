@@ -97,10 +97,13 @@ def test_node_list_empty_collection_reads_only_the_displayed_metadata(cli_runner
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
-def test_shard_update_reports_only_completed_collections(cli_runner, mode):
+@pytest.mark.parametrize("close_fails", [False, True])
+def test_shard_update_reports_only_completed_collections(cli_runner, mode, close_fails):
     with patch("cli.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.collections.list_all.return_value = {"Books": {}, "Articles": {}}
+        if close_fails:
+            client.close.side_effect = RuntimeError("cleanup failed")
         shard = MagicMock()
         shard.name = "s1"
         collection_config = client.collections.get.return_value.config
@@ -118,7 +121,14 @@ def test_shard_update_reports_only_completed_collections(cli_runner, mode):
         )
         assert "failed" in result.stderr
     else:
-        assert json.loads(result.stdout)["data"] is None
+        envelope = json.loads(result.stdout)
+        assert envelope["data"] is None
+        assert "failed" in envelope["error"]["message"]
+        if close_fails:
+            assert envelope["metadata"]["warnings"] == [
+                "Could not close the Weaviate client."
+            ]
+    assert ("Could not close the Weaviate client." in result.stderr) == close_fails
     client.close.assert_called_once_with()
 
 

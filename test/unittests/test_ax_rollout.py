@@ -236,7 +236,7 @@ def test_node_list_allows_shards_with_collection_and_rejects_minimal_conflict(
     mock_client = MagicMock()
     with (
         patch(
-            "weaviate_cli.commands.node.get_client_from_context",
+            "weaviate_cli.utils.get_client_from_context",
             return_value=mock_client,
         ),
         patch("weaviate_cli.managers.node_manager.NodeManager") as mock_nm_cls,
@@ -273,7 +273,7 @@ def test_shard_state_501_returns_helpful_hint(cli_runner):
 
     with (
         patch(
-            "weaviate_cli.commands.shard.get_client_from_context",
+            "weaviate_cli.utils.get_client_from_context",
             return_value=mock_client,
         ),
         patch("weaviate_cli.managers.cluster_manager.ClusterManager") as mock_cm_cls,

@@ -38,7 +38,7 @@ def test_unsafe_user_destination_blocks_before_connecting(
     profile = tmp_path / "profile.json"
     original = b'{"auth": {"type": "user", "reader": "previous-key"}}\n'
     profile.write_bytes(original)
-    with patch("weaviate_cli.commands.user.get_client_from_context") as connect:
+    with patch("weaviate_cli.utils.get_client_from_context") as connect:
         result = invoke_user(profile, user_command, options)
     assert result.exit_code == 2
     assert profile.read_bytes() == original
@@ -50,8 +50,9 @@ def test_unsafe_user_destination_blocks_before_connecting(
     "options", [["--store"], ["--include-key"], ["--store", "--include-key"]]
 )
 @pytest.mark.parametrize("text", [False, True])
+@pytest.mark.parametrize("close_fails", [False, True])
 def test_user_key_goes_only_to_selected_destinations(
-    tmp_path, user_command, options, text
+    tmp_path, user_command, options, text, close_fails
 ):
     profile = tmp_path / "profile.json"
     profile.write_text('{"auth":{"type":"user","admin":"existing-key"}}')
@@ -59,10 +60,14 @@ def test_user_key_goes_only_to_selected_destinations(
     client.users.db.create.return_value = client.users.db.rotate_key.return_value = (
         "issued-key"
     )
-    with patch(
-        "weaviate_cli.commands.user.get_client_from_context", return_value=client
-    ):
+    if close_fails:
+        client.close.side_effect = RuntimeError("issued-key")
+    with patch("weaviate_cli.utils.get_client_from_context", return_value=client):
         result = invoke_user(profile, user_command, options, text=text)
+    warning = "Could not close the Weaviate client."
+    assert result.stderr == (f"Warning: {warning}\n" if close_fails else "")
+    if close_fails and not text:
+        assert json.loads(result.stdout)["metadata"]["warnings"] == [warning]
     assert result.exit_code == 0, result.stderr
     assert ("issued-key" in result.stdout) == ("--include-key" in options)
     assert "issued-key" not in result.stderr
@@ -90,9 +95,8 @@ def test_post_issuance_change_preserves_both_user_keys(tmp_path, user_command, t
     client.users.db.create.side_effect = client.users.db.rotate_key.side_effect = (
         issue_key
     )
-    with patch(
-        "weaviate_cli.commands.user.get_client_from_context", return_value=client
-    ):
+    client.close.side_effect = RuntimeError("issued-key")
+    with patch("weaviate_cli.utils.get_client_from_context", return_value=client):
         result = invoke_user(profile, user_command, ["--store"], text=text)
     assert result.exit_code == 1 and "do not repeat" in result.stderr
     assert "issued-key" in result.stdout and "issued-key" not in result.stderr
@@ -100,6 +104,9 @@ def test_post_issuance_change_preserves_both_user_keys(tmp_path, user_command, t
     assert profile.read_bytes() == intervening
     if not text:
         payload = json.loads(result.stdout)
+        assert payload["metadata"]["warnings"] == [
+            "Could not close the Weaviate client."
+        ]
         assert payload["error"]["code"] == "CREDENTIAL_SAVE_FAILED"
         assert payload["data"]["api_key"] == "issued-key"
 

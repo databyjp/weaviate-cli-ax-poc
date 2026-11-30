@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import click
 from prettytable import PrettyTable
 
@@ -24,11 +22,8 @@ from weaviate_cli.runtime import (
     get_runtime,
     handle_command_error,
     require_confirmation,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
 
@@ -117,13 +112,12 @@ def list_backups_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup list"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        backup_manager = BackupManager(client)
-        result = backup_manager.list_backups(
-            backend=backend, sort_asc=True if sort_asc else None
-        )
+        with sdk_client(ctx, runtime) as client:
+            backup_manager = BackupManager(client)
+            result = backup_manager.list_backups(
+                backend=backend, sort_asc=True if sort_asc else None
+            )
         emit_success(
             runtime,
             result,
@@ -132,9 +126,6 @@ def list_backups_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 def _validate_selector(
@@ -254,32 +245,28 @@ def create_backup_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup create"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        backup_manager = BackupManager(client)
-        backup_manager.create_backup(
-            backend=backend,
-            backup_id=backup_id,
-            include=include,
-            exclude=exclude,
-            wait=wait,
-            cpu_for_backup=cpu_for_backup,
-            compression_level=compression_level,
-            bucket=bucket,
-            path=path,
-            include_roles=include_roles,
-            include_users=include_users,
-            incremental_base_backup_id=incremental_base_backup_id,
-        )
+        with sdk_client(ctx, runtime) as client:
+            backup_manager = BackupManager(client)
+            backup_manager.create_backup(
+                backend=backend,
+                backup_id=backup_id,
+                include=include,
+                exclude=exclude,
+                wait=wait,
+                cpu_for_backup=cpu_for_backup,
+                compression_level=compression_level,
+                bucket=bucket,
+                path=path,
+                include_roles=include_roles,
+                include_users=include_users,
+                incremental_base_backup_id=incremental_base_backup_id,
+            )
         emit_success_message(
             runtime, command, f"Backup '{backup_id}' created successfully in Weaviate."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @backup_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -327,17 +314,16 @@ def get_backup_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        backup_man = BackupManager(client)
-        result = backup_man.get_backup(
-            backend=backend,
-            backup_id=backup_id,
-            restore=restore,
-            bucket=bucket,
-            path=path,
-        )
+        with sdk_client(ctx, runtime) as client:
+            backup_man = BackupManager(client)
+            result = backup_man.get_backup(
+                backend=backend,
+                backup_id=backup_id,
+                restore=restore,
+                bucket=bucket,
+                path=path,
+            )
         emit_success(
             runtime,
             result,
@@ -346,9 +332,6 @@ def get_backup_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @backup_group.command(
@@ -463,31 +446,27 @@ def restore_backup_cli(
         hint=CONFIRMATION_HINT,
     )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        backup_manager = BackupManager(client)
-        backup_manager.restore_backup(
-            backend=backend,
-            backup_id=backup_id,
-            include=include,
-            exclude=exclude,
-            wait=wait,
-            override_alias=override_alias,
-            roles_restore=roles_restore,
-            users_restore=users_restore,
-            cpu_for_restore=cpu_for_restore,
-            bucket=bucket,
-            path=path,
-        )
+        with sdk_client(ctx, runtime) as client:
+            backup_manager = BackupManager(client)
+            backup_manager.restore_backup(
+                backend=backend,
+                backup_id=backup_id,
+                include=include,
+                exclude=exclude,
+                wait=wait,
+                override_alias=override_alias,
+                roles_restore=roles_restore,
+                users_restore=users_restore,
+                cpu_for_restore=cpu_for_restore,
+                bucket=bucket,
+                path=path,
+            )
         emit_success_message(
             runtime, command, f"Backup '{backup_id}' restored successfully in Weaviate."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @backup_group.command(
@@ -544,17 +523,16 @@ def cancel_backup_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup cancel"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        backup_manager = BackupManager(client)
-        backup_manager.cancel_backup(
-            backend=backend,
-            backup_id=backup_id,
-            restore=restore,
-            bucket=bucket,
-            path=path,
-        )
+        with sdk_client(ctx, runtime) as client:
+            backup_manager = BackupManager(client)
+            backup_manager.cancel_backup(
+                backend=backend,
+                backup_id=backup_id,
+                restore=restore,
+                bucket=bucket,
+                path=path,
+            )
         emit_success_message(
             runtime,
             command,
@@ -562,6 +540,3 @@ def cancel_backup_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

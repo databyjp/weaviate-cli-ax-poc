@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import click
 from prettytable import PrettyTable
 
@@ -16,11 +14,8 @@ from weaviate_cli.runtime import (
     emit_success,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 def _render_cluster_statistics(payload: dict) -> None:
@@ -192,7 +187,6 @@ def list_nodes_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "node list"
-    client: WeaviateClient | None = None
     try:
         shard_view = bool(shards or collection or shard)
         if sum([shard_view, collections, minimal]) > 1:
@@ -205,16 +199,16 @@ def list_nodes_cli(
                 ),
                 exit_code=ExitCode.USAGE,
             )
-        client = get_client_from_context(ctx)
-        node_man = NodeManager(client)
-        result = node_man.get_nodes(
-            minimal=minimal,
-            shards=shards,
-            collections=collections,
-            collection=collection,
-            shard=shard,
-            include_empty_replication_factor=runtime.json_output,
-        )
+        with sdk_client(ctx, runtime) as client:
+            node_man = NodeManager(client)
+            result = node_man.get_nodes(
+                minimal=minimal,
+                shards=shards,
+                collections=collections,
+                collection=collection,
+                shard=shard,
+                include_empty_replication_factor=runtime.json_output,
+            )
         emit_success(
             runtime,
             result,
@@ -223,9 +217,6 @@ def list_nodes_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @node_group.command(
@@ -251,11 +242,10 @@ def node_stats_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "node stats"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        node_man = NodeManager(client)
-        result = node_man.get_cluster_statistics()
+        with sdk_client(ctx, runtime) as client:
+            node_man = NodeManager(client)
+            result = node_man.get_cluster_statistics()
         emit_success(
             runtime,
             result,
@@ -264,6 +254,3 @@ def node_stats_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

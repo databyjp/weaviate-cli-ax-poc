@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 import click
 from prettytable import PrettyTable
@@ -29,16 +29,12 @@ from weaviate_cli.runtime import (
     emit_warning,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
 from weaviate_cli.utils import (
     ASYNC_REPLICATION_CONFIG_HELP,
-    get_client_from_context,
     parse_async_replication_config,
 )
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
-
 
 FILTER_STRATEGIES = ("acorn", "pathseer", "sweeping")
 
@@ -247,7 +243,6 @@ def create_collection_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
         raw_json, source = _read_schema_input(from_file, from_json)
         raw_spec = parse_collection_json(raw_json, source=source)
@@ -287,60 +282,55 @@ def create_collection_cli(
             return
 
         # Stage 2: live cluster preflight (enabled modules + conflict check).
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        available_modules = collection_man.get_available_modules()
-        if available_modules is not None:
-            _, live_issues = validate_collection_spec(
-                prepared_spec,
-                available_modules=available_modules,
-            )
-            if live_issues:
-                raise CLIError(
-                    code="INVALID_COLLECTION_SPEC",
-                    message=(
-                        f"Cluster compatibility validation failed with "
-                        f"{len(live_issues)} issue(s)."
-                    ),
-                    exit_code=ExitCode.USAGE,
-                    issues=live_issues,
-                    hint='Update the module names in your schema or use \'"vectorizer": "none"\'.',
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            available_modules = collection_man.get_available_modules()
+            if available_modules is not None:
+                _, live_issues = validate_collection_spec(
+                    prepared_spec,
+                    available_modules=available_modules,
                 )
+                if live_issues:
+                    raise CLIError(
+                        code="INVALID_COLLECTION_SPEC",
+                        message=(
+                            f"Cluster compatibility validation failed with "
+                            f"{len(live_issues)} issue(s)."
+                        ),
+                        exit_code=ExitCode.USAGE,
+                        issues=live_issues,
+                        hint='Update the module names in your schema or use \'"vectorizer": "none"\'.',
+                    )
 
-        if dry_run:
-            exists = bool(client.collections.exists(collection_name))
-            if exists and not if_not_exists:
-                raise CLIError(
-                    code="COLLECTION_EXISTS",
-                    message=f"Collection '{collection_name}' already exists.",
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint="Pass --if-not-exists to allow existing collections, or choose a different name.",
+            if dry_run:
+                exists = bool(client.collections.exists(collection_name))
+                if exists and not if_not_exists:
+                    raise CLIError(
+                        code="COLLECTION_EXISTS",
+                        message=f"Collection '{collection_name}' already exists.",
+                        exit_code=ExitCode.NOT_FOUND,
+                        hint="Pass --if-not-exists to allow existing collections, or choose a different name.",
+                    )
+                result = {
+                    "valid": True,
+                    "dry_run": True,
+                    "cluster_checked": True,
+                    "collection": collection_name,
+                    "already_exists": exists,
+                    "schema": prepared_spec,
+                }
+            else:
+                result = collection_man.create_collection(
+                    prepared_spec,
+                    if_not_exists=if_not_exists,
                 )
-            payload = {
-                "valid": True,
-                "dry_run": True,
-                "cluster_checked": True,
-                "collection": collection_name,
-                "already_exists": exists,
-                "schema": prepared_spec,
-            }
-            emit_success(
-                runtime,
-                payload,
-                command=command,
-                text_renderer=lambda: click.echo(
-                    f"Collection schema for '{collection_name}' is valid against cluster (dry-run; not created)."
-                ),
-            )
-            return
-
-        result = collection_man.create_collection(
-            prepared_spec,
-            if_not_exists=if_not_exists,
-        )
 
         def _render_create_text() -> None:
-            if result["already_exists"]:
+            if dry_run:
+                click.echo(
+                    f"Collection schema for '{collection_name}' is valid against cluster (dry-run; not created)."
+                )
+            elif result["already_exists"]:
                 click.echo(
                     f"Collection '{collection_name}' already exists (skipped via --if-not-exists)."
                 )
@@ -355,9 +345,6 @@ def create_collection_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command("list", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -374,11 +361,10 @@ def list_collections_cli(ctx: click.Context, json_output: bool | None) -> None:
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "collection list"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        rows = collection_man.list_collections()
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            rows = collection_man.list_collections()
         emit_success(
             runtime,
             {"collections": rows, "total": len(rows)},
@@ -387,9 +373,6 @@ def list_collections_cli(ctx: click.Context, json_output: bool | None) -> None:
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command(
@@ -421,10 +404,9 @@ def count_collection_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "collection count"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        count = CollectionManager(client).count_objects(name, tenant=tenant)
+        with sdk_client(ctx, runtime) as client:
+            count = CollectionManager(client).count_objects(name, tenant=tenant)
         emit_success(
             runtime,
             {"collection": name, "tenant": tenant, "object_count": count},
@@ -433,9 +415,6 @@ def count_collection_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -455,11 +434,10 @@ def get_collection_cli(ctx: click.Context, name: str, json_output: bool | None) 
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "collection get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        config = collection_man.get_collection(collection=name)
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            config = collection_man.get_collection(collection=name)
         emit_success(
             runtime,
             config,
@@ -468,9 +446,6 @@ def get_collection_cli(ctx: click.Context, name: str, json_output: bool | None) 
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command(
@@ -655,7 +630,6 @@ def add_property_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
         if using_json:
             raw_json, source = _read_schema_input(
@@ -705,13 +679,13 @@ def add_property_cli(
                 hint='Example: {"name": "tags", "dataType": ["text[]"]} or --name tags --data-type text[].',
             )
 
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        result = collection_man.add_property(
-            collection,
-            prepared_spec,
-            if_not_exists=if_not_exists,
-        )
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            result = collection_man.add_property(
+                collection,
+                prepared_spec,
+                if_not_exists=if_not_exists,
+            )
 
         def _render_add_prop_text() -> None:
             kind = result["kind"].capitalize()
@@ -733,9 +707,6 @@ def add_property_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command(
@@ -899,7 +870,6 @@ def add_vector_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
         if using_json:
             raw_json, source = _read_schema_input(from_file, from_json, label="Vector")
@@ -952,31 +922,31 @@ def add_vector_cli(
                 issues=issues,
             )
 
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        available_modules = collection_man.get_available_modules()
-        if available_modules is not None:
-            _, live_issues = validate_vector_add_spec(
-                prepared_vectors,
-                available_modules=available_modules,
-            )
-            if live_issues:
-                raise CLIError(
-                    code="INVALID_VECTOR_SPEC",
-                    message=(
-                        f"Cluster compatibility validation failed with "
-                        f"{len(live_issues)} issue(s)."
-                    ),
-                    exit_code=ExitCode.USAGE,
-                    issues=live_issues,
-                    hint='Update the vectorizer module name or use "none" for bring-your-own vectors.',
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            available_modules = collection_man.get_available_modules()
+            if available_modules is not None:
+                _, live_issues = validate_vector_add_spec(
+                    prepared_vectors,
+                    available_modules=available_modules,
                 )
+                if live_issues:
+                    raise CLIError(
+                        code="INVALID_VECTOR_SPEC",
+                        message=(
+                            f"Cluster compatibility validation failed with "
+                            f"{len(live_issues)} issue(s)."
+                        ),
+                        exit_code=ExitCode.USAGE,
+                        issues=live_issues,
+                        hint='Update the vectorizer module name or use "none" for bring-your-own vectors.',
+                    )
 
-        result = collection_man.add_vector(
-            collection,
-            prepared_vectors,
-            if_not_exists=if_not_exists,
-        )
+            result = collection_man.add_vector(
+                collection,
+                prepared_vectors,
+                if_not_exists=if_not_exists,
+            )
 
         def _render_add_vec_text() -> None:
             added = result["added"]
@@ -998,9 +968,6 @@ def add_vector_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command(
@@ -1056,11 +1023,10 @@ def delete_vector_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        result = collection_man.delete_vector(collection, vector_name)
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            result = collection_man.delete_vector(collection, vector_name)
         emit_success(
             runtime,
             result,
@@ -1069,9 +1035,6 @@ def delete_vector_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command(
@@ -1140,13 +1103,12 @@ def delete_property_index_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        result = collection_man.delete_property_index(
-            collection, property_name, index_type
-        )
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            result = collection_man.delete_property_index(
+                collection, property_name, index_type
+            )
         emit_success(
             runtime,
             result,
@@ -1158,9 +1120,6 @@ def delete_property_index_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command(
@@ -1413,7 +1372,6 @@ def update_collection_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
         if using_json:
             raw_json, source = _read_schema_input(
@@ -1452,26 +1410,26 @@ def update_collection_cli(
                 )
                 return
 
-            client = get_client_from_context(ctx)
-            collection_man = CollectionManager(client)
-            available_modules = collection_man.get_available_modules()
-            if available_modules is not None:
-                _, live_issues = validate_collection_update_spec(
-                    prepared_spec,
-                    available_modules=available_modules,
-                )
-                if live_issues:
-                    raise CLIError(
-                        code="INVALID_UPDATE_SPEC",
-                        message=(
-                            f"Cluster compatibility validation failed with "
-                            f"{len(live_issues)} issue(s)."
-                        ),
-                        exit_code=ExitCode.USAGE,
-                        issues=live_issues,
+            with sdk_client(ctx, runtime) as client:
+                collection_man = CollectionManager(client)
+                available_modules = collection_man.get_available_modules()
+                if available_modules is not None:
+                    _, live_issues = validate_collection_update_spec(
+                        prepared_spec,
+                        available_modules=available_modules,
                     )
+                    if live_issues:
+                        raise CLIError(
+                            code="INVALID_UPDATE_SPEC",
+                            message=(
+                                f"Cluster compatibility validation failed with "
+                                f"{len(live_issues)} issue(s)."
+                            ),
+                            exit_code=ExitCode.USAGE,
+                            issues=live_issues,
+                        )
 
-            result = collection_man.update_collection_from_spec(name, prepared_spec)
+                result = collection_man.update_collection_from_spec(name, prepared_spec)
         else:
             try:
                 parsed_async_config = parse_async_replication_config(
@@ -1484,27 +1442,27 @@ def update_collection_cli(
                     exit_code=ExitCode.USAGE,
                 ) from exc
 
-            client = get_client_from_context(ctx)
-            collection_man = CollectionManager(client)
-            result = collection_man.update_collection(
-                collection=name,
-                async_enabled=async_enabled,
-                replication_factor=replication_factor,
-                vector_index=vector_index,
-                vector_name=vector_name,
-                rq_bits=rq_bits,
-                filter_strategy=filter_strategy,
-                description=description,
-                training_limit=training_limit,
-                auto_tenant_creation=auto_tenant_creation,
-                auto_tenant_activation=auto_tenant_activation,
-                replication_deletion_strategy=replication_deletion_strategy,
-                object_ttl_type=object_ttl_type,
-                object_ttl_time=object_ttl_time,
-                object_ttl_filter_expired=object_ttl_filter_expired,
-                object_ttl_property_name=object_ttl_property_name,
-                async_replication_config=parsed_async_config,
-            )
+            with sdk_client(ctx, runtime) as client:
+                collection_man = CollectionManager(client)
+                result = collection_man.update_collection(
+                    collection=name,
+                    async_enabled=async_enabled,
+                    replication_factor=replication_factor,
+                    vector_index=vector_index,
+                    vector_name=vector_name,
+                    rq_bits=rq_bits,
+                    filter_strategy=filter_strategy,
+                    description=description,
+                    training_limit=training_limit,
+                    auto_tenant_creation=auto_tenant_creation,
+                    auto_tenant_activation=auto_tenant_activation,
+                    replication_deletion_strategy=replication_deletion_strategy,
+                    object_ttl_type=object_ttl_type,
+                    object_ttl_time=object_ttl_time,
+                    object_ttl_filter_expired=object_ttl_filter_expired,
+                    object_ttl_property_name=object_ttl_property_name,
+                    async_replication_config=parsed_async_config,
+                )
 
         for warning in result.pop("warnings", ()):
             emit_warning(runtime, warning)
@@ -1519,9 +1477,6 @@ def update_collection_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @collection_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -1600,14 +1555,13 @@ def delete_collection_cli(
             command=command,
         )
 
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        collection_man = CollectionManager(client)
-        result = collection_man.delete_collection(
-            collection=name,
-            delete_all=delete_all,
-        )
+        with sdk_client(ctx, runtime) as client:
+            collection_man = CollectionManager(client)
+            result = collection_man.delete_collection(
+                collection=name,
+                delete_all=delete_all,
+            )
 
         def _render_delete_text() -> None:
             if delete_all:
@@ -1623,6 +1577,3 @@ def delete_collection_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import click
 
 from weaviate_cli.defaults import (
@@ -19,11 +17,8 @@ from weaviate_cli.runtime import (
     emit_success_message,
     get_runtime,
     handle_command_error,
+    sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
 
 
 def _render_export_status(result: dict) -> None:
@@ -121,18 +116,17 @@ def create_export_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "export create"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        export_manager = ExportManager(client)
-        result = export_manager.create_export(
-            export_id=export_id,
-            backend=backend,
-            file_format=file_format,
-            include=include,
-            exclude=exclude,
-            wait=wait,
-        )
+        with sdk_client(ctx, runtime) as client:
+            export_manager = ExportManager(client)
+            result = export_manager.create_export(
+                export_id=export_id,
+                backend=backend,
+                file_format=file_format,
+                include=include,
+                exclude=exclude,
+                wait=wait,
+            )
         emit_success(
             runtime,
             result,
@@ -141,9 +135,6 @@ def create_export_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @export_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -172,11 +163,12 @@ def get_export_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "export get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        export_manager = ExportManager(client)
-        result = export_manager.get_export_status(export_id=export_id, backend=backend)
+        with sdk_client(ctx, runtime) as client:
+            export_manager = ExportManager(client)
+            result = export_manager.get_export_status(
+                export_id=export_id, backend=backend
+            )
         emit_success(
             runtime,
             result,
@@ -185,9 +177,6 @@ def get_export_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @export_group.command("cancel", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -216,16 +205,12 @@ def cancel_export_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "export cancel"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        export_manager = ExportManager(client)
-        export_manager.cancel_export(export_id=export_id, backend=backend)
+        with sdk_client(ctx, runtime) as client:
+            export_manager = ExportManager(client)
+            export_manager.cancel_export(export_id=export_id, backend=backend)
         emit_success_message(
             runtime, command, f"Export '{export_id}' canceled successfully."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()

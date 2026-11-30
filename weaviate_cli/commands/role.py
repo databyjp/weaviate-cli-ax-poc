@@ -20,10 +20,8 @@ from weaviate_cli.runtime import (
     require_confirmation,
     sdk_client,
 )
-from weaviate_cli.utils import get_client_from_context
 
 if TYPE_CHECKING:
-    from weaviate import WeaviateClient
     from weaviate.rbac.models import Role
 
 
@@ -116,18 +114,14 @@ def create_role_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role create"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        RoleManager(client).create_role(role_name=role_name, permissions=permission)
+        with sdk_client(ctx, runtime) as client:
+            RoleManager(client).create_role(role_name=role_name, permissions=permission)
         emit_success_message(
             runtime, command, f"Role '{role_name}' created successfully in Weaviate."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command("list", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -223,19 +217,18 @@ def get_role_cli(ctx: click.Context, role_name: str, json_output: bool | None) -
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role get"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        role_man = RoleManager(client)
-        role = role_man.get_role(role_name=role_name)
-        if role is None:
-            raise CLIError(
-                code="ROLE_NOT_FOUND",
-                message=f"Role '{role_name}' not found.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli role list' to see existing roles.",
-            )
-        role_data = RoleManager.role_to_dict(role)
+        with sdk_client(ctx, runtime) as client:
+            role_man = RoleManager(client)
+            role = role_man.get_role(role_name=role_name)
+            if role is None:
+                raise CLIError(
+                    code="ROLE_NOT_FOUND",
+                    message=f"Role '{role_name}' not found.",
+                    exit_code=ExitCode.NOT_FOUND,
+                    hint="Run 'weaviate-cli role list' to see existing roles.",
+                )
+            role_data = RoleManager.role_to_dict(role)
         emit_success(
             runtime,
             role_data,
@@ -244,9 +237,6 @@ def get_role_cli(ctx: click.Context, role_name: str, json_output: bool | None) -
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -340,7 +330,6 @@ def assign_role_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role assign"
-    client: WeaviateClient | None = None
     try:
         if bool(user_name) == bool(group_id):
             raise CLIError(
@@ -350,14 +339,14 @@ def assign_role_cli(
             )
         if group_id is not None:
             GroupManager.validate_grant_subject(group_id)
-        client = get_client_from_context(ctx)
-        if group_id:
-            result = GroupManager(client).assign_roles(group_id, role_names)
-        else:
-            assert user_name is not None
-            result = UserManager(client).add_role(
-                role_name=role_names, user_name=user_name, user_type=user_type
-            )
+        with sdk_client(ctx, runtime) as client:
+            if group_id:
+                result = GroupManager(client).assign_roles(group_id, role_names)
+            else:
+                assert user_name is not None
+                result = UserManager(client).add_role(
+                    role_name=role_names, user_name=user_name, user_type=user_type
+                )
         emit_success(
             runtime,
             result,
@@ -366,9 +355,6 @@ def assign_role_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command("revoke", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -423,7 +409,6 @@ def revoke_role_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role revoke"
-    client: WeaviateClient | None = None
     try:
         if bool(user_name) == bool(group_id):
             raise CLIError(
@@ -431,14 +416,14 @@ def revoke_role_cli(
                 message="Specify exactly one of --user or --group.",
                 exit_code=ExitCode.USAGE,
             )
-        client = get_client_from_context(ctx)
-        if group_id:
-            result = GroupManager(client).revoke_roles(group_id, role_names)
-        else:
-            assert user_name is not None
-            result = UserManager(client).revoke_role(
-                role_name=role_names, user_name=user_name, user_type=user_type
-            )
+        with sdk_client(ctx, runtime) as client:
+            if group_id:
+                result = GroupManager(client).revoke_roles(group_id, role_names)
+            else:
+                assert user_name is not None
+                result = UserManager(client).revoke_role(
+                    role_name=role_names, user_name=user_name, user_type=user_type
+                )
         emit_success(
             runtime,
             result,
@@ -447,9 +432,6 @@ def revoke_role_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 _SHORT_PERMISSION_HELP = (
@@ -485,18 +467,16 @@ def add_permission_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role add-permission"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        RoleManager(client).add_permission(permission=permission, role_name=role_name)
+        with sdk_client(ctx, runtime) as client:
+            RoleManager(client).add_permission(
+                permission=permission, role_name=role_name
+            )
         emit_success_message(
             runtime, command, f"Permission(s) added to role '{role_name}' successfully."
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command("revoke-permission", context_settings=DEFAULT_CONTEXT_SETTINGS)
@@ -526,12 +506,11 @@ def revoke_permission_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role revoke-permission"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        RoleManager(client).revoke_permission(
-            permission=permission, role_name=role_name
-        )
+        with sdk_client(ctx, runtime) as client:
+            RoleManager(client).revoke_permission(
+                permission=permission, role_name=role_name
+            )
         emit_success_message(
             runtime,
             command,
@@ -539,9 +518,6 @@ def revoke_permission_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
 
 
 @role_group.command(
@@ -580,18 +556,17 @@ def check_permission_cli(
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role check-permission"
-    client: WeaviateClient | None = None
     try:
-        client = get_client_from_context(ctx)
-        role_manager = RoleManager(client)
-        allowed = role_manager.has_permissions(
-            permission=permission, role_name=role_name
-        )
-        data = {
-            "role": role_name,
-            "permissions": list(permission),
-            "has_permissions": allowed,
-        }
+        with sdk_client(ctx, runtime) as client:
+            role_manager = RoleManager(client)
+            allowed = role_manager.has_permissions(
+                permission=permission, role_name=role_name
+            )
+            data = {
+                "role": role_name,
+                "permissions": list(permission),
+                "has_permissions": allowed,
+            }
         emit_success(
             runtime,
             data,
@@ -602,6 +577,3 @@ def check_permission_cli(
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
-    finally:
-        if client is not None:
-            client.close()
