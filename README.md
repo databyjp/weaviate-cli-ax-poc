@@ -88,9 +88,7 @@ The configuration file should be a JSON file with the following structure:
 }
 ```
 
-You can pass host without protocol and port or with protocol AND port.
-
-E.g. this is also correct.
+`host` and `grpc_host` accept a hostname, `host:port`, or a URL. Bracket IPv6 addresses, for example `[::1]:8080`. If a port appears in both the host and its separate port field, the values must agree. For example:
 
 ```
 {
@@ -103,12 +101,12 @@ E.g. this is also correct.
 }
 ```
 
->NOTE: when you pass port, make sure to omit the protocol, otherwise it'll try to deduct it from the host string.
+Use `weaviate-cli config show` to inspect the resolved REST and gRPC endpoints without connecting.
 
 If you are using a remote Weaviate instance, you can use the `weaviate-cli` command to authenticate with your Weaviate instance.
 Here you can see an example on how the configuration file should look like if you are connecting to a WCD cluster:
 
->NOTE: here `host` URL should be http endpoint not `grpc_endpoint` of the weaviate cloud. And without "https" prefix.
+Use the cluster's REST hostname or HTTPS URL for `host`, not its gRPC endpoint. Weaviate Cloud connections require TLS.
 
 ```json
  {

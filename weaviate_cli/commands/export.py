@@ -112,7 +112,11 @@ def create_export_cli(
     wait: bool,
     json_output: bool | None,
 ) -> None:
-    """Create a collection export in Weaviate."""
+    """Export collections to Parquet on a self-hosted server with EXPORT_ENABLED=true.
+
+    For filesystem exports, set EXPORT_DEFAULT_PATH to a directory writable by
+    the server. BACKUP_FILESYSTEM_PATH configures backups, not exports.
+    """
     from weaviate_cli.managers.export_manager import ExportManager
 
     runtime = get_runtime(ctx, json_override=json_output)

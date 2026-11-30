@@ -447,6 +447,88 @@ def test_sdk_credentials_bound_to_profile_origin(
     assert kwargs["headers"] == (headers if keep_headers else None)
 
 
+@pytest.mark.parametrize(
+    ("fields", "url", "host", "port"),
+    [
+        ({"host": "127.0.0.1:21001"}, "http://127.0.0.1:21001", "127.0.0.1", 21001),
+        ({"host": "[::1]:21001"}, "http://[::1]:21001", "::1", 21001),
+        (
+            {"host": "https://example.test/base", "http_port": 8443},
+            "https://example.test:8443/base",
+            "example.test",
+            8443,
+        ),
+    ],
+)
+def test_profile_endpoint_is_shared_by_display_and_sdk(
+    tmp_path, fields, url, host, port
+):
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps({**fields, "grpc_host": "https://[::1]:7443"}))
+    config = ConfigManager(config_file=str(profile), env={})
+    assert config.describe_connection()["rest_url"] == url
+    with patch("weaviate.connect_to_custom") as connect:
+        config.get_client()
+    args = connect.call_args.kwargs
+    assert (args["http_host"], args["http_port"], args["http_secure"]) == (
+        host,
+        port,
+        url.startswith("https:"),
+    )
+    assert (args["grpc_host"], args["grpc_port"], args["grpc_secure"]) == (
+        "::1",
+        7443,
+        True,
+    )
+
+
+def test_overriding_invalid_origin_discards_credentials_and_grpc(tmp_path):
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "host": "127.0.0.1:21001:8080",
+                "grpc_host": "old.example",
+                "auth": {"type": "api_key", "api_key": "old-key"},
+                "headers": {"X-Key": "old-header"},
+            }
+        )
+    )
+    config = ConfigManager(
+        config_file=str(profile), url="http://new.example:21002", env={}
+    )
+    with patch("weaviate.connect_to_custom") as connect:
+        config.get_client()
+    args = connect.call_args.kwargs
+    assert args["http_host"] == args["grpc_host"] == "new.example"
+    assert args["http_port"] == 21002
+    assert args["auth_credentials"] is None and args["headers"] is None
+
+
+def test_cloud_sdk_gets_hostname_without_repeating_the_default_port(tmp_path):
+    config = ConfigManager(
+        url="https://db.weaviate.network:443", env={"HOME": str(tmp_path)}
+    )
+    with patch("weaviate.connect_to_weaviate_cloud") as connect:
+        config.get_client()
+    assert connect.call_args.kwargs["cluster_url"] == "https://db.weaviate.network"
+    assert config.describe_connection()["grpc"]["host"] == "db.grpc.weaviate.network"
+
+
+def test_tls_target_does_not_downgrade_derived_grpc_on_custom_port(tmp_path):
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps({"host": "https://db.example", "grpc_port": 7443}))
+    config = ConfigManager(config_file=str(profile), env={})
+    assert config.describe_connection()["grpc"] == {
+        "host": "db.example",
+        "port": 7443,
+        "secure": True,
+    }
+    with patch("weaviate.connect_to_custom") as connect:
+        config.get_client()
+    assert connect.call_args.kwargs["grpc_secure"] is True
+
+
 def test_grpc_url_accepts_schemeless_host_port():
     with patch("pathlib.Path.exists", return_value=False):
         with patch("weaviate.connect_to_custom") as mock_connect:

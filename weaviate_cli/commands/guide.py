@@ -300,9 +300,9 @@ def guide_command(
     """Print a compact CLI guide (Markdown) or machine-readable command --schema."""
     command = "guide"
     root = _resolve_root_group(ctx)
+    runtime = get_runtime(ctx, json_override=json_output)
 
     if topic is not None and topic not in root.commands:
-        runtime = get_runtime(ctx, json_override=json_output)
         available = ", ".join(sorted(root.commands.keys()))
         emit_error(
             runtime,
@@ -318,7 +318,7 @@ def guide_command(
     # Emit structured JSON when --schema is passed or --json is explicitly requested.
     # Otherwise print raw Markdown directly (even when piped) so agents can read it
     # in one shot without JSON-escaping overhead.
-    if emit_schema or json_output is True:
+    if emit_schema or runtime.explicit_json is True:
         target_cmd: click.Command = root.commands[topic] if topic else root
         target_path = f"weaviate-cli {topic}" if topic else "weaviate-cli"
         schema_data = {

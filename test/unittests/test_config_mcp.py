@@ -39,6 +39,31 @@ def test_connection_errors_never_print_url_secrets(
     assert "endpoints cannot contain" in result.stdout + result.stderr
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"host": "127.0.0.1:21001:8080"},
+        {"host": "https://db.test:not-a-port"},
+        {"host": "[::1"},
+        {"host": "ftp://db.test"},
+        {"host": "db.test:0"},
+        {"host": "https://db.test:443", "http_port": 8443},
+        {"host": "localhost", "http_port": True},
+        {"grpc_host": "db.test:65536"},
+        {"grpc_host": "db.test:123", "grpc_port": 456},
+    ],
+)
+def test_config_show_rejects_invalid_endpoint(cli_runner, tmp_path, fields):
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps(fields))
+    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+        result = cli_runner.invoke(
+            main, ["--config-file", str(profile), "config", "show"]
+        )
+    assert result.exit_code == 2
+    assert json.loads(result.stdout)["error"]["code"] == "INVALID_ENDPOINT"
+
+
 def test_config_show_default_localhost_no_network_and_redacted(cli_runner, tmp_path):
     with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
         result = cli_runner.invoke(main, ["config", "show"])
