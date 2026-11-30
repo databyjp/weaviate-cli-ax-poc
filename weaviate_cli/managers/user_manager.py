@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from importlib.metadata import version
 from typing import Any
 
@@ -24,6 +25,18 @@ def _format_optional_timestamp(value: Any) -> str | None:
     return str(value)
 
 
+def own_user_to_dict(user: OwnUser) -> dict[str, Any]:
+    """Serialize the authenticated user's assignments and expiry when supplied."""
+    data = {
+        "user_id": user.user_id,
+        "roles": list(user.roles),
+        "groups": list(user.groups or []),
+    }
+    if user.user_expires_at is not None:
+        data["user_expires_at"] = user.user_expires_at.isoformat()
+    return data
+
+
 def db_user_to_dict(user: UserDB) -> dict[str, Any]:
     """Serialize a UserDB object including lifecycle audit metadata."""
     data: dict[str, Any] = {
@@ -39,6 +52,9 @@ def db_user_to_dict(user: UserDB) -> dict[str, Any]:
         data["created_at"] = created_at
     if last_used is not None:
         data["last_used_time"] = last_used
+    expires_at = _format_optional_timestamp(getattr(user, "user_expires_at", None))
+    if expires_at is not None:
+        data["user_expires_at"] = expires_at
     if key_prefix is not None:
         data["api_key_first_letters"] = key_prefix
     return data
@@ -107,15 +123,16 @@ class UserManager:
     def create_user(
         self,
         user_name: str | None = None,
+        *,
+        user_expires_at: datetime | None = None,
     ) -> str:
-        """
-        Create a user in Weaviate.
-        Returns the api key for the user.
-        """
+        """Create a DB user with optional expiry and return its one-time API key."""
         if user_name is None:
             raise ValueError("User name is required.")
         try:
-            return self.client.users.db.create(user_id=user_name)
+            return self.client.users.db.create(
+                user_id=user_name, user_expires_at=user_expires_at
+            )
         except Exception as e:
             raise Exception(f"Error creating user '{user_name}': {e}") from e
 
@@ -250,29 +267,22 @@ class UserManager:
 
     def print_own_user(self, user: OwnUser, json_output: bool = False) -> None:
         """Print current user roles and groups in a human readable format."""
-        groups = list(getattr(user, "groups", None) or [])
+        data = own_user_to_dict(user)
         if json_output:
-            click.echo(
-                json.dumps(
-                    {
-                        "user_id": user.user_id,
-                        "roles": list(user.roles.keys()),
-                        "groups": groups,
-                    },
-                    indent=2,
-                )
-            )
+            click.echo(json.dumps(data, indent=2))
             return
         click.echo(f"User: {user.user_id}")
+        if "user_expires_at" in data:
+            click.echo(f"Expires At: {data['user_expires_at']}")
         click.echo("Roles:")
         if len(user.roles) == 0:
             click.echo(" - No roles assigned")
         else:
             for role in user.roles.keys():
                 click.echo(f" - Role: {role}")
-        if groups:
+        if data["groups"]:
             click.echo("Groups:")
-            for group in groups:
+            for group in data["groups"]:
                 click.echo(f" - Group: {group}")
 
     def print_db_user(self, user: UserDB, json_output: bool = False) -> None:
@@ -290,6 +300,8 @@ class UserManager:
             click.echo(f"Created At: {data['created_at']}")
         if "last_used_time" in data:
             click.echo(f"Last Used: {data['last_used_time']}")
+        if "user_expires_at" in data:
+            click.echo(f"Expires At: {data['user_expires_at']}")
         click.echo("Roles:")
         if len(user.role_names) == 0:
             click.echo(" - No roles assigned")

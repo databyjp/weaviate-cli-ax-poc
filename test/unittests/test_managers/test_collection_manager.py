@@ -1,6 +1,6 @@
 """Unit tests for CollectionManager adapter (data-only, no stdout coupling)."""
 
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, call
 
 import pytest
 import weaviate.classes.config as wvc
@@ -9,17 +9,6 @@ from weaviate.exceptions import WeaviateConnectionError
 
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.collection_manager import CollectionManager
-
-
-@pytest.fixture
-def mock_wvc_object_ttl():
-    """Mock ObjectTTL configuration builders."""
-    with patch.object(wvc.Reconfigure, "ObjectTTL", create=True) as mock_reconfigure:
-        mock_reconfigure.delete_by_creation_time = MagicMock(return_value=MagicMock())
-        mock_reconfigure.delete_by_update_time = MagicMock(return_value=MagicMock())
-        mock_reconfigure.delete_by_date_property = MagicMock(return_value=MagicMock())
-        mock_reconfigure.disable = MagicMock(return_value=MagicMock())
-        yield mock_reconfigure
 
 
 @pytest.mark.parametrize(
@@ -40,6 +29,84 @@ def test_declarative_ttl_preserves_delete_on(clock, mock_client):
     )
     update = mock_client.collections.get.return_value.config.update.call_args.kwargs
     assert update["object_ttl_config"].model_dump()["deleteOn"] == clock
+
+
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    [
+        (
+            {"object_ttl_type": "create", "object_ttl_time": 60},
+            {"enabled": True, "deleteOn": "_creationTimeUnix", "defaultTtl": 60},
+        ),
+        (
+            {"object_ttl_type": "update", "object_ttl_time": 60},
+            {"enabled": True, "deleteOn": "_lastUpdateTimeUnix", "defaultTtl": 60},
+        ),
+        (
+            {
+                "object_ttl_type": "property",
+                "object_ttl_property_name": "create",
+                "object_ttl_time": 60,
+                "object_ttl_filter_expired": False,
+            },
+            {
+                "enabled": True,
+                "deleteOn": "create",
+                "defaultTtl": 60,
+                "filterExpiredObjects": False,
+            },
+        ),
+        ({"object_ttl_type": "disable"}, {"enabled": False}),
+        ({"description": "No TTL change"}, None),
+    ],
+)
+def test_flag_ttl_update_sent_to_sdk(mock_client, options, expected):
+    mock_client.collections = MagicMock()
+    config = mock_client.collections.get.return_value.config
+    config.get.return_value.replication_config.factor = 1
+    config.get.return_value.multi_tenancy_config.enabled = False
+
+    CollectionManager(mock_client).update_collection("Books", **options)
+
+    ttl = config.update.call_args.kwargs["object_ttl_config"]
+    assert (ttl.model_dump(exclude_none=True) if ttl is not None else None) == expected
+
+
+@pytest.mark.parametrize(
+    ("patch", "expected"),
+    [
+        (
+            {"delete_on": "create", "default_ttl": 0, "filter_expired_objects": False},
+            {
+                "enabled": True,
+                "deleteOn": "create",
+                "defaultTtl": 0,
+                "filterExpiredObjects": False,
+            },
+        ),
+        (
+            {"deleteOn": "_creationTimeUnix"},
+            {"enabled": True, "deleteOn": "_creationTimeUnix"},
+        ),
+        ({"enabled": False}, {"enabled": False}),
+    ],
+)
+def test_patch_ttl_update_sent_to_sdk(mock_client, patch, expected):
+    mock_client.collections = MagicMock()
+    manager = CollectionManager(mock_client)
+    manager.update_collection_from_spec("Books", {"objectTtlConfig": patch})
+    config = mock_client.collections.get.return_value.config
+    ttl = config.update.call_args.kwargs["object_ttl_config"]
+    assert ttl.model_dump(exclude_none=True) == expected
+
+
+def test_patch_without_ttl_does_not_send_ttl(mock_client):
+    mock_client.collections = MagicMock()
+    CollectionManager(mock_client).update_collection_from_spec(
+        "Books", {"description": "No TTL change"}
+    )
+    config = mock_client.collections.get.return_value.config
+    assert "object_ttl_config" not in config.update.call_args.kwargs
 
 
 def test_create_collection_from_spec(mock_client):
@@ -208,7 +275,7 @@ def test_delete_collection_missing_raises_not_found(mock_client):
     assert exc_info.value.exit_code == ExitCode.NOT_FOUND
 
 
-def test_update_collection_with_ttl_and_warnings(mock_client, mock_wvc_object_ttl):
+def test_update_collection_with_ttl_and_warnings(mock_client):
     mock_collections = MagicMock()
     mock_client.collections = mock_collections
     mock_collections.exists.return_value = True
@@ -241,11 +308,13 @@ def test_update_collection_with_ttl_and_warnings(mock_client, mock_wvc_object_tt
     assert res["updated"] is True
     assert any("max_workers removed" in w for w in res["warnings"])
     mock_collection.config.update.assert_called_once()
-    mock_wvc_object_ttl.delete_by_date_property.assert_called_once_with(
-        property_name="expiresAt",
-        ttl_offset=3600,
-        filter_expired_objects=True,
-    )
+    ttl = mock_collection.config.update.call_args.kwargs["object_ttl_config"]
+    assert ttl.model_dump() == {
+        "enabled": True,
+        "deleteOn": "expiresAt",
+        "defaultTtl": 3600,
+        "filterExpiredObjects": True,
+    }
 
 
 def test_update_collection_guardrails(mock_client):

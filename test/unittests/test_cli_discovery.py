@@ -10,9 +10,10 @@ from unittest.mock import patch
 
 import click
 import pytest
+from click.shell_completion import BashComplete
 
+from cli import main
 from weaviate_cli.commands.collection import collection_group
-from weaviate_cli.commands.role import role_group
 from weaviate_cli.specs.collection import (
     VALID_DISTANCE_METRICS,
     VALID_FILTER_STRATEGIES,
@@ -63,6 +64,8 @@ def malformed_profile_env(tmp_path):
         (["--version"], "Weaviate CLI version"),
         (["collection", "-h"], "Usage: weaviate-cli collection"),
         (["collection", "add-vector", "--help"], "--filter-strategy"),
+        (["user", "create", "--help"], "--expires-at"),
+        (["user", "update", "--help"], "--clear-expiry"),
         (["guide"], "# weaviate-cli guide"),
         (["guide", "role"], "# weaviate-cli guide: role"),
         (["guide", "--schema"], '"path": "weaviate-cli collection add-vector"'),
@@ -138,29 +141,62 @@ def test_new_role_name_completion_without_sdk(malformed_profile_env):
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize(
-    "group", [collection_group, role_group], ids=["collection", "role"]
-)
-def test_dynamic_name_completion(monkeypatch, group):
-    command = group.commands["get"]
-    name = next(p for p in command.params if isinstance(p, click.Argument))
-    monkeypatch.setenv("COMP_WORDS", f"weaviate-cli {group.name} get rea")
+@pytest.mark.parametrize("group", ["collection", "role"])
+def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
+    profile = tmp_path / "team profile.json"
+    profile.write_text("{}")
+    args = [
+        "--config-file",
+        str(profile),
+        "--user",
+        "reader",
+        "--env-file",
+        "team.env",
+        "--url=https://selected.invalid",
+        "--grpc-url",
+        "grpcs://grpc.selected.invalid",
+        "--api-key",
+        "test-key",
+        "--json",
+        group,
+        "get",
+    ]
+    monkeypatch.delenv("COMP_WORDS", raising=False)
+    completion = BashComplete(main, {}, "weaviate-cli", "_WEAVIATE_CLI_COMPLETE")
     with (
         patch("weaviate_cli.completion.complete.ConfigManager") as config,
         patch("weaviate_cli.completion.complete.prepare_sdk") as prepare,
     ):
         client = config.return_value.get_client.return_value
-        if group is collection_group:
+        if group == "collection":
             client.collections.list_all.return_value = {"Readers": None, "Books": None}
         else:
             client.roles.list_all.return_value = {
                 n: SimpleNamespace(name=n) for n in ("Readers", "Editors")
             }
-        matches = name.shell_complete(click.Context(command), "rea")
+        matches = completion.get_completions(args, "rea")
+
+    config.assert_called_once_with(
+        config_file=str(profile),
+        user="reader",
+        env_file="team.env",
+        url="https://selected.invalid",
+        grpc_url="grpcs://grpc.selected.invalid",
+        api_key="test-key",
+    )
 
     assert [m.value for m in matches] == ["Readers"]
     prepare.assert_called_once_with()
     client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("group", ["collection", "role"])
+def test_invalid_explicit_profile_never_completes_from_default(tmp_path, group):
+    completion = BashComplete(main, {}, "weaviate-cli", "_WEAVIATE_CLI_COMPLETE")
+    args = ["--config-file", str(tmp_path / "missing.json"), group, "get"]
+    with patch("weaviate_cli.completion.complete.ConfigManager") as config:
+        assert completion.get_completions(args, "rea") == []
+    config.assert_not_called()
 
 
 @pytest.mark.parametrize(

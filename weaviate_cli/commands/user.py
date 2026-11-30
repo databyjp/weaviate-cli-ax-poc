@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 import click
@@ -26,6 +27,23 @@ from weaviate_cli.runtime import (
     handle_command_error,
     require_confirmation,
     sdk_client,
+)
+
+
+def _parse_expiry(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        raise click.BadParameter(
+            "Expected an ISO 8601 timestamp, e.g. 2030-01-31T12:00:00Z."
+        ) from None
+
+
+expires_at_option = click.option(
+    "--expires-at",
+    type=_parse_expiry,
+    metavar="TIMESTAMP",
+    help="Set DB-user expiry to an ISO 8601 timestamp (e.g. 2030-01-31T12:00:00Z). Requires licensed Weaviate 1.41+.",
 )
 
 
@@ -100,6 +118,7 @@ def user_group() -> None:
 
 @user_group.command("create", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("user_name", type=DB_USER)
+@expires_at_option
 @click.option(
     "--store",
     is_flag=True,
@@ -118,6 +137,7 @@ def user_group() -> None:
 def create_user_cli(
     ctx: click.Context,
     user_name: str,
+    expires_at: datetime | None,
     store: bool,
     include_key: bool,
     json_output: bool | None,
@@ -133,7 +153,9 @@ def create_user_cli(
     try:
         destination = _reserve_user_destination(ctx, user_name, store, include_key)
         with sdk_client(ctx, runtime) as client:
-            api_key = UserManager(client).create_user(user_name=user_name)
+            api_key = UserManager(client).create_user(
+                user_name=user_name, user_expires_at=expires_at
+            )
         _deliver_user_key(
             runtime, command, user_name, api_key, destination, include_key
         )
@@ -241,10 +263,14 @@ def get_user_cli(
     include_last_used: bool,
     json_output: bool | None,
 ) -> None:
-    """Get details for a specific user, or the current user if USER_NAME is omitted."""
+    """Get a named DB user or the current user. Expiry prevents authentication without changing active status."""
     from weaviate.users.users import OwnUser, UserDB
 
-    from weaviate_cli.managers.user_manager import UserManager, db_user_to_dict
+    from weaviate_cli.managers.user_manager import (
+        UserManager,
+        db_user_to_dict,
+        own_user_to_dict,
+    )
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "user get"
@@ -275,11 +301,7 @@ def get_user_cli(
                 user_man = UserManager(client)
                 own_user = user_man.get_user()
                 assert isinstance(own_user, OwnUser)
-                data = {
-                    "user_id": own_user.user_id,
-                    "roles": list(own_user.roles.keys()),
-                    "groups": list(getattr(own_user, "groups", None) or []),
-                }
+                data = own_user_to_dict(own_user)
             emit_success(
                 runtime,
                 data,
@@ -294,6 +316,12 @@ def get_user_cli(
 
 @user_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("user_name")
+@expires_at_option
+@click.option(
+    "--clear-expiry",
+    is_flag=True,
+    help="Remove DB-user expiry. Requires licensed Weaviate 1.41+.",
+)
 @click.option(
     "--rotate-api-key",
     is_flag=True,
@@ -338,6 +366,8 @@ def get_user_cli(
 def update_user_cli(
     ctx: click.Context,
     user_name: str,
+    expires_at: datetime | None,
+    clear_expiry: bool,
     rotate_api_key: bool,
     activate: bool,
     deactivate: bool,
@@ -346,7 +376,7 @@ def update_user_cli(
     include_key: bool,
     json_output: bool | None,
 ) -> None:
-    """Rotate a key, activate a user, or deactivate a user.
+    """Set or clear expiry, rotate a key, activate a user, or deactivate a user. Choose one action.
 
     Rotation requires --store or --include-key. If storage fails after rotation,
     recover the replacement key from stdout even on exit 1.
@@ -356,10 +386,22 @@ def update_user_cli(
     runtime = get_runtime(ctx, json_override=json_output)
     command = "user update"
     try:
-        if not (rotate_api_key or activate or deactivate):
+        change_expiry = expires_at is not None or clear_expiry
+        if change_expiry and (
+            (expires_at is not None and clear_expiry)
+            or rotate_api_key
+            or activate
+            or deactivate
+        ):
+            raise CLIError(
+                code="CONFLICTING_OPTIONS",
+                message="Use --expires-at or --clear-expiry on its own, not with another update action.",
+                exit_code=ExitCode.USAGE,
+            )
+        if not (rotate_api_key or activate or deactivate or change_expiry):
             raise CLIError(
                 code="MISSING_ACTION",
-                message="Specify one of --rotate-api-key, --activate, or --deactivate.",
+                message="Specify one of --expires-at, --clear-expiry, --rotate-api-key, --activate, or --deactivate.",
                 exit_code=ExitCode.USAGE,
             )
 
@@ -376,6 +418,22 @@ def update_user_cli(
                 "Key destination options require --rotate-api-key.",
                 exit_code=ExitCode.USAGE,
             )
+        if change_expiry:
+            with sdk_client(ctx, runtime) as client:
+                client.users.db.update_user_expiration(
+                    user_id=user_name, user_expires_at=expires_at
+                )
+            msg = (
+                f"Expiry {'cleared' if clear_expiry else 'set'} for user '{user_name}'."
+            )
+            emit_success(
+                runtime,
+                {"status": "success", "user_name": user_name, "message": msg},
+                command=command,
+                text_renderer=lambda: click.echo(msg),
+            )
+            return
+
         destination = (
             _reserve_user_destination(ctx, user_name, store, include_key)
             if rotate_api_key

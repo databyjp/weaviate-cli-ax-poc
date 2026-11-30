@@ -20,7 +20,7 @@ from weaviate_cli.commands.shard import shard_group
 from weaviate_cli.commands.status import status_command
 from weaviate_cli.commands.tenant import tenant_group
 from weaviate_cli.commands.user import user_group
-from weaviate_cli.managers.config_manager import ConfigManager
+from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.runtime import (
     AXGroup,
     RuntimeContext,
@@ -118,13 +118,8 @@ def print_version(ctx: click.Context, param: click.Parameter, value: bool) -> No
 @click.pass_context
 def main(
     ctx: click.Context,
-    url: str | None,
-    api_key: str | None,
-    grpc_url: str | None,
-    env_file: str | None,
-    config_file: str | None,
-    user: str | None,
     json_output: bool | None,
+    **root_options: str | None,
 ) -> None:
     runtime = RuntimeContext(
         json_output=resolve_json_output(json_output),
@@ -132,15 +127,7 @@ def main(
     )
     ctx.obj = {
         "runtime": runtime,
-        "load_config": partial(
-            ConfigManager,
-            config_file=config_file,
-            user=user,
-            env_file=env_file,
-            url=url,
-            api_key=api_key,
-            grpc_url=grpc_url,
-        ),
+        "load_config": partial(ConfigManager, **connection_options(root_options)),
     }
 
 

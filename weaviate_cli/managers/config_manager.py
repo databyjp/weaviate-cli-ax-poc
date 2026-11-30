@@ -30,6 +30,14 @@ _LOOKALIKE_ENV_KEYS: frozenset[str] = frozenset(
 )
 
 
+def connection_options(root_params: Mapping[str, Any]) -> dict[str, Any]:
+    """Select ConfigManager inputs from Click's parsed root options."""
+    return {
+        name: root_params[name]
+        for name in ("config_file", "user", "env_file", "url", "api_key", "grpc_url")
+    }
+
+
 def parse_env_file(path: str | Path) -> dict[str, str]:
     """Parse a dotenv-style KEY=VALUE file without mutating os.environ."""
     env_path = Path(path)

@@ -49,7 +49,7 @@ make test           # Run unit tests
 
 - **Unit tests**: `test/unittests/` — `CliRunner(mix_stderr=False)` for CLI contract tests (`test_cli.py`, `test_ax_rollout.py`, `test_local.py`, `test_cloud.py`, `test_config_mcp.py`, etc.) and `MagicMock` for manager tests.
 - **Integration tests**: `test/integration/` — requires a running Weaviate cluster.
-- **CI**: `make lint` + `make typecheck` + build check -> unit tests (Python 3.10–3.13) -> integration tests.
+- **CI**: `make lint` + `make typecheck` + build check -> unit tests (Python 3.11–3.13) -> integration tests.
 
 ## Self-Documenting CLI & Discovery
 
