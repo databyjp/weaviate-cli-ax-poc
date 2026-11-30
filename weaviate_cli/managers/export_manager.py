@@ -1,8 +1,9 @@
 import click
-from weaviate.client import WeaviateClient
+from weaviate.client import WeaviateAsyncClient, WeaviateClient
 from weaviate.export.export import (
     ExportCreateReturn,
     ExportFileFormat,
+    ExportStatusReturn,
     ExportStorage,
 )
 
@@ -66,7 +67,6 @@ class ExportManager:
         file_format: str = CreateExportCollectionDefaults.file_format,
         include: list[str] | None = None,
         exclude: list[str] | None = None,
-        wait: bool = CreateExportCollectionDefaults.wait,
     ) -> dict:
         if not export_id:
             raise click.ClickException("Export ID is required.")
@@ -89,7 +89,7 @@ class ExportManager:
             file_format=file_format_enum,
             include_collections=include,
             exclude_collections=exclude,
-            wait_for_completion=wait,
+            wait_for_completion=False,
         )
 
         if result is None:
@@ -97,7 +97,7 @@ class ExportManager:
                 f"Export '{export_id}' did not return a result from the server."
             )
 
-        if wait and result.status.value != "SUCCESS":
+        if result.status.value in {"FAILED", "CANCELED"}:
             raise click.ClickException(
                 f"Export '{export_id}' finished with status '{result.status.value}'."
             )
@@ -118,39 +118,64 @@ class ExportManager:
             backend=backend_enum,
         )
 
-        data = _export_data(result)
-        if result.error:
-            data["error"] = result.error
-        if result.took_in_ms is not None:
-            data["took_in_ms"] = result.took_in_ms
-        if result.shard_status:
-            data["shard_status"] = {
-                collection: {
-                    shard: {
-                        "status": progress.status.value,
-                        "objects_exported": progress.objects_exported,
-                        **({"error": progress.error} if progress.error else {}),
-                        **(
-                            {"skip_reason": progress.skip_reason}
-                            if progress.skip_reason
-                            else {}
-                        ),
-                    }
-                    for shard, progress in shards.items()
-                }
-                for collection, shards in result.shard_status.items()
-            }
-        return data
+        return _export_status_data(result)
 
     def cancel_export(
         self,
         export_id: str | None = CancelExportCollectionDefaults.export_id,
         backend: str = CancelExportCollectionDefaults.backend,
     ) -> None:
-        """Cancel the export; raise if the server declines cancellation."""
+        """Cancel an in-progress collection export."""
         if not export_id:
             raise click.ClickException("Export ID is required.")
         if not self.client.export.cancel(
             export_id=export_id, backend=_resolve_backend(backend)
         ):
             raise click.ClickException(f"Export '{export_id}' could not be canceled.")
+
+
+def _export_status_data(result: ExportStatusReturn) -> dict:
+    data = _export_data(result)
+    if result.error:
+        data["error"] = result.error
+    if result.took_in_ms is not None:
+        data["took_in_ms"] = result.took_in_ms
+    if result.shard_status:
+        data["shard_status"] = {
+            collection: {
+                shard: {
+                    "status": progress.status.value,
+                    "objects_exported": progress.objects_exported,
+                    **({"error": progress.error} if progress.error else {}),
+                    **(
+                        {"skip_reason": progress.skip_reason}
+                        if progress.skip_reason
+                        else {}
+                    ),
+                }
+                for shard, progress in shards.items()
+            }
+            for collection, shards in result.shard_status.items()
+        }
+    return data
+
+
+async def wait_for_export(
+    client: WeaviateAsyncClient, export_id: str, backend: str, seconds: int
+) -> dict:
+    """Poll an existing export without creating or cancelling it."""
+    from weaviate_cli.managers.job_wait import wait_for_job
+
+    async def read_status() -> dict:
+        return _export_status_data(
+            await client.export.get_status(
+                export_id=export_id, backend=_resolve_backend(backend)
+            )
+        )
+
+    return await wait_for_job(
+        client,
+        read_status,
+        job={"operation": "export create", "id": export_id, "backend": backend},
+        seconds=seconds,
+    )

@@ -78,7 +78,6 @@ class CreateBackupDefaults:
     incremental_base_backup_id: str | None = None
     include: str | None = None
     exclude: str | None = None
-    wait: bool = False
     cpu_for_backup: int = 40
     compression_level: str | None = None
     bucket: str | None = None
@@ -156,7 +155,6 @@ class GetUserDefaults:
 class RestoreBackupDefaults:
     backend: str = "s3"
     backup_id: str | None = None
-    wait: bool = False
     include: str | None = None
     exclude: str | None = None
     override_alias: bool = False
@@ -228,7 +226,6 @@ class CreateExportCollectionDefaults:
     file_format: str = "parquet"
     include: str | None = None
     exclude: str | None = None
-    wait: bool = False
 
 
 @dataclass

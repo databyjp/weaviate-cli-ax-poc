@@ -411,11 +411,14 @@ def test_local_start_detects_config_mismatch_across_modes_and_vectorizers(tmp_pa
         manager.start(vectorizer="none")
     assert vec_err.value.code == "LOCAL_CONFIG_MISMATCH"
     assert vec_err.value.exit_code == ExitCode.NOT_FOUND
+    assert "--vectorizer transformers" in (vec_err.value.hint or "")
+    assert "destroy" not in (vec_err.value.hint or "")
 
     with pytest.raises(CLIError) as mode_err:
         manager.start(compose_file=str(compose_path))
     assert mode_err.value.code == "LOCAL_CONFIG_MISMATCH"
     assert mode_err.value.exit_code == ExitCode.NOT_FOUND
+    assert "destroy" not in (mode_err.value.hint or "")
 
 
 def test_local_start_custom_compose_discovers_custom_ports(tmp_path):

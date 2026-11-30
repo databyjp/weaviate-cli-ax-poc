@@ -17,6 +17,18 @@ def resource_names(
     return names
 
 
+def unqualified_collections(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> list[str] | None:
+    """Reject qualified backup/export selectors before the SDK capitalizes their namespace."""
+    names = resource_names(ctx, param, value)
+    if names and any(":" in name for name in names):
+        raise click.BadParameter(
+            "Namespace-qualified collection filters are unsupported because the SDK rewrites the namespace."
+        )
+    return names
+
+
 class Identifier(click.ParamType):
     """Validate the entire argument before client acquisition; never rewrite its value."""
 

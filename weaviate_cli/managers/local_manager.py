@@ -674,10 +674,7 @@ class LocalManager:
                     code="LOCAL_STARTUP_FAILED",
                     message="Local Weaviate container exited before becoming ready.",
                     exit_code=ExitCode.CONNECTIVITY,
-                    hint=(
-                        "Inspect logs with 'weaviate-cli local logs' or reset with "
-                        "'weaviate-cli local destroy --yes'."
-                    ),
+                    hint="Inspect startup errors with 'weaviate-cli local logs'.",
                     details={"logs": logs} if logs else None,
                 )
 
@@ -845,7 +842,7 @@ class LocalManager:
                         f"cannot start in '{requested_mode}' mode."
                     ),
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli local destroy --yes' first to recreate the local cluster.",
+                    hint="Check 'weaviate-cli local status' and resume with the existing stack's vectorizer or original Compose file.",
                 )
 
             if requested_mode == "default" and meta["vectorizer"] != vectorizer:
@@ -856,7 +853,7 @@ class LocalManager:
                         f"cannot start with vectorizer='{vectorizer}'."
                     ),
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli local destroy --yes' first to switch vectorizers.",
+                    hint=f"Resume the existing stack with --vectorizer {meta['vectorizer']}.",
                 )
 
             if (
@@ -872,7 +869,7 @@ class LocalManager:
                         f"cannot start from '{resolved_compose}'."
                     ),
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli local destroy --yes' first to switch Compose files.",
+                    hint="Resume the existing stack with --compose-file pointing to its original Compose file.",
                 )
 
             state = _aggregate_state(existing)

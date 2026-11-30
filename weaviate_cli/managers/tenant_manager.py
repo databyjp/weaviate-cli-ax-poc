@@ -1,5 +1,6 @@
 import semver
 from weaviate import WeaviateClient
+from weaviate.collections import Collection
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
 from weaviate_cli.defaults import (
@@ -39,6 +40,24 @@ _NORMALIZE_STATUS_MAP: dict[TenantActivityStatus, TenantActivityStatus] = {
 
 def _normalize_activity_status(status: TenantActivityStatus) -> TenantActivityStatus:
     return _NORMALIZE_STATUS_MAP.get(status, status)
+
+
+def _named_tenants(
+    collection: Collection, names: list[str], *, require_all: bool = False
+) -> dict:
+    # The SDK batch lookup hides RBAC-denied tenants; REST get_by_name preserves a denial.
+    found = {}
+    for name in dict.fromkeys(names):
+        tenant = collection.tenants.get_by_name(name)
+        if tenant is not None:
+            found[name] = tenant
+        elif require_all:
+            raise CLIError(
+                "TENANT_NOT_FOUND",
+                f"Tenant '{name}' not found in collection '{collection.name}'.",
+                exit_code=ExitCode.NOT_FOUND,
+            )
+    return found
 
 
 class TenantManager:
@@ -83,15 +102,10 @@ class TenantManager:
 
         target_status = TENANT_MUTABLE_STATE_MAP[state]
 
-        # When explicit tenant names are provided, check existence with targeted
-        # get_by_names() (>= 1.25.0) instead of scanning every tenant in the collection.
         deduped_list: list[str] | None = None
         if tenants_list is not None:
             deduped_list = list(dict.fromkeys(tenants_list))
-            if version.compare(semver.Version.parse("1.25.0")) < 0:
-                existing_tenants = col.tenants.get()
-            else:
-                existing_tenants = col.tenants.get_by_names(deduped_list)
+            existing_tenants = _named_tenants(col, deduped_list)
         else:
             existing_tenants = col.tenants.get()
 
@@ -244,7 +258,7 @@ class TenantManager:
 
         try:
             if tenants_list:
-                deleting_tenants = col.tenants.get_by_names(tenants_list)
+                deleting_tenants = _named_tenants(col, tenants_list, require_all=True)
             else:
                 if tenant_suffix == "*":
                     tenants_list_with_suffix = col.tenants.get()
@@ -275,7 +289,7 @@ class TenantManager:
                     message=f"No tenants present in class {col.name}.",
                     exit_code=ExitCode.NOT_FOUND,
                 )
-            col.tenants.remove(list(deleting_tenants.values()))
+            col.tenants.remove(list(deleting_tenants))
 
         except CLIError:
             raise
@@ -283,10 +297,16 @@ class TenantManager:
             raise Exception(f"Failed to delete tenants: {e}") from e
 
         # Verify deletion
-        remaining = col.tenants.get_by_names(list(deleting_tenants.keys()))
-        assert len(remaining) == 0, (
-            f"Expected all {len(deleting_tenants)} tenants to be deleted, but {len(remaining)} still exist"
+        remaining = (
+            _named_tenants(col, list(deleting_tenants))
+            if tenants_list
+            else col.tenants.get_by_names(list(deleting_tenants))
         )
+        if remaining:
+            raise CLIError(
+                "TENANT_DELETE_UNVERIFIED",
+                f"Deletion submitted; tenants still present: {', '.join(remaining)}.",
+            )
 
         return {
             "status": "success",
@@ -340,8 +360,8 @@ class TenantManager:
 
         missing_names: list[str] = []
         if requested_names:
-            all_tenants = self.client.collections.get(collection).tenants.get_by_names(
-                requested_names
+            all_tenants = _named_tenants(
+                self.client.collections.get(collection), requested_names
             )
             if not all_tenants:
                 if len(requested_names) == 1:
@@ -474,7 +494,7 @@ class TenantManager:
             )
         if tenants:
             # Update only the specified tenants passed via arguments.
-            existing_tenants = col.tenants.get_by_names(tenants)
+            existing_tenants = _named_tenants(col, tenants, require_all=True)
         else:
             existing_tenants = dict(list(tenants_with_suffix.items())[:number_tenants])
 
@@ -495,7 +515,9 @@ class TenantManager:
         col.tenants.update(tenants_to_update)
 
         # get_by_names is only available after 1.25.0
-        if version.compare(semver.Version.parse("1.25.0")) < 0:
+        if tenants:
+            tenants_list = _named_tenants(col, list(existing_tenants))
+        elif version.compare(semver.Version.parse("1.25.0")) < 0:
             tenants_list = {
                 name: tenant
                 for name, tenant in col.tenants.get().items()
@@ -503,22 +525,36 @@ class TenantManager:
             }
         else:
             tenants_list = col.tenants.get_by_names(list(existing_tenants.keys()))
-        if tenants is None:
-            assert len(tenants_list) == number_tenants, (
-                f"Expected {number_tenants} tenants, but found {len(tenants_list)}"
+        if existing_tenants.keys() != tenants_list.keys():
+            raise CLIError(
+                "TENANT_UPDATE_UNVERIFIED",
+                "Update submitted; not all requested tenants could be verified.",
             )
-        else:
-            assert len(tenants_list) == len(tenants), (
-                f"Expected {len(tenants)} tenants, but found {len(tenants_list)}"
-            )
-        last_status = target_status
-        for tenant in tenants_list.values():
-            last_status = tenant.activity_status
-            if tenant.activity_status != target_status:
+        pending = {}
+        for name, tenant in tenants_list.items():
+            observed = _normalize_activity_status(tenant.activity_status)
+            if (
+                observed == TenantActivityStatus.OFFLOADING
+                and target_status == TenantActivityStatus.OFFLOADED
+            ) or (
+                observed == TenantActivityStatus.ONLOADING
+                and target_status
+                in {TenantActivityStatus.ACTIVE, TenantActivityStatus.INACTIVE}
+            ):
+                pending[name] = observed.value
+            elif observed != target_status:
                 raise Exception(
                     f"Tenant '{tenant.name}' has activity status '{tenant.activity_status.value}', but expected '{target_status.value}'"
                 )
-        status_label = last_status.value
+        if pending:
+            return {
+                "status": "pending",
+                "pending": pending,
+                "target_state": target_status.value,
+                "tenants_updated": len(tenants_list) - len(pending),
+                "message": f"Update submitted; {len(pending)} tenant(s) transitioning to {target_status.value}.",
+            }
+        status_label = target_status.value
         return {
             "status": "success",
             "tenants_updated": len(tenants_list),

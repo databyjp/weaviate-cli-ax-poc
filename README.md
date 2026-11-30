@@ -33,6 +33,8 @@ weaviate-cli config show    # Show the resolved target with credentials redacted
 weaviate-cli status         # Inspect the live cluster
 ```
 
+Check **both** endpoints in `config show`. Changing the REST origin or gRPC peer drops inherited authentication and headers; supply the key for the new pair in the same configuration source or at higher precedence. When using credentials, both transports require TLS unless the respective endpoint is loopback. Use `grpcs://` for a TLS gRPC endpoint on a custom port.
+
 **Need a local target?** With Docker and Compose v2 running, first run `weaviate-cli local status`. If the CLI project `weaviate-cli-local` already exists, don't stop or reuse it without its owner's approval: changing directories does not create a separate stack. Otherwise, `weaviate-cli local start --vectorizer none` starts an admin-only stack for this exercise. Check that `config show` points to the REST and gRPC endpoints reported by `local start` before continuing.
 
 Once you've confirmed the disposable target, give your agent this prompt:
@@ -46,6 +48,8 @@ The evidence is the schema returned by `weaviate-cli collection get PilotNotes`,
 - **Inspect without changing anything:** "Use `weaviate-cli` to show me which cluster I'm targeting, whether it's ready, and which collections my identity can see. Distinguish a permissions error from an empty list. Don't change anything."
 - **Prepare a Cloud sandbox:** "Use `weaviate-cli guide cloud` and check whether I'm signed in. Show me the proposed region and where you'll save the one-time admin key. Ask before provisioning anything, and don't print the key." Cloud provisioning delegates to `wcloud`. Complete `cloud login` in an interactive terminal if needed. Use a new, gitignored file with `--wait --write-env <path>` to capture the key. This fork provisions sandboxes; it does not delete Cloud clusters.
 - **Inspect backups:** "Use `weaviate-cli` to list backups on the filesystem backend and report the most recent successful backup you can find. If that backend isn't configured, tell me. Don't start a backup or restore one."
+
+`backup create`, `backup restore` and `export create` submit the job once. To observe it, use `backup get` (add `--restore` for a restore) or `export get` with the original ID, backend and storage location. By default `get` checks once; `--wait-seconds 60` polls for up to 60 seconds. `WAIT_TIMEOUT` means the CLI did not observe completion, not that the remote job failed. Retry `get`, not the mutation.
 
 ## Which tool should the agent use?
 

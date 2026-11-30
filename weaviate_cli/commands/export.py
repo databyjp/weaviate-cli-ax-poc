@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import click
 
 from weaviate_cli.defaults import (
@@ -9,7 +11,7 @@ from weaviate_cli.defaults import (
     CreateExportCollectionDefaults,
     GetExportCollectionDefaults,
 )
-from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, resource_names
+from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, unqualified_collections
 from weaviate_cli.runtime import (
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
@@ -49,9 +51,7 @@ def _render_export_status(result: dict) -> None:
 
 
 def _render_export_created(export_id: str, result: dict) -> None:
-    click.echo(
-        f"Export '{export_id}' created successfully with status '{result['status']}'."
-    )
+    click.echo(f"Export '{export_id}' on {result['backend']}: {result['status']}.")
     if result["collections"]:
         click.echo(f"Collections: {', '.join(result['collections'])}")
 
@@ -78,20 +78,14 @@ def export_group() -> None:
 @click.option(
     "--include",
     default=CreateExportCollectionDefaults.include,
-    callback=resource_names,
+    callback=unqualified_collections,
     help="Comma separated list of collections to include in the export.",
 )
 @click.option(
     "--exclude",
     default=CreateExportCollectionDefaults.exclude,
-    callback=resource_names,
+    callback=unqualified_collections,
     help="Comma separated list of collections to exclude from the export.",
-)
-@click.option(
-    "--wait",
-    is_flag=True,
-    default=CreateExportCollectionDefaults.wait,
-    help="Wait for the export to complete before returning.",
 )
 @leaf_json_option
 @click.pass_context
@@ -102,7 +96,6 @@ def create_export_cli(
     file_format: str,
     include: list[str] | None,
     exclude: list[str] | None,
-    wait: bool,
     json_output: bool | None,
 ) -> None:
     """Export collections to Parquet on a self-hosted server with EXPORT_ENABLED=true.
@@ -123,7 +116,6 @@ def create_export_cli(
                 file_format=file_format,
                 include=include,
                 exclude=exclude,
-                wait=wait,
             )
         emit_success(
             runtime,
@@ -143,24 +135,39 @@ def create_export_cli(
     type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
     help=f"Export storage backend (default: '{GetExportCollectionDefaults.backend}').",
 )
+@click.option(
+    "--wait-seconds",
+    type=click.IntRange(min=1),
+    help="Poll for terminal status for up to this many seconds; otherwise check once.",
+)
 @leaf_json_option
 @click.pass_context
 def get_export_cli(
     ctx: click.Context,
     export_id: str,
     backend: str,
+    wait_seconds: int | None,
     json_output: bool | None,
 ) -> None:
     """Get the status of a collection export."""
-    from weaviate_cli.managers.export_manager import ExportManager
+    from weaviate_cli.managers.export_manager import ExportManager, wait_for_export
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "export get"
     try:
-        with sdk_client(ctx, runtime) as client:
-            export_manager = ExportManager(client)
-            result = export_manager.get_export_status(
-                export_id=export_id, backend=backend
+        if wait_seconds is None:
+            with sdk_client(ctx, runtime) as client:
+                result = ExportManager(client).get_export_status(
+                    export_id=export_id, backend=backend
+                )
+        else:
+            result = asyncio.run(
+                wait_for_export(
+                    ctx.obj["config"].get_async_client(),
+                    export_id,
+                    backend,
+                    wait_seconds,
+                )
             )
         emit_success(
             runtime,

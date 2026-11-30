@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import click
 from prettytable import PrettyTable
 
@@ -12,7 +14,11 @@ from weaviate_cli.defaults import (
     GetBackupDefaults,
     RestoreBackupDefaults,
 )
-from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, resource_names
+from weaviate_cli.identifiers import (
+    BACKUP_OR_EXPORT_ID,
+    resource_names,
+    unqualified_collections,
+)
 from weaviate_cli.runtime import (
     CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
@@ -31,20 +37,26 @@ BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
 
 
 def _emit_job_result(
-    runtime: RuntimeContext, *, command: str, backup_id: str, job_status: str
+    runtime: RuntimeContext,
+    *,
+    command: str,
+    backup_id: str,
+    backend: str,
+    job_status: str,
 ) -> None:
     completed = job_status == "SUCCESS"
     if completed:
         action = "created" if command == "backup create" else "restored"
-        message = f"Backup '{backup_id}' {action} successfully in Weaviate."
+        message = f"Backup '{backup_id}' {action} successfully on {backend} (status: {job_status})."
     else:
-        message = f"Submitted {command} for '{backup_id}' (status: {job_status})."
+        message = f"Submitted {command} for '{backup_id}' on {backend} (status: {job_status})."
     emit_success(
         runtime,
         {
             "status": "success" if completed else "submitted",
             "backup_id": backup_id,
             "job_status": job_status,
+            "backend": backend,
             "message": message,
         },
         command=command,
@@ -56,6 +68,8 @@ def _render_backup(result: dict) -> None:
     click.echo(f"Backup ID: {result['backup_id']}")
     click.echo(f"Backup Path: {result['path']}")
     click.echo(f"Backup Status: {result['status']}")
+    if result.get("error"):
+        click.echo(f"Job error: {result['error']}")
     if "collections" in result:
         click.echo(f"Collections: {result['collections']}")
 
@@ -147,28 +161,13 @@ def list_backups_cli(
         handle_command_error(ctx, runtime, exc, command=command)
 
 
-def _validate_selector(
-    ctx: click.Context, param: click.Parameter, value: str | None
-) -> list[str] | None:
-    names = resource_names(ctx, param, value)
-    if (
-        names
-        and param.name in {"include", "exclude"}
-        and any(":" in name for name in names)
-    ):
-        raise click.BadParameter(
-            "Namespace-qualified backup filters are unsupported because the SDK rewrites the namespace."
-        )
-    return names
-
-
 @backup_group.command(
     "create",
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli backup create bk-2026 --backend s3 --include Articles --wait\n"
+        "  weaviate-cli backup create bk-2026 --backend s3 --include Articles\n"
         "  weaviate-cli backup create bk-rbac --backend azure --bucket backups --path prod/2026 --compression-level zstd-default --include-roles Admin"
     ),
 )
@@ -182,20 +181,14 @@ def _validate_selector(
 @click.option(
     "--include",
     default=CreateBackupDefaults.include,
-    callback=_validate_selector,
+    callback=unqualified_collections,
     help="Comma separated list of collections to include in the backup.",
 )
 @click.option(
     "--exclude",
     default=CreateBackupDefaults.exclude,
-    callback=_validate_selector,
+    callback=unqualified_collections,
     help="Comma separated list of collections to exclude from the backup.",
-)
-@click.option(
-    "--wait",
-    is_flag=True,
-    default=CreateBackupDefaults.wait,
-    help="Wait for the backup to complete before returning.",
 )
 @click.option(
     "--cpu-for-backup",
@@ -222,13 +215,13 @@ def _validate_selector(
 @click.option(
     "--include-roles",
     default=CreateBackupDefaults.include_roles,
-    callback=_validate_selector,
+    callback=resource_names,
     help="Comma separated list of RBAC role names to include in the backup.",
 )
 @click.option(
     "--include-users",
     default=CreateBackupDefaults.include_users,
-    callback=_validate_selector,
+    callback=resource_names,
     help="Comma separated list of DB user IDs to include in the backup.",
 )
 @click.option(
@@ -244,7 +237,6 @@ def create_backup_cli(
     backend: str,
     include: list[str] | None,
     exclude: list[str] | None,
-    wait: bool,
     cpu_for_backup: int,
     compression_level: str | None,
     bucket: str | None,
@@ -267,7 +259,6 @@ def create_backup_cli(
                 backup_id=backup_id,
                 include=include,
                 exclude=exclude,
-                wait=wait,
                 cpu_for_backup=cpu_for_backup,
                 compression_level=compression_level,
                 bucket=bucket,
@@ -277,7 +268,11 @@ def create_backup_cli(
                 incremental_base_backup_id=incremental_base_backup_id,
             )
         _emit_job_result(
-            runtime, command=command, backup_id=backup_id, job_status=status
+            runtime,
+            command=command,
+            backup_id=backup_id,
+            backend=backend,
+            job_status=status,
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)
@@ -307,6 +302,11 @@ def create_backup_cli(
     default=None,
     help="Custom storage path within the backend or bucket.",
 )
+@click.option(
+    "--wait-seconds",
+    type=click.IntRange(min=1),
+    help="Poll for terminal status for up to this many seconds; otherwise check once.",
+)
 @leaf_json_option
 @click.pass_context
 def get_backup_cli(
@@ -316,22 +316,35 @@ def get_backup_cli(
     restore: bool,
     bucket: str | None,
     path: str | None,
+    wait_seconds: int | None,
     json_output: bool | None,
 ) -> None:
     """Get backup status (or restore job status with --restore)."""
-    from weaviate_cli.managers.backup_manager import BackupManager
+    from weaviate_cli.managers.backup_manager import BackupManager, wait_for_backup
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "backup get"
     try:
-        with sdk_client(ctx, runtime) as client:
-            backup_man = BackupManager(client)
-            result = backup_man.get_backup(
-                backend=backend,
-                backup_id=backup_id,
-                restore=restore,
-                bucket=bucket,
-                path=path,
+        if wait_seconds is None:
+            with sdk_client(ctx, runtime) as client:
+                result = BackupManager(client).get_backup(
+                    backend=backend,
+                    backup_id=backup_id,
+                    restore=restore,
+                    bucket=bucket,
+                    path=path,
+                )
+        else:
+            result = asyncio.run(
+                wait_for_backup(
+                    ctx.obj["config"].get_async_client(),
+                    backup_id,
+                    backend,
+                    restore=restore,
+                    bucket=bucket,
+                    path=path,
+                    seconds=wait_seconds,
+                )
             )
         emit_success(
             runtime,
@@ -349,7 +362,7 @@ def get_backup_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli backup restore bk-2026 --backend s3 --wait --yes\n"
+        "  weaviate-cli backup restore bk-2026 --backend s3 --yes\n"
         "  weaviate-cli backup restore bk-rbac --backend s3 --roles-restore all --users-restore all --cpu-for-restore 60 --yes"
     ),
 )
@@ -361,21 +374,15 @@ def get_backup_cli(
     help=f"Backup storage backend (default: '{RestoreBackupDefaults.backend}').",
 )
 @click.option(
-    "--wait",
-    is_flag=True,
-    default=RestoreBackupDefaults.wait,
-    help="Wait for the restore to complete before returning.",
-)
-@click.option(
     "--include",
     default=RestoreBackupDefaults.include,
-    callback=_validate_selector,
+    callback=unqualified_collections,
     help="Comma separated list of collections to include in restore.",
 )
 @click.option(
     "--exclude",
     default=RestoreBackupDefaults.exclude,
-    callback=_validate_selector,
+    callback=unqualified_collections,
     help="Comma separated list of collections to exclude from restore.",
 )
 @click.option(
@@ -425,7 +432,6 @@ def restore_backup_cli(
     ctx: click.Context,
     backup_id: str,
     backend: str,
-    wait: bool,
     include: list[str] | None,
     exclude: list[str] | None,
     override_alias: bool,
@@ -458,7 +464,6 @@ def restore_backup_cli(
                 backup_id=backup_id,
                 include=include,
                 exclude=exclude,
-                wait=wait,
                 override_alias=override_alias,
                 roles_restore=roles_restore,
                 users_restore=users_restore,
@@ -467,7 +472,11 @@ def restore_backup_cli(
                 path=path,
             )
         _emit_job_result(
-            runtime, command=command, backup_id=backup_id, job_status=status
+            runtime,
+            command=command,
+            backup_id=backup_id,
+            backend=backend,
+            job_status=status,
         )
     except Exception as exc:
         handle_command_error(ctx, runtime, exc, command=command)

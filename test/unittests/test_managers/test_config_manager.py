@@ -8,6 +8,68 @@ from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.config_manager import ConfigManager
 
 
+@pytest.mark.parametrize(
+    "option", ["url", "grpc_url", "api_key", "config_file", "env_file", "user"]
+)
+def test_explicit_blank_option_never_selects_fallback(tmp_path, option):
+    with pytest.raises(CLIError) as exc:
+        ConfigManager(
+            env={"HOME": str(tmp_path), "WEAVIATE_URL": "https://saved.example"},
+            **{option: "  "},
+        )
+    assert exc.value.code == "BLANK_CONNECTION_OPTION"
+
+
+@pytest.mark.parametrize("layer", ["env", "flag"])
+@pytest.mark.parametrize(
+    "peer,key,expected",
+    [
+        ("grpcs://original.test:7443", None, "saved"),
+        ("grpcs://other.test:7443", None, None),
+        ("grpcs://other.test:7443", "fresh", "fresh"),
+    ],
+)
+def test_credentials_bound_to_resolved_grpc_peer(tmp_path, layer, peer, key, expected):
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "host": "https://rest.test",
+                "grpc_host": "grpcs://original.test:7443",
+                "auth": {"type": "api_key", "api_key": "saved"},
+                "headers": {"X-Key": "private"},
+            }
+        )
+    )
+    if layer == "env":
+        config = ConfigManager(
+            str(profile), env={"WEAVIATE_GRPC_URL": peer, "WEAVIATE_API_KEY": key or ""}
+        )
+    else:
+        config = ConfigManager(str(profile), grpc_url=peer, api_key=key, env={})
+    with patch("weaviate.connect_to_custom") as connect:
+        config.get_client()
+    args = connect.call_args.kwargs
+    assert getattr(args["auth_credentials"], "api_key", None) == expected
+    assert args["headers"] == ({"X-Key": "private"} if expected == "saved" else None)
+
+
+@pytest.mark.parametrize(
+    "rest,grpc",
+    [
+        ("http://rest.example", "grpcs://grpc.example"),
+        ("https://rest.example", "grpc.example:50051"),
+    ],
+)
+def test_remote_plaintext_rejected_on_either_transport(tmp_path, rest, grpc):
+    with pytest.raises(CLIError) as exc:
+        ConfigManager(
+            url=rest, grpc_url=grpc, api_key="private", env={"HOME": str(tmp_path)}
+        )
+    assert exc.value.code == "INSECURE_CREDENTIAL_TRANSPORT"
+    assert "private" not in str(exc.value)
+
+
 def test_init_with_config_file():
     config_data = {"host": "localhost", "http_port": "8080", "grpc_port": "50051"}
 

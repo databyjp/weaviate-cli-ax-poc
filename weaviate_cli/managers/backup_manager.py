@@ -8,10 +8,11 @@ from weaviate.backup.backup import (
     BackupConfigCreate,
     BackupConfigRestore,
     BackupReturn,
+    BackupStatusReturn,
     BackupStorage,
 )
 from weaviate.classes.backup import BackupLocation
-from weaviate.client import WeaviateClient
+from weaviate.client import WeaviateAsyncClient, WeaviateClient
 
 from weaviate_cli.defaults import (
     COMPRESSION_LEVEL_CHOICES,
@@ -110,14 +111,68 @@ def _build_backup_location(
     )
 
 
-def _job_status(result: BackupReturn, *, waited: bool) -> str:
+def _job_status(result: BackupReturn) -> str:
     status = result.status.value
-    if status in {"FAILED", "CANCELED"} or (waited and status != "SUCCESS"):
+    if status in {"FAILED", "CANCELED"}:
         raise CLIError(
             "BACKUP_JOB_UNSUCCESSFUL",
             f"Backup '{result.backup_id}' returned status '{status}'.",
         )
     return status
+
+
+def _backup_status_data(backup: BackupStatusReturn) -> dict:
+    data: dict = {
+        "backup_id": backup.backup_id,
+        "path": backup.path,
+        "status": backup.status.value,
+    }
+    if isinstance(backup.error, str) and backup.error:
+        data["error"] = backup.error
+    if isinstance(backup, BackupReturn):
+        data["collections"] = backup.collections
+    return data
+
+
+async def wait_for_backup(
+    client: WeaviateAsyncClient,
+    backup_id: str,
+    backend: str,
+    *,
+    restore: bool,
+    bucket: str | None,
+    path: str | None,
+    seconds: int,
+) -> dict:
+    """Observe the specified backup or restore at its original storage location."""
+    from weaviate_cli.managers.job_wait import wait_for_job
+
+    location = _build_backup_location(backend, bucket, path)
+    get_status = (
+        client.backup.get_restore_status if restore else client.backup.get_create_status
+    )
+
+    async def read_status() -> dict:
+        return _backup_status_data(
+            await get_status(
+                backup_id=backup_id,
+                backend=BackupStorage(backend),
+                backup_location=location,
+            )
+        )
+
+    return await wait_for_job(
+        client,
+        read_status,
+        job={
+            "operation": "backup restore" if restore else "backup create",
+            "id": backup_id,
+            "backend": backend,
+            "bucket": bucket,
+            "path": path,
+        },
+        seconds=seconds,
+    )
 
 
 class BackupManager:
@@ -159,7 +214,6 @@ class BackupManager:
         backend: str = CreateBackupDefaults.backend,
         include: list[str] | None = None,
         exclude: list[str] | None = None,
-        wait: bool = CreateBackupDefaults.wait,
         cpu_for_backup: int = CreateBackupDefaults.cpu_for_backup,
         compression_level: str | None = CreateBackupDefaults.compression_level,
         bucket: str | None = CreateBackupDefaults.bucket,
@@ -170,7 +224,7 @@ class BackupManager:
             str | None
         ) = CreateBackupDefaults.incremental_base_backup_id,
     ) -> str:
-        """Submit a backup and return its observed job status; waiting requires terminal success."""
+        """Submit a backup once and return the server's observed job status."""
         if not backup_id:
             raise CLIError(
                 code="MISSING_BACKUP_ID",
@@ -207,7 +261,7 @@ class BackupManager:
             "incremental_base_backup_id": incremental_base_backup_id,
             "include_collections": include,
             "exclude_collections": exclude,
-            "wait_for_completion": wait,
+            "wait_for_completion": False,
             "config": config,
         }
         if backup_location is not None:
@@ -217,7 +271,7 @@ class BackupManager:
         if include_users is not None:
             create_kwargs["include_users"] = include_users
 
-        return _job_status(self.client.backup.create(**create_kwargs), waited=wait)
+        return _job_status(self.client.backup.create(**create_kwargs))
 
     def restore_backup(
         self,
@@ -225,7 +279,6 @@ class BackupManager:
         backend: str = RestoreBackupDefaults.backend,
         include: list[str] | None = None,
         exclude: list[str] | None = None,
-        wait: bool = RestoreBackupDefaults.wait,
         override_alias: bool = RestoreBackupDefaults.override_alias,
         roles_restore: str | None = RestoreBackupDefaults.roles_restore,
         users_restore: str | None = RestoreBackupDefaults.users_restore,
@@ -233,7 +286,7 @@ class BackupManager:
         bucket: str | None = RestoreBackupDefaults.bucket,
         path: str | None = RestoreBackupDefaults.path,
     ) -> str:
-        """Submit a restore and return its observed job status; waiting requires terminal success."""
+        """Submit a restore once and return the server's observed job status."""
         if not backup_id:
             raise CLIError(
                 code="MISSING_BACKUP_ID",
@@ -251,7 +304,7 @@ class BackupManager:
             "include_collections": include,
             "exclude_collections": exclude,
             "overwrite_alias": override_alias,
-            "wait_for_completion": wait,
+            "wait_for_completion": False,
         }
         if norm_roles is not None:
             restore_kwargs["roles_restore"] = norm_roles
@@ -264,7 +317,7 @@ class BackupManager:
         if backup_location is not None:
             restore_kwargs["backup_location"] = backup_location
 
-        return _job_status(self.client.backup.restore(**restore_kwargs), waited=wait)
+        return _job_status(self.client.backup.restore(**restore_kwargs))
 
     def get_backup(
         self,
@@ -292,16 +345,7 @@ class BackupManager:
         }
         if backup_location is not None:
             status_kwargs["backup_location"] = backup_location
-        backup = get_status(**status_kwargs)
-        status_val = str(getattr(backup.status, "value", backup.status))
-        data: dict[str, str | list[str]] = {
-            "backup_id": backup.backup_id,
-            "path": backup.path,
-            "status": status_val,
-        }
-        if isinstance(backup, BackupReturn):
-            data["collections"] = backup.collections
-        return data
+        return _backup_status_data(get_status(**status_kwargs))
 
     def cancel_backup(
         self,
