@@ -147,7 +147,6 @@ def test_tenant_list_and_not_found_contracts(cli_runner: CliRunner):
     "argv",
     [
         ["collection", "delete", "Articles"],
-        ["collection", "delete", "--all"],
         ["collection", "delete-vector", "Articles", "title_vec"],
         [
             "collection",

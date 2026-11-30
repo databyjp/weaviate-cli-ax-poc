@@ -424,6 +424,23 @@ class CollectionManager:
             return None
         return sorted(str(name) for name in modules)
 
+    def check_replication_compatibility(self, spec: dict[str, Any]) -> None:
+        """Reject a legacy replication toggle that the connected server would ignore."""
+        replication = spec.get("replicationConfig")
+        if isinstance(replication, dict) and (
+            "asyncEnabled" in replication or "async_enabled" in replication
+        ):
+            self._require_async_enabled_support()
+
+    def _require_async_enabled_support(self) -> None:
+        if not older_than_version(self.client, "1.38.0"):
+            raise CLIError(
+                "UNSUPPORTED_REPLICATION_SETTING",
+                "Weaviate 1.38 and newer ignore the per-collection asyncEnabled setting.",
+                exit_code=ExitCode.USAGE,
+                hint="Remove --async-enabled or the asyncEnabled field from replicationConfig. The server controls async replication.",
+            )
+
     def _collect_async_replication_warnings(
         self, async_replication_config: dict[str, Any] | None
     ) -> list[str]:
@@ -533,6 +550,7 @@ class CollectionManager:
                 exit_code=ExitCode.USAGE,
             )
 
+        self.check_replication_compatibility(spec)
         try:
             exists = self.client.collections.exists(collection)
         except (InsufficientPermissionsError, MissingScopeError):
@@ -779,6 +797,7 @@ class CollectionManager:
         spec: dict[str, Any],
     ) -> dict[str, Any]:
         """Apply a validated declarative JSON update patch to an existing collection."""
+        self.check_replication_compatibility(spec)
         if not self.client.collections.exists(collection):
             raise CLIError(
                 code="COLLECTION_NOT_FOUND",
@@ -1090,6 +1109,8 @@ class CollectionManager:
                 message="object_ttl_property_name is required when object_ttl_type is 'property'.",
                 exit_code=ExitCode.USAGE,
             )
+        if async_enabled is not None:
+            self._require_async_enabled_support()
         if async_replication_config is not None and async_enabled is False:
             raise CLIError(
                 code="INVALID_REPLICATION_CONFIG",
@@ -1299,27 +1320,8 @@ class CollectionManager:
             "warnings": warnings,
         }
 
-    def delete_collection(
-        self,
-        collection: str | None = None,
-        *,
-        delete_all: bool = False,
-    ) -> dict[str, Any]:
-        """Delete a single collection or all collections."""
-        if not delete_all and not collection:
-            raise CLIError(
-                code="MISSING_COLLECTION_NAME",
-                message="Collection name is required unless --all is specified.",
-                exit_code=ExitCode.USAGE,
-            )
-
-        if delete_all:
-            names = list(self.client.collections.list_all())
-            for col_name in names:
-                self.client.collections.delete(col_name)
-            return {"deleted": names, "count": len(names)}
-
-        assert collection is not None
+    def delete_collection(self, collection: str) -> dict[str, Any]:
+        """Delete the named collection, or raise COLLECTION_NOT_FOUND if it is absent."""
         if not self.client.collections.exists(collection):
             raise CLIError(
                 code="COLLECTION_NOT_FOUND",

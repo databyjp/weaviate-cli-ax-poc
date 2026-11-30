@@ -103,12 +103,6 @@ class CancelBackupDefaults:
 
 
 @dataclass
-class DeleteCollectionDefaults:
-    collection: str | None = None
-    all: bool = False
-
-
-@dataclass
 class DeleteTenantsDefaults:
     collection: str | None = None
     tenant_suffix: str = "Tenant"

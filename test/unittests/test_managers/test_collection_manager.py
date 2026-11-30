@@ -183,7 +183,7 @@ def test_list_collections_reads_full_schemas_once(mock_client):
     ]
 
 
-def test_delete_single_and_all_collections(mock_client):
+def test_delete_only_named_collection(mock_client):
     mock_collections = MagicMock()
     mock_client.collections = mock_collections
     manager = CollectionManager(mock_client)
@@ -193,11 +193,7 @@ def test_delete_single_and_all_collections(mock_client):
     assert res == {"deleted": ["Articles"], "count": 1}
     mock_collections.delete.assert_called_once_with("Articles")
 
-    mock_collections.reset_mock()
-    mock_collections.list_all.return_value = ["A", "B"]
-    res_all = manager.delete_collection(delete_all=True)
-    assert res_all == {"deleted": ["A", "B"], "count": 2}
-    assert mock_collections.delete.call_count == 2
+    mock_collections.list_all.assert_not_called()
 
 
 def test_delete_collection_missing_raises_not_found(mock_client):

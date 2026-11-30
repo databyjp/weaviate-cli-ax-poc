@@ -6,8 +6,6 @@ from weaviate_cli.managers.collection_manager import CollectionManager
 from weaviate_cli.managers.config_manager import ConfigManager
 from weaviate_cli.managers.export_manager import ExportManager
 
-EXPORT_COLLECTION = "ExportTestCollection"
-
 
 @pytest.fixture
 def client() -> weaviate.WeaviateClient:
@@ -26,32 +24,23 @@ def export_manager(client: weaviate.WeaviateClient) -> ExportManager:
 
 
 @pytest.fixture
-def setup_collection(collection_manager):
-    """Create a collection with data for export tests."""
-    try:
-        collection_manager.create_collection(
-            {
-                "class": EXPORT_COLLECTION,
-                "vectorizer": "none",
-                "replicationConfig": {"factor": 1},
-            }
-        )
-        collection_manager.client.collections.get(EXPORT_COLLECTION).data.insert_many(
-            [{"title": f"Item {i}"} for i in range(100)]
-        )
-        yield
-    finally:
-        if collection_manager.client.collections.exists(EXPORT_COLLECTION):
-            collection_manager.delete_collection(collection=EXPORT_COLLECTION)
+def export_collection(collection_manager, create_temp_collection):
+    name = create_temp_collection(
+        "Export", {"vectorizer": "none", "replicationConfig": {"factor": 1}}
+    )
+    collection_manager.client.collections.get(name).data.insert_many(
+        [{"title": f"Item {i}"} for i in range(100)]
+    )
+    return name
 
 
-def test_create_export_and_get_status(export_manager: ExportManager, setup_collection):
+def test_create_export_and_get_status(export_manager: ExportManager, export_collection):
     """Test creating an export and getting its status."""
     created = export_manager.create_export(
         export_id="integration-test-export",
         backend="s3",
         file_format="parquet",
-        include=[EXPORT_COLLECTION],
+        include=[export_collection],
         wait=True,
     )
 
@@ -65,14 +54,15 @@ def test_create_export_and_get_status(export_manager: ExportManager, setup_colle
 
     assert data["export_id"] == "integration-test-export"
     assert data["status"] == "SUCCESS"
-    assert EXPORT_COLLECTION in data["collections"]
+    assert export_collection in data["collections"]
     assert "shard_status" in data
 
 
-def test_create_export_json_output(export_manager: ExportManager, setup_collection):
+def test_create_export_json_output(export_manager: ExportManager, export_collection):
     """Test creating an export with JSON output."""
     data = export_manager.create_export(
         export_id="integration-json-export",
+        include=[export_collection],
         backend="s3",
         file_format="parquet",
         wait=True,
@@ -85,49 +75,35 @@ def test_create_export_json_output(export_manager: ExportManager, setup_collecti
 def test_create_export_with_exclude(
     export_manager: ExportManager,
     collection_manager: CollectionManager,
-    setup_collection,
+    export_collection,
+    create_temp_collection,
 ):
-    """Test creating an export with exclude filter.
-
-    Creates a second collection so that excluding it still leaves
-    EXPORT_COLLECTION exportable (the server rejects an export with no
-    exportable classes).
-    """
-    second_collection = "ExportTestCollection_Excluded"
-    try:
-        collection_manager.create_collection(
-            {
-                "class": second_collection,
-                "vectorizer": "none",
-                "replicationConfig": {"factor": 1},
-            }
-        )
-        collection_manager.client.collections.get(second_collection).data.insert_many(
-            [{"title": f"Excluded {i}"} for i in range(10)]
-        )
-
-        data = export_manager.create_export(
-            export_id="integration-exclude-export",
-            backend="s3",
-            file_format="parquet",
-            exclude=[second_collection],
-            wait=True,
-        )
-
-        assert data["status"] == "SUCCESS"
-        assert second_collection not in data.get("collections", [])
-        assert EXPORT_COLLECTION in data.get("collections", [])
-    finally:
-        if collection_manager.client.collections.exists(second_collection):
-            collection_manager.delete_collection(collection=second_collection)
+    """Exclude a second test collection; at least one must remain exportable."""
+    second_collection = create_temp_collection(
+        "ExportExcluded", {"vectorizer": "none", "replicationConfig": {"factor": 1}}
+    )
+    collection_manager.client.collections.get(second_collection).data.insert_many(
+        [{"title": f"Excluded {i}"} for i in range(10)]
+    )
+    data = export_manager.create_export(
+        export_id="integration-exclude-export",
+        backend="s3",
+        file_format="parquet",
+        exclude=[second_collection],
+        wait=True,
+    )
+    assert data["status"] == "SUCCESS"
+    assert second_collection not in data["collections"]
+    assert export_collection in data["collections"]
 
 
-def test_cancel_export(export_manager: ExportManager, setup_collection):
+def test_cancel_export(export_manager: ExportManager, export_collection):
     """Test canceling an export."""
     # Create export without waiting
     export_manager.create_export(
         export_id="integration-cancel-export",
         backend="s3",
+        include=[export_collection],
         file_format="parquet",
         wait=False,
     )
