@@ -18,7 +18,7 @@ To contribute to Weaviate CLI you should have:
 
 1. Fork the repository
 2. Clone your fork
-3. Create a virtual environment:
+3. Create a virtual environment with Python 3.11 or later:
     ```bash
     python -m venv .venv
     source .venv/bin/activate

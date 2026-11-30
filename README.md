@@ -4,7 +4,7 @@ Use `weaviate-cli` with a shell-capable coding agent to manage Weaviate clusters
 
 ## Install this fork
 
-From a checkout of this repository, install the CLI with [uv](https://docs.astral.sh/uv/) and Python 3.10 or later:
+From a checkout of this repository, install the CLI with [uv](https://docs.astral.sh/uv/) and Python 3.11 or later:
 
 ```bash
 uv tool install .

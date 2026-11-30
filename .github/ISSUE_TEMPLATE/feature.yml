@@ -62,7 +62,7 @@ body:
       placeholder: |
         - Follow existing defaults.py dataclass pattern
         - Don't modify existing tests
-        - Must support Python 3.9+
+        - Must support Python 3.11+
 
   - type: textarea
     id: additional-context
