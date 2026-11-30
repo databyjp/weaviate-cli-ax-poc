@@ -61,7 +61,9 @@ def test_create_user_success(user_manager):
 
     # Assert
     assert result == expected_api_key
-    user_manager.client.users.db.create.assert_called_once_with(user_id=user_name)
+    user_manager.client.users.db.create.assert_called_once_with(
+        user_id=user_name, user_expires_at=None
+    )
 
 
 def test_create_user_no_name(user_manager):

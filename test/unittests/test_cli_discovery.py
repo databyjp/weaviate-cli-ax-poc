@@ -64,6 +64,8 @@ def malformed_profile_env(tmp_path):
         (["--version"], "Weaviate CLI version"),
         (["collection", "-h"], "Usage: weaviate-cli collection"),
         (["collection", "add-vector", "--help"], "--filter-strategy"),
+        (["user", "create", "--help"], "--expires-at"),
+        (["user", "update", "--help"], "--clear-expiry"),
         (["guide"], "# weaviate-cli guide"),
         (["guide", "role"], "# weaviate-cli guide: role"),
         (["guide", "--schema"], '"path": "weaviate-cli collection add-vector"'),
