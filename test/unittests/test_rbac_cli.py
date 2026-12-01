@@ -209,11 +209,11 @@ def test_role_list_close_failure_preserves_operation_outcome(
         client = config.return_value.get_client.return_value
         client.close.side_effect = RuntimeError("private connection details")
         if operation_fails:
-            client.roles.list_all.side_effect = WeaviateConnectionError(
+            client._connection.get.side_effect = WeaviateConnectionError(
                 "connection lost while listing"
             )
         else:
-            client.roles.list_all.return_value = {}
+            client._connection.get.return_value.json.return_value = []
         result = cli_runner.invoke(main, ["--json", "role", "list"])
 
     warning = "Could not close the Weaviate client."
@@ -340,23 +340,24 @@ def test_role_revoke_unsupported_server_output(cli_runner, mode):
 
 @pytest.mark.parametrize("kind", ["db", "oidc"])
 def test_role_list_uses_assignment_permissions(cli_runner, kind):
-    with (
-        patch("weaviate_cli.main.ConfigManager") as config,
-        patch(
-            "weaviate_cli.managers.role_manager.older_than_version", return_value=False
-        ),
-    ):
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
-        assigned = getattr(client.users, kind).get_assigned_roles
-        role = MagicMock()
-        role.name = "reader"
-        assigned.return_value = {"reader": role}
+        client.get_meta.return_value = {"version": "1.40.7"}
+        client._connection.get.return_value.json.return_value = [
+            {"name": "reader", "permissions": []}
+        ]
         result = cli_runner.invoke(
             main, ["role", "list", "--user", "alex", "--user-type", kind]
         )
     assert result.exit_code == 0, result.stdout
     assert json.loads(result.stdout)["data"]["roles"][0]["name"] == "reader"
-    assigned.assert_called_once_with(user_id="alex", include_permissions=True)
+    assert (
+        client._connection.get.call_args.kwargs["path"]
+        == f"/authz/users/alex/roles/{kind}"
+    )
+    assert client._connection.get.call_args.kwargs["params"] == {
+        "includeFullRoles": True
+    }
     client.roles.get.assert_not_called()
 
 
@@ -364,7 +365,7 @@ def test_user_get_and_role_get_contracts(cli_runner: CliRunner):
     client = MagicMock()
     own = OwnUser(user_id="agent1", roles={"admin": MagicMock()}, groups=[])
     client.users.get_my_user.return_value = own
-    client.roles.get.return_value = None
+    client._connection.get.return_value.status_code = 404
 
     with patch(
         "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)

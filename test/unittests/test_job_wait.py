@@ -37,8 +37,10 @@ def test_invalid_job_options_do_not_connect(cli_runner, group, action, option):
 
 
 @pytest.mark.parametrize("restore", [False, True])
-def test_wait_for_existing_backup_at_selected_location(cli_runner, restore):
+@pytest.mark.parametrize("server", ["1.40.7", "1.42.0"])
+def test_wait_for_existing_backup_at_selected_location(cli_runner, restore, server):
     client = MagicMock(connect=AsyncMock(), close=AsyncMock())
+    client._connection.server_version = server
     lookup = AsyncMock(
         side_effect=[
             BackupStatusReturn(id="job", path="base", status=state)
@@ -67,9 +69,15 @@ def test_wait_for_existing_backup_at_selected_location(cli_runner, restore):
     ):
         factory.return_value.get_async_client.return_value = client
         result = cli_runner.invoke(main, args)
-    assert result.stderr == ""
     assert result.exit_code == 0, result.stdout
-    assert json.loads(result.stdout)["data"]["status"] == "SUCCESS"
+    payload = json.loads(result.stdout)
+    if server == "1.42.0":
+        [warning] = payload["metadata"]["warnings"]
+        assert "newer weaviatectl" in warning
+        assert result.stderr == f"Warning: {warning}\n"
+    else:
+        assert result.stderr == ""
+    assert payload["data"]["status"] == "SUCCESS"
     assert lookup.await_count == 2
     for call in lookup.await_args_list:
         assert call.kwargs["backup_id"] == "job"

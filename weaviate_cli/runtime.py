@@ -14,6 +14,7 @@ from click.decorators import pass_meta_key
 
 from weaviate_cli.errors import CLIError, ExitCode, classify_exception
 from weaviate_cli.sdk_warnings import prepare_sdk
+from weaviate_cli.version import connected_server_warning
 
 if TYPE_CHECKING:
     from weaviate import WeaviateClient
@@ -95,6 +96,8 @@ def sdk_client(
         ctx.obj["config"] = ctx.obj["load_config"]()
     client = ctx.obj["config"].get_client()
     try:
+        if warning := connected_server_warning(client):
+            emit_warning(runtime, warning)
         yield client
     finally:
         try:

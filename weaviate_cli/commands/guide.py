@@ -170,6 +170,11 @@ def _job_notes(topic: str) -> tuple[str, ...]:
 
 
 _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
+    "role": (
+        "## Namespace permissions",
+        "`role get` and `role list` show permissions assigned by the server, not effective access. `manage_namespaces` can appear on 1.39; changing it requires 1.40.0 or later. Specify a selector, e.g. `-p 'manage_namespaces:sales'`. Granting it does not enable namespaces.",
+        "",
+    ),
     "alias": (
         "## Alias best practices",
         "- **Zero-downtime migrations:** For incompatible schema or quantization changes, create and backfill a new collection, then atomically repoint traffic with `weaviatectl alias update <alias> <new-collection>`.",
@@ -191,8 +196,8 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
         "## Schema & indexing best practices",
         '- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`. Always configure vectors per collection in `vectorConfig` rather than legacy top-level `vectorizer`. If mixing body-only precomputed vectors with managed `text2vec-transformers`, set `"vectorizeClassName": false` (`properties`/`source_properties` alone still prepends the collection name).',
         '- **Property indexes & tokenization:** On `text`, Weaviate enables `indexFilterable` and `indexSearchable` by default. Use `"tokenization": "field"` (with `"indexSearchable": false` if not BM25-searched) for IDs, SKUs, and categories; `"lowercase"` to preserve punctuation; and disable both on display-only or vector-only properties. Weaviate leaves `indexRangeFilters` off (`false`) by default — enable it on scalar `int`, `number`, and `date` properties used with `<`, `<=`, `>`, `>=` (not `*_array`).',
-        "- **Vector indexes, quantization & filtered HNSW:** Use `flat` for small collections/tenants, `hnsw` + `rq` (`bits: 8`, or `bits: 4` on 1.40+ HNSW only) for larger in-RAM indexes, and `hfresh` (GA 1.38, disk postings; on 1.41.0 use 1-bit RQ, not 8-bit; cosine or L2) when RAM is tight with SSD I/O. Once enabled, quantization cannot be disabled in place and RQ bit width cannot change. Weaviate defaults HNSW filtering to `acorn`; switch to `pathseer` (1.40+) in place via `collection update` without reindexing for heavy or low-selectivity filters.",
-        "- **In-place evolution, TTL & aliases:** Drop unused inverted indexes via `collection delete-property-index`. `collection add-vector` does not backfill existing objects. `collection delete-vector` irreversibly deletes the index and stored embeddings in the background — wait until `collection get` no longer lists the vector before reusing its name. Configure `objectTtlConfig` at creation (requires `OBJECTS_TTL_DELETE_SCHEDULE` on the server). For incompatible schema changes, backfill a new collection and swap with `weaviatectl alias update`.",
+        "- **Vector indexes, quantization & filtered HNSW:** Use `flat` for small collections/tenants, `hnsw` + `rq` (`bits: 8`, or `bits: 4` on 1.40+ HNSW only) for larger in-RAM indexes, and `hfresh` (GA 1.38, disk postings; use 1-bit RQ on Weaviate 1.39 through 1.41; cosine or L2) when RAM is tight with SSD I/O. Once enabled, quantization cannot be disabled in place and RQ bit width cannot change. Weaviate defaults HNSW filtering to `acorn`; switch to `pathseer` (1.40+) in place via `collection update` without reindexing for heavy or low-selectivity filters.",
+        "- **In-place evolution, TTL & aliases:** Drop unused inverted indexes via `collection delete-property-index`. `collection add-vector` does not backfill existing objects. On Weaviate 1.40.0 or later, `collection delete-vector` irreversibly deletes the index and stored embeddings in the background — wait until `collection get` no longer lists the vector before reusing its name. Configure `objectTtlConfig` at creation (requires `OBJECTS_TTL_DELETE_SCHEDULE` on the server). For incompatible schema changes, backfill a new collection and swap with `weaviatectl alias update`.",
         "",
     ),
     "export": _job_notes("export"),

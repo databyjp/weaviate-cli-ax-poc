@@ -3,6 +3,7 @@ import json
 import pytest
 import weaviate.classes.config as wvc
 from click.testing import CliRunner
+from semver import Version
 
 from test.temporary_collections import temporary_name
 from weaviate_cli.errors import CLIError
@@ -67,6 +68,47 @@ def test_tenant_update_flags_require_multitenancy(client, create_temp_collection
     config = client.collections.get(name).config.get()
     assert config.description == "original"
     assert not config.multi_tenancy_config.auto_tenant_creation
+
+
+def test_pathseer_preview_and_apply(collection_manager, create_temp_collection):
+    name = create_temp_collection(
+        "PathSeer",
+        {
+            "description": "original",
+            "vectorIndexType": "hnsw",
+            "vectorizer": "none",
+            "vectorIndexConfig": {"filterStrategy": "acorn"},
+        },
+    )
+    ga = Version.parse(collection_manager.client.get_meta()["version"]) >= Version(
+        1, 40, 0
+    )
+    args = [
+        "--json",
+        "collection",
+        "update",
+        name,
+        "--description",
+        "changed",
+        "--filter-strategy",
+        "pathseer",
+    ]
+    for mode in (["--validate"], ["--dry-run"], []):
+        result = CliRunner().invoke(main, [*args, *mode])
+        assert result.exit_code == (0 if ga or mode == ["--validate"] else 2), (
+            result.output
+        )
+        if result.exit_code:
+            assert (
+                json.loads(result.stdout)["error"]["code"]
+                == "UNSUPPORTED_SERVER_VERSION"
+            )
+        written = ga and not mode
+        schema = collection_manager.get_collection(name)
+        assert schema["vectorIndexConfig"]["filterStrategy"] == (
+            "pathseer" if written else "acorn"
+        )
+        assert schema["description"] == ("changed" if written else "original")
 
 
 def test_multiple_collections(collection_manager, create_temp_collection):

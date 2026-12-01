@@ -116,6 +116,7 @@ def validate_property_spec(
 def _validate_vector_index_config_fields(
     vic: Any,
     *,
+    index_type: str | None,
     path_prefix: str,
     issues: list[ValidationIssue],
 ) -> None:
@@ -166,13 +167,22 @@ def _validate_vector_index_config_fields(
     rq = vic.get("rq")
     if isinstance(rq, dict) and "bits" in rq and rq["bits"] is not None:
         bits = rq["bits"]
-        if isinstance(bits, bool) or not isinstance(bits, int) or bits not in (1, 4, 8):
+        allowed_bits = (1,) if index_type == "hfresh" else (1, 4, 8)
+        if (
+            isinstance(bits, bool)
+            or not isinstance(bits, int)
+            or bits not in allowed_bits
+        ):
             issues.append(
                 ValidationIssue(
                     path=f"{path_prefix}.rq.bits",
                     code="INVALID_VALUE",
                     message=f"Invalid RQ bits value '{bits}'.",
-                    hint="Use 1, 4, or 8 for rotational quantization bits.",
+                    hint=(
+                        "HFresh requires 1-bit RQ."
+                        if index_type == "hfresh"
+                        else "Use 1, 4, or 8 for rotational quantization bits."
+                    ),
                 )
             )
 
@@ -304,6 +314,7 @@ def validate_vector_add_spec(
         if "vectorIndexConfig" in vec_def and vec_def["vectorIndexConfig"] is not None:
             _validate_vector_index_config_fields(
                 vec_def["vectorIndexConfig"],
+                index_type=vit,
                 path_prefix=f"{vec_path}.vectorIndexConfig",
                 issues=issues,
             )

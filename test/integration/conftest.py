@@ -1,3 +1,4 @@
+import os
 from collections.abc import Iterator
 from contextlib import ExitStack
 
@@ -7,6 +8,15 @@ import weaviate
 from test.temporary_collections import temporary_collection
 from weaviate_cli.managers.collection_manager import CollectionManager
 from weaviate_cli.managers.config_manager import ConfigManager
+
+
+@pytest.fixture(scope="session", autouse=True)
+def verify_server_version():
+    """Refuse to run the matrix against a server other than the requested image."""
+    expected = os.environ.get("WEAVIATE_VERSION")
+    if expected:
+        with ConfigManager().get_client() as target:
+            assert target.get_meta()["version"] == expected
 
 
 @pytest.fixture

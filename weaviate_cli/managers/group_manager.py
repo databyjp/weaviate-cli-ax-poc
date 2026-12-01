@@ -5,10 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from weaviate import WeaviateClient
-from weaviate.rbac.models import Role
 
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.managers.role_manager import RoleManager
+from weaviate_cli.managers.role_inventory import group_role_inventory
 
 
 class GroupManager:
@@ -36,18 +35,12 @@ class GroupManager:
         self, group_id: str, *, include_permissions: bool = False
     ) -> dict[str, Any]:
         """Return roles assigned to an OIDC group."""
-        assigned = self.client.groups.oidc.get_assigned_roles(
-            group_id=group_id,
-            include_permissions=include_permissions,
-        )
         if include_permissions:
-            roles_list: list[Any] = [
-                RoleManager.role_to_dict(role)
-                if isinstance(role, Role)
-                else {"name": role.name}
-                for role in assigned.values()
-            ]
+            roles_list: list[Any] = group_role_inventory(self.client, group_id)
         else:
+            assigned = self.client.groups.oidc.get_assigned_roles(
+                group_id=group_id, include_permissions=False
+            )
             roles_list = sorted(assigned.keys())
         return {
             "group_id": group_id,

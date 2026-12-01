@@ -242,7 +242,7 @@ def test_guide_mcp_documents_tools_proxy_and_raw(cli_runner, isolated_env):
                 "## Schema & indexing best practices",
                 "DEFAULT_VECTORIZER_MODULE",
                 "indexRangeFilters",
-                "on 1.41.0 use 1-bit RQ, not 8-bit",
+                "use 1-bit RQ on Weaviate 1.39 through 1.41",
                 "pathseer",
             ),
         ),

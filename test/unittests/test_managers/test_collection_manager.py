@@ -494,14 +494,25 @@ def test_add_vector_and_delete_vector(mock_client):
         "skipped": ["existing_vec"],
     }
 
-    # delete_vector delegates to delete_vector_index
+    mock_client.get_meta.return_value = {"version": "1.40.0"}
     del_res = manager.delete_vector("Articles", "title_vec")
     mock_col.config.delete_vector_index.assert_called_once_with("title_vec")
     assert del_res["deleted"] is True
     assert del_res["async"] is True
 
 
+@pytest.mark.parametrize("version", ["1.39.17", "1.40.0-rc.1"])
+def test_delete_vector_never_calls_experimental_endpoint(mock_client, version):
+    mock_client.collections.exists.return_value = True
+    mock_client.get_meta.return_value = {"version": version}
+    with pytest.raises(CLIError) as exc_info:
+        CollectionManager(mock_client).delete_vector("Articles", "title_vec")
+    assert exc_info.value.code == "UNSUPPORTED_SERVER_VERSION"
+    mock_client.collections.get.assert_not_called()
+
+
 def test_update_collection_from_spec_and_named_vector_flags(mock_client):
+    mock_client.get_meta.return_value = {"version": "1.40.7"}
     mock_collections = MagicMock()
     mock_client.collections = mock_collections
     mock_collections.exists.return_value = True
@@ -652,6 +663,7 @@ def test_prepare_update_rejects_fields_incompatible_with_live_index(
 def test_update_collection_from_spec_rejects_index_type_incompatible_fields(
     mock_client,
 ):
+    mock_client.get_meta.return_value = {"version": "1.40.7"}
     mock_collections = MagicMock()
     mock_client.collections = mock_collections
     mock_collections.exists.return_value = True
