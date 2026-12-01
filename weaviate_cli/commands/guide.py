@@ -10,12 +10,10 @@ from weaviate_cli import __version__
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.cloud_manager import FREE_TIER_LIMITS_SUMMARY
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
+    CommandContext,
     ConfiguredCommand,
     RuntimeContext,
-    emit_error,
     emit_success,
-    get_runtime,
 )
 
 
@@ -290,7 +288,6 @@ def _resolve_root_group(ctx: click.Context) -> click.Group:
     cls=ConfiguredCommand,
     requires_sdk=False,
     loads_config=False,
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -314,35 +311,29 @@ def _resolve_root_group(ctx: click.Context) -> click.Group:
     default=None,
     help="Emit JSON envelope (implies --schema when --json is explicitly set).",
 )
-@click.pass_context
 def guide_command(
-    ctx: click.Context,
+    app: CommandContext,
     topic: str | None,
     emit_schema: bool,
-    json_output: bool | None,
 ) -> None:
     """Print a compact CLI guide (Markdown) or machine-readable command --schema."""
-    command = "guide"
-    root = _resolve_root_group(ctx)
-    runtime = get_runtime(ctx, json_override=json_output)
+    root = _resolve_root_group(app.click_ctx)
 
     if topic is not None and topic not in root.commands:
         available = ", ".join(sorted(root.commands.keys()))
-        emit_error(
-            runtime,
+        app.fail(
             CLIError(
                 code="UNKNOWN_TOPIC",
                 message=f"Unknown guide topic '{topic}'.",
                 exit_code=ExitCode.USAGE,
                 hint=f"Available topics: {available}.",
-            ),
-            command=command,
+            )
         )
 
     # Emit structured JSON when --schema is passed or --json is explicitly requested.
     # Otherwise print raw Markdown directly (even when piped) so agents can read it
     # in one shot without JSON-escaping overhead.
-    if emit_schema or runtime.explicit_json is True:
+    if emit_schema or app.explicit_json is True:
         target_cmd: click.Command = root.commands[topic] if topic else root
         target_path = f"weaviate-cli {topic}" if topic else "weaviate-cli"
         schema_data = {
@@ -353,7 +344,7 @@ def guide_command(
         emit_success(
             RuntimeContext(json_output=True),
             schema_data,
-            command=command,
+            command=app.command,
         )
         return
 

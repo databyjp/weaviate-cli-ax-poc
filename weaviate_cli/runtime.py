@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import sys
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, NoReturn
 
 import click
+from click.decorators import pass_meta_key
 
 from weaviate_cli.errors import CLIError, ExitCode, classify_exception
 from weaviate_cli.sdk_warnings import prepare_sdk
@@ -17,14 +18,15 @@ from weaviate_cli.sdk_warnings import prepare_sdk
 if TYPE_CHECKING:
     from weaviate import WeaviateClient
 
+    from weaviate_cli.managers.config_manager import ConfigManager
+
 HELP_OPTION_NAMES = ["-h", "--help"]
 DEFAULT_CONTEXT_SETTINGS: dict[str, Any] = {"help_option_names": HELP_OPTION_NAMES}
-leaf_json_option = click.option(
-    "--json/--no-json",
-    "json_output",
-    default=None,
-    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
-)
+
+
+def yes_option(help_text: str):
+    """Declare the standard confirmation flags with operation-specific help."""
+    return click.option("-y", "--yes", is_flag=True, default=False, help=help_text)
 
 
 dry_run_option = click.option(
@@ -310,8 +312,86 @@ def _command_label_from_ctx(ctx: click.Context | None) -> str:
     return parts[0] if parts else "weaviate-cli"
 
 
+@dataclass
+class CommandContext:
+    """Leaf invocation with resolved output mode, command label, and lazy target access.
+
+    Commands choose when to emit results. Emit a final envelope after leaving
+    sdk_client() so it includes any close warning; text output can stream inside it.
+    """
+
+    click_ctx: click.Context
+    runtime: RuntimeContext
+    command: str
+
+    @property
+    def json_output(self) -> bool:
+        return self.runtime.json_output
+
+    @property
+    def explicit_json(self) -> bool | None:
+        return self.runtime.explicit_json
+
+    @property
+    def config(self) -> ConfigManager:
+        obj = self.click_ctx.obj
+        if "config" not in obj:
+            obj["config"] = obj["load_config"]()
+        return obj["config"]
+
+    def warn(self, message: str) -> None:
+        emit_warning(self.runtime, message)
+
+    def drain_warnings(self, result: dict[str, Any]) -> None:
+        """Move manager warnings from the result into stderr and envelope metadata."""
+        for warning in result.pop("warnings", ()):
+            self.warn(warning)
+
+    def sdk_client(self) -> AbstractContextManager[WeaviateClient]:
+        return sdk_client(self.click_ctx, self.runtime)
+
+    def ok(self, data: Any, *, text_renderer: Callable[[], None] | None = None) -> None:
+        emit_success(
+            self.runtime, data, command=self.command, text_renderer=text_renderer
+        )
+
+    def ok_message(self, message: str) -> None:
+        emit_success_message(self.runtime, self.command, message)
+
+    def valid_input(self, **details: Any) -> None:
+        emit_valid_input(self.runtime, self.command, **details)
+
+    def dry_run(
+        self,
+        *,
+        action: str,
+        message: str,
+        text_details: dict[str, Any] | None = None,
+        **details: Any,
+    ) -> None:
+        emit_dry_run(
+            self.click_ctx,
+            self.runtime,
+            self.command,
+            action=action,
+            message=message,
+            text_details=text_details,
+            **details,
+        )
+
+    def require_confirmation(
+        self, *, yes: bool, message: str, hint: str = CONFIRMATION_HINT
+    ) -> None:
+        require_confirmation(
+            self.runtime, yes=yes, command=self.command, message=message, hint=hint
+        )
+
+    def fail(self, error: CLIError, *, data: Any = None) -> NoReturn:
+        emit_error(self.runtime, error, command=self.command, data=data)
+
+
 class ConfiguredCommand(click.Command):
-    """Prepare the SDK and resolve the target on invocation, with independent opt-outs."""
+    """Dispatch a leaf with its CommandContext and classify setup and callback errors."""
 
     def __init__(
         self,
@@ -320,36 +400,47 @@ class ConfiguredCommand(click.Command):
         loads_config: bool = True,
         **kwargs: Any,
     ) -> None:
+        kwargs["context_settings"] = {
+            **DEFAULT_CONTEXT_SETTINGS,
+            **(kwargs.get("context_settings") or {}),
+        }
         super().__init__(*args, **kwargs)
+        if self.callback is not None:
+            self.callback = pass_meta_key("app")(self.callback)
+        if not any(param.name == "json_output" for param in self.params):
+            self.params.append(
+                click.Option(
+                    ["--json/--no-json", "json_output"],
+                    default=None,
+                    help="Output JSON envelope (auto-enabled when stdout is not a TTY).",
+                )
+            )
         self.requires_sdk = requires_sdk
         self.loads_config = loads_config
 
     def invoke(self, ctx: click.Context) -> Any:
-        offline = ctx.params.get("validate", False)
-        if offline and ctx.params.get("dry_run"):
-            emit_error(
-                get_runtime(ctx, json_override=ctx.params.get("json_output")),
-                CLIError(
+        runtime = get_runtime(ctx, json_override=ctx.params.pop("json_output", None))
+        app = CommandContext(ctx, runtime, _command_label_from_ctx(ctx))
+        ctx.meta["app"] = app
+        try:
+            offline = ctx.params.get("validate", False)
+            if offline and ctx.params.get("dry_run"):
+                raise CLIError(
                     "CONFLICTING_OPTIONS",
                     "Choose either --validate or --dry-run, not both.",
                     exit_code=ExitCode.USAGE,
-                ),
-                command=_command_label_from_ctx(ctx),
-            )
-        if isinstance(ctx.obj, dict) and "load_config" in ctx.obj:
-            try:
+                )
+            if isinstance(ctx.obj, dict) and "load_config" in ctx.obj:
                 if self.requires_sdk:
                     prepare_sdk()
                 # Preview commands validate input before resolving a target in sdk_client.
                 if self.loads_config and not offline and not ctx.params.get("dry_run"):
                     ctx.obj["config"] = ctx.obj["load_config"]()
-            except Exception as exc:
-                emit_error(
-                    get_runtime(ctx, json_override=ctx.params.get("json_output")),
-                    classify_exception(exc),
-                    command=_command_label_from_ctx(ctx),
-                )
-        return super().invoke(ctx)
+            return super().invoke(ctx)
+        except (click.exceptions.Exit, click.Abort, click.UsageError):
+            raise
+        except Exception as exc:
+            handle_command_error(ctx, runtime, exc, command=app.command)
 
 
 class AXGroup(click.Group):

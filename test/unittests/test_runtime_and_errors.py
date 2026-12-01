@@ -2,8 +2,10 @@
 
 import json
 
+import click
 import httpx
 import pytest
+from click.testing import CliRunner
 from weaviate.exceptions import (
     AuthenticationFailedError,
     InsufficientPermissionsError,
@@ -18,11 +20,72 @@ from weaviate_cli.errors import (
     classify_exception,
 )
 from weaviate_cli.runtime import (
+    AXGroup,
+    CommandContext,
     RuntimeContext,
     emit_error,
     emit_success,
     emit_warning,
 )
+
+
+@pytest.mark.parametrize("leaf_json", [True, False])
+def test_frame_resolves_output_mode_before_dispatch(leaf_json):
+    @click.group(cls=AXGroup)
+    @click.option("--json/--no-json", "json_output")
+    @click.pass_context
+    def group(ctx, json_output):
+        ctx.obj = {"runtime": RuntimeContext(json_output, explicit_json=json_output)}
+
+    @group.command()
+    def leaf(app: CommandContext):
+        assert app.explicit_json is leaf_json
+        app.ok("json", text_renderer=lambda: click.echo("text"))
+
+    root_flag, leaf_flag = (
+        ("--no-json", "--json") if leaf_json else ("--json", "--no-json")
+    )
+    result = CliRunner().invoke(group, [root_flag, "leaf", leaf_flag])
+    assert result.exit_code == 0, result.exception
+    if leaf_json:
+        assert json.loads(result.stdout)["data"] == "json"
+    else:
+        assert result.stdout == "text\n"
+
+
+@pytest.mark.parametrize(
+    ("exception", "code", "exit_code"),
+    [
+        (
+            CLIError("ROLE_NOT_FOUND", "missing", exit_code=ExitCode.NOT_FOUND),
+            "ROLE_NOT_FOUND",
+            4,
+        ),
+        (WeaviateConnectionError("offline"), "CONNECTION_FAILED", 5),
+    ],
+)
+def test_frame_classifies_uncaught_callback_errors(exception, code, exit_code):
+    @click.group(cls=AXGroup)
+    def root():
+        pass
+
+    @root.group(cls=AXGroup)
+    def resource():
+        pass
+
+    @resource.command()
+    def lookup(app: CommandContext):
+        raise exception
+
+    result = CliRunner(mix_stderr=False).invoke(root, ["resource", "lookup", "--json"])
+    assert result.exit_code == exit_code
+    assert result.stderr == ""
+    envelope = json.loads(result.stdout)
+    assert envelope["error"]["code"] == code
+    assert envelope["metadata"] == {
+        "command": "resource lookup",
+        "exit_code": exit_code,
+    }
 
 
 def test_classify_auth_and_permission_errors():

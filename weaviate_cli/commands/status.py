@@ -8,14 +8,8 @@ import click
 
 from weaviate_cli.managers.status_manager import StatusManager
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
+    CommandContext,
     ConfiguredCommand,
-    emit_success,
-    emit_warning,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    sdk_client,
 )
 
 
@@ -76,7 +70,6 @@ def _render_status_text(status: dict[str, Any]) -> None:
 @click.command(
     "status",
     cls=ConfiguredCommand,
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -85,31 +78,18 @@ def _render_status_text(status: dict[str, Any]) -> None:
         "  weaviate-cli --url https://demo.weaviate.cloud --api-key $KEY status"
     ),
 )
-@leaf_json_option
-@click.pass_context
-def status_command(ctx: click.Context, json_output: bool | None) -> None:
+def status_command(app: CommandContext) -> None:
     """Inspect cluster connectivity, health, identity, enabled modules, and /v1/mcp."""
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "status"
-    try:
-        config = ctx.obj["config"]
-        with sdk_client(ctx, runtime) as client:
-            manager = StatusManager(
-                client,
-                target=config.target_description,
-                config_source=config.source,
-                rest_base_url=config.rest_base_url,
-                api_key=config.get_api_key(),
-            )
-            result = manager.get_status()
-            for warning in result.pop("warnings", ()):
-                emit_warning(runtime, warning)
-
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_status_text(result),
+    config = app.config
+    with app.sdk_client() as client:
+        manager = StatusManager(
+            client,
+            target=config.target_description,
+            config_source=config.source,
+            rest_base_url=config.rest_base_url,
+            api_key=config.get_api_key(),
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+        result = manager.get_status()
+        app.drain_warnings(result)
+
+    app.ok(result, text_renderer=lambda: _render_status_text(result))

@@ -17,17 +17,9 @@ from weaviate_cli.defaults import UpdateUserDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.identifiers import DB_USER
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    RuntimeContext,
-    emit_error,
-    emit_success,
-    emit_warning,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    require_confirmation,
-    sdk_client,
+    CommandContext,
+    yes_option,
 )
 
 
@@ -49,19 +41,18 @@ expires_at_option = click.option(
 
 
 def _reserve_user_destination(
-    ctx: click.Context, user_name: str, store: bool, include_key: bool
+    app: CommandContext, user_name: str, store: bool, include_key: bool
 ) -> KeyDestination | None:
     require_key_destination(store or include_key, "--store or --include-key")
     if not store:
         return None
-    return ctx.with_resource(
-        reserve_key_file(ctx.obj["config"].config_path, "user", user=user_name)
+    return app.click_ctx.with_resource(
+        reserve_key_file(app.config.config_path, "user", user=user_name)
     )
 
 
 def _deliver_user_key(
-    runtime: RuntimeContext,
-    command: str,
+    app: CommandContext,
     user_name: str,
     key: str,
     destination: KeyDestination | None,
@@ -69,7 +60,7 @@ def _deliver_user_key(
 ) -> None:
     message = (
         f"User '{user_name}' created."
-        if command == "user create"
+        if app.command == "user create"
         else f"API key for user '{user_name}' rotated successfully."
     )
     data: dict[str, Any] = {
@@ -88,18 +79,16 @@ def _deliver_user_key(
                 f"{message} Could not save to '{destination.path}'. Save the key from stdout; do not repeat the operation.",
             )
             if destination.retained_original:
-                emit_warning(
-                    runtime,
+                app.warn(
                     f"Previous config retained at '{destination.retained_original}'.",
                 )
-            if runtime.json_output:
+            if app.json_output:
                 click.echo(error.message, err=True)
             else:
                 click.echo(f"{message}\n{key}")
-            emit_error(runtime, error, command=command, data=data)
+            app.fail(error, data=data)
         if destination.retained_original:
-            emit_warning(
-                runtime,
+            app.warn(
                 f"Previous config retained at '{destination.retained_original}'.",
             )
         data["stored_at"] = str(destination.path)
@@ -107,9 +96,7 @@ def _deliver_user_key(
     if include_key:
         data["api_key"] = key
         message += f"\n{key}"
-    emit_success(
-        runtime, data, command=command, text_renderer=lambda: click.echo(message)
-    )
+    app.ok(data, text_renderer=lambda: click.echo(message))
 
 
 @click.group("user", cls=AXGroup)
@@ -117,7 +104,7 @@ def user_group() -> None:
     """Manage dynamic RBAC users in Weaviate."""
 
 
-@user_group.command("create", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@user_group.command("create")
 @click.argument("user_name", type=DB_USER)
 @expires_at_option
 @click.option(
@@ -128,15 +115,12 @@ def user_group() -> None:
 @click.option(
     "--include-key", is_flag=True, help="Include the plaintext API key in stdout."
 )
-@leaf_json_option
-@click.pass_context
 def create_user_cli(
-    ctx: click.Context,
+    app: CommandContext,
     user_name: str,
     expires_at: datetime | None,
     store: bool,
     include_key: bool,
-    json_output: bool | None,
 ) -> None:
     """Create a user; choose --store or --include-key before issuance.
 
@@ -144,22 +128,15 @@ def create_user_cli(
     """
     from weaviate_cli.managers.user_manager import UserManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "user create"
-    try:
-        destination = _reserve_user_destination(ctx, user_name, store, include_key)
-        with sdk_client(ctx, runtime) as client:
-            api_key = UserManager(client).create_user(
-                user_name=user_name, user_expires_at=expires_at
-            )
-        _deliver_user_key(
-            runtime, command, user_name, api_key, destination, include_key
+    destination = _reserve_user_destination(app, user_name, store, include_key)
+    with app.sdk_client() as client:
+        api_key = UserManager(client).create_user(
+            user_name=user_name, user_expires_at=expires_at
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    _deliver_user_key(app, user_name, api_key, destination, include_key)
 
 
-@user_group.command("list", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@user_group.command("list")
 @click.option(
     "--role",
     "role_name",
@@ -172,82 +149,62 @@ def create_user_cli(
     default=True,
     help="Include last_used_time audit timestamps for DB users (default: enabled).",
 )
-@leaf_json_option
-@click.pass_context
 def list_users_cli(
-    ctx: click.Context,
+    app: CommandContext,
     role_name: str | None,
     include_last_used: bool,
-    json_output: bool | None,
 ) -> None:
     """List all users, or users assigned to a specific role."""
     from weaviate_cli.managers.user_manager import UserManager, db_user_to_dict
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "user list"
-    try:
-        if role_name:
-            with sdk_client(ctx, runtime) as client:
-                assignments = UserManager(client).get_user_assignments_from_role(
-                    role_name=role_name
-                )
-                payload: dict[str, Any] = {
-                    "role": role_name,
-                    "users": [a["user_id"] for a in assignments],
-                    "user_assignments": assignments,
-                }
-
-            def _render_role_users() -> None:
-                click.echo(f"Users of role '{role_name}':")
-                separator = "-" * 50
-                click.echo(f"\n{separator}")
-                if not assignments:
-                    click.echo(f"No users found for role '{role_name}'.")
-                else:
-                    for item in assignments:
-                        click.echo(f"User: {item['user_id']} ({item['user_type']})")
-
-            emit_success(
-                runtime, payload, command=command, text_renderer=_render_role_users
+    if role_name:
+        with app.sdk_client() as client:
+            assignments = UserManager(client).get_user_assignments_from_role(
+                role_name=role_name
             )
-        else:
-            with sdk_client(ctx, runtime) as client:
-                user_man = UserManager(client)
-                db_users = user_man.get_all_users(
-                    include_last_used_time=include_last_used
-                )
-                users_data = [db_user_to_dict(u) for u in db_users]
+            payload: dict[str, Any] = {
+                "role": role_name,
+                "users": [a["user_id"] for a in assignments],
+                "user_assignments": assignments,
+            }
 
-            def _render_all_users() -> None:
-                click.echo("Users:")
-                for user in db_users:
-                    click.echo("-" * 50)
-                    user_man.print_db_user(user)
+        def _render_role_users() -> None:
+            click.echo(f"Users of role '{role_name}':")
+            separator = "-" * 50
+            click.echo(f"\n{separator}")
+            if not assignments:
+                click.echo(f"No users found for role '{role_name}'.")
+            else:
+                for item in assignments:
+                    click.echo(f"User: {item['user_id']} ({item['user_type']})")
 
-            emit_success(
-                runtime,
-                {"users": users_data},
-                command=command,
-                text_renderer=_render_all_users,
-            )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+        app.ok(payload, text_renderer=_render_role_users)
+    else:
+        with app.sdk_client() as client:
+            user_man = UserManager(client)
+            db_users = user_man.get_all_users(include_last_used_time=include_last_used)
+            users_data = [db_user_to_dict(u) for u in db_users]
+
+        def _render_all_users() -> None:
+            click.echo("Users:")
+            for user in db_users:
+                click.echo("-" * 50)
+                user_man.print_db_user(user)
+
+        app.ok({"users": users_data}, text_renderer=_render_all_users)
 
 
-@user_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@user_group.command("get")
 @click.argument("user_name", required=False, default=None)
 @click.option(
     "--include-last-used/--no-include-last-used",
     default=True,
     help="Include last_used_time audit timestamp for DB users (default: enabled).",
 )
-@leaf_json_option
-@click.pass_context
 def get_user_cli(
-    ctx: click.Context,
+    app: CommandContext,
     user_name: str | None,
     include_last_used: bool,
-    json_output: bool | None,
 ) -> None:
     """Get a named DB user or the current user. Expiry prevents authentication without changing active status."""
     from weaviate.users.users import OwnUser, UserDB
@@ -258,49 +215,37 @@ def get_user_cli(
         own_user_to_dict,
     )
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "user get"
-    try:
-        if user_name:
-            with sdk_client(ctx, runtime) as client:
-                user_man = UserManager(client)
-                user = user_man.get_user(
-                    user_name=user_name, include_last_used_time=include_last_used
+    if user_name:
+        with app.sdk_client() as client:
+            user_man = UserManager(client)
+            user = user_man.get_user(
+                user_name=user_name, include_last_used_time=include_last_used
+            )
+            if user is None:
+                raise CLIError(
+                    code="USER_NOT_FOUND",
+                    message=f"User '{user_name}' not found.",
+                    exit_code=ExitCode.NOT_FOUND,
+                    hint="Run 'weaviate-cli user list' to see existing users.",
                 )
-                if user is None:
-                    raise CLIError(
-                        code="USER_NOT_FOUND",
-                        message=f"User '{user_name}' not found.",
-                        exit_code=ExitCode.NOT_FOUND,
-                        hint="Run 'weaviate-cli user list' to see existing users.",
-                    )
-                assert isinstance(user, UserDB)
-                data = db_user_to_dict(user)
-            emit_success(
-                runtime,
-                data,
-                command=command,
-                text_renderer=lambda: user_man.print_db_user(user, json_output=False),
-            )
-        else:
-            with sdk_client(ctx, runtime) as client:
-                user_man = UserManager(client)
-                own_user = user_man.get_user()
-                assert isinstance(own_user, OwnUser)
-                data = own_user_to_dict(own_user)
-            emit_success(
-                runtime,
-                data,
-                command=command,
-                text_renderer=lambda: user_man.print_own_user(
-                    own_user, json_output=False
-                ),
-            )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+            assert isinstance(user, UserDB)
+            data = db_user_to_dict(user)
+        app.ok(
+            data, text_renderer=lambda: user_man.print_db_user(user, json_output=False)
+        )
+    else:
+        with app.sdk_client() as client:
+            user_man = UserManager(client)
+            own_user = user_man.get_user()
+            assert isinstance(own_user, OwnUser)
+            data = own_user_to_dict(own_user)
+        app.ok(
+            data,
+            text_renderer=lambda: user_man.print_own_user(own_user, json_output=False),
+        )
 
 
-@user_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@user_group.command("update")
 @click.argument("user_name")
 @expires_at_option
 @click.option(
@@ -342,10 +287,8 @@ def get_user_cli(
     is_flag=True,
     help="Include the rotated plaintext API key in stdout.",
 )
-@leaf_json_option
-@click.pass_context
 def update_user_cli(
-    ctx: click.Context,
+    app: CommandContext,
     user_name: str,
     expires_at: datetime | None,
     clear_expiry: bool,
@@ -355,7 +298,6 @@ def update_user_cli(
     revoke_key: bool,
     store: bool,
     include_key: bool,
-    json_output: bool | None,
 ) -> None:
     """Set or clear expiry, rotate a key, activate a user, or deactivate a user. Choose one action.
 
@@ -364,154 +306,120 @@ def update_user_cli(
     """
     from weaviate_cli.managers.user_manager import UserManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "user update"
-    try:
-        change_expiry = expires_at is not None or clear_expiry
-        if change_expiry and (
-            (expires_at is not None and clear_expiry)
-            or rotate_api_key
-            or activate
-            or deactivate
-        ):
-            raise CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Use --expires-at or --clear-expiry on its own, not with another update action.",
-                exit_code=ExitCode.USAGE,
-            )
-        if not (rotate_api_key or activate or deactivate or change_expiry):
-            raise CLIError(
-                code="MISSING_ACTION",
-                message="Specify one of --expires-at, --clear-expiry, --rotate-api-key, --activate, or --deactivate.",
-                exit_code=ExitCode.USAGE,
-            )
-
-        if revoke_key and not deactivate:
-            raise CLIError(
-                code="INVALID_OPTIONS",
-                message="--revoke-key can only be used together with --deactivate.",
-                exit_code=ExitCode.USAGE,
-            )
-
-        if not rotate_api_key and (store or include_key):
-            raise CLIError(
-                "USAGE_ERROR",
-                "Key destination options require --rotate-api-key.",
-                exit_code=ExitCode.USAGE,
-            )
-        if change_expiry:
-            with sdk_client(ctx, runtime) as client:
-                client.users.db.update_user_expiration(
-                    user_id=user_name, user_expires_at=expires_at
-                )
-            msg = (
-                f"Expiry {'cleared' if clear_expiry else 'set'} for user '{user_name}'."
-            )
-            emit_success(
-                runtime,
-                {"status": "success", "user_name": user_name, "message": msg},
-                command=command,
-                text_renderer=lambda: click.echo(msg),
-            )
-            return
-
-        destination = (
-            _reserve_user_destination(ctx, user_name, store, include_key)
-            if rotate_api_key
-            else None
+    change_expiry = expires_at is not None or clear_expiry
+    if change_expiry and (
+        (expires_at is not None and clear_expiry)
+        or rotate_api_key
+        or activate
+        or deactivate
+    ):
+        raise CLIError(
+            code="CONFLICTING_OPTIONS",
+            message="Use --expires-at or --clear-expiry on its own, not with another update action.",
+            exit_code=ExitCode.USAGE,
         )
-        with sdk_client(ctx, runtime) as client:
-            user_man = UserManager(client)
-            result = user_man.update_user(
-                user_name=user_name,
-                rotate_api_key=rotate_api_key,
-                activate=activate,
-                deactivate=deactivate,
-                revoke_key=revoke_key,
-            )
+    if not (rotate_api_key or activate or deactivate or change_expiry):
+        raise CLIError(
+            code="MISSING_ACTION",
+            message="Specify one of --expires-at, --clear-expiry, --rotate-api-key, --activate, or --deactivate.",
+            exit_code=ExitCode.USAGE,
+        )
 
-            if result is False and (activate or deactivate):
-                raise CLIError(
-                    "CONFLICT",
-                    f"User '{user_name}' was not changed.",
-                    exit_code=ExitCode.NOT_FOUND,
-                )
-        if rotate_api_key and isinstance(result, str):
-            _deliver_user_key(
-                runtime, command, user_name, result, destination, include_key
+    if revoke_key and not deactivate:
+        raise CLIError(
+            code="INVALID_OPTIONS",
+            message="--revoke-key can only be used together with --deactivate.",
+            exit_code=ExitCode.USAGE,
+        )
+
+    if not rotate_api_key and (store or include_key):
+        raise CLIError(
+            "USAGE_ERROR",
+            "Key destination options require --rotate-api-key.",
+            exit_code=ExitCode.USAGE,
+        )
+    if change_expiry:
+        with app.sdk_client() as client:
+            client.users.db.update_user_expiration(
+                user_id=user_name, user_expires_at=expires_at
             )
-        elif activate:
-            msg = f"User '{user_name}' activated successfully."
-            emit_success(
-                runtime,
-                {
-                    "status": "success",
-                    "user_name": user_name,
-                    "active": True,
-                    "message": msg,
-                },
-                command=command,
-                text_renderer=lambda: click.echo(msg),
+        msg = f"Expiry {'cleared' if clear_expiry else 'set'} for user '{user_name}'."
+        app.ok(
+            {"status": "success", "user_name": user_name, "message": msg},
+            text_renderer=lambda: click.echo(msg),
+        )
+        return
+
+    destination = (
+        _reserve_user_destination(app, user_name, store, include_key)
+        if rotate_api_key
+        else None
+    )
+    with app.sdk_client() as client:
+        user_man = UserManager(client)
+        result = user_man.update_user(
+            user_name=user_name,
+            rotate_api_key=rotate_api_key,
+            activate=activate,
+            deactivate=deactivate,
+            revoke_key=revoke_key,
+        )
+
+        if result is False and (activate or deactivate):
+            raise CLIError(
+                "CONFLICT",
+                f"User '{user_name}' was not changed.",
+                exit_code=ExitCode.NOT_FOUND,
             )
-        elif deactivate:
-            msg = (
-                f"User '{user_name}' deactivated and API key revoked successfully."
-                if revoke_key
-                else f"User '{user_name}' deactivated successfully."
-            )
-            emit_success(
-                runtime,
-                {
-                    "status": "success",
-                    "user_name": user_name,
-                    "active": False,
-                    "key_revoked": revoke_key,
-                    "message": msg,
-                },
-                command=command,
-                text_renderer=lambda: click.echo(msg),
-            )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    if rotate_api_key and isinstance(result, str):
+        _deliver_user_key(app, user_name, result, destination, include_key)
+    elif activate:
+        msg = f"User '{user_name}' activated successfully."
+        app.ok(
+            {
+                "status": "success",
+                "user_name": user_name,
+                "active": True,
+                "message": msg,
+            },
+            text_renderer=lambda: click.echo(msg),
+        )
+    elif deactivate:
+        msg = (
+            f"User '{user_name}' deactivated and API key revoked successfully."
+            if revoke_key
+            else f"User '{user_name}' deactivated successfully."
+        )
+        app.ok(
+            {
+                "status": "success",
+                "user_name": user_name,
+                "active": False,
+                "key_revoked": revoke_key,
+                "message": msg,
+            },
+            text_renderer=lambda: click.echo(msg),
+        )
 
 
-@user_group.command("delete", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@user_group.command("delete")
 @click.argument("user_name", type=DB_USER)
-@click.option(
-    "-y",
-    "--yes",
-    is_flag=True,
-    default=False,
-    help="Confirm deleting the dynamic user.",
-)
-@leaf_json_option
-@click.pass_context
-def delete_user_cli(
-    ctx: click.Context, user_name: str, yes: bool, json_output: bool | None
-) -> None:
+@yes_option("Confirm deleting the dynamic user.")
+def delete_user_cli(app: CommandContext, user_name: str, yes: bool) -> None:
     """Delete a dynamic user in Weaviate (requires --yes)."""
     from weaviate_cli.managers.user_manager import UserManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "user delete"
-    require_confirmation(
-        runtime,
+    app.require_confirmation(
         yes=yes,
-        command=command,
         message=f"Deleting dynamic user '{user_name}' is destructive and requires --yes.",
         hint=f"Re-run with 'weaviate-cli user delete {user_name} --yes' after confirming.",
     )
 
-    try:
-        with sdk_client(ctx, runtime) as client:
-            user_manager = UserManager(client)
-            user_manager.delete_user(user_name=user_name)
-            msg = f"User '{user_name}' deleted successfully."
-        emit_success(
-            runtime,
-            {"status": "success", "user_name": user_name, "message": msg},
-            command=command,
-            text_renderer=lambda: click.echo(msg),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    with app.sdk_client() as client:
+        user_manager = UserManager(client)
+        user_manager.delete_user(user_name=user_name)
+        msg = f"User '{user_name}' deleted successfully."
+    app.ok(
+        {"status": "success", "user_name": user_name, "message": msg},
+        text_renderer=lambda: click.echo(msg),
+    )

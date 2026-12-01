@@ -8,12 +8,8 @@ import click
 
 from weaviate_cli.managers.config_manager import ConfigManager
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_success,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
+    CommandContext,
 )
 
 
@@ -72,7 +68,6 @@ def config_group() -> None:
 @config_group.command(
     "show",
     requires_sdk=False,
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -81,20 +76,8 @@ def config_group() -> None:
         "  weaviate-cli --url https://demo.weaviate.cloud --api-key $KEY config show"
     ),
 )
-@leaf_json_option
-@click.pass_context
-def config_show(ctx: click.Context, json_output: bool | None) -> None:
+def config_show(app: CommandContext) -> None:
     """Show the resolved target URL, gRPC endpoint, precedence source, and redacted auth status."""
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "config show"
-    try:
-        config: ConfigManager = ctx.obj["config"]
-        result = config.describe_connection()
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_config_show_text(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    config: ConfigManager = app.config
+    result = config.describe_connection()
+    app.ok(result, text_renderer=lambda: _render_config_show_text(result))

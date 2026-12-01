@@ -13,16 +13,18 @@ from weaviate_cli.defaults import (
 )
 from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, unqualified_collections
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_success,
-    emit_success_message,
-    emit_warning,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    sdk_client,
+    CommandContext,
 )
+
+
+def _backend_option(default: str):
+    return click.option(
+        "--backend",
+        default=default,
+        type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
+        help=f"Export storage backend (default: '{default}').",
+    )
 
 
 def _render_export_status(result: dict) -> None:
@@ -62,14 +64,9 @@ def export_group() -> None:
     """Manage collection exports in Weaviate."""
 
 
-@export_group.command("create", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@export_group.command("create")
 @click.argument("export_id")
-@click.option(
-    "--backend",
-    default=CreateExportCollectionDefaults.backend,
-    type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
-    help=f"Export storage backend (default: '{CreateExportCollectionDefaults.backend}').",
-)
+@_backend_option(CreateExportCollectionDefaults.backend)
 @click.option(
     "--file-format",
     default=CreateExportCollectionDefaults.file_format,
@@ -88,16 +85,13 @@ def export_group() -> None:
     callback=unqualified_collections,
     help="Comma separated list of collections to exclude from the export.",
 )
-@leaf_json_option
-@click.pass_context
 def create_export_cli(
-    ctx: click.Context,
+    app: CommandContext,
     export_id: str,
     backend: str,
     file_format: str,
     include: list[str] | None,
     exclude: list[str] | None,
-    json_output: bool | None,
 ) -> None:
     """Export collections to Parquet on a self-hosted server with EXPORT_ENABLED=true.
 
@@ -106,108 +100,65 @@ def create_export_cli(
     """
     from weaviate_cli.managers.export_manager import ExportManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "export create"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            export_manager = ExportManager(client)
-            result = export_manager.create_export(
-                export_id=export_id,
-                backend=backend,
-                file_format=file_format,
-                include=include,
-                exclude=exclude,
-            )
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_export_created(export_id, result),
+    with app.sdk_client() as client:
+        export_manager = ExportManager(client)
+        result = export_manager.create_export(
+            export_id=export_id,
+            backend=backend,
+            file_format=file_format,
+            include=include,
+            exclude=exclude,
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok(result, text_renderer=lambda: _render_export_created(export_id, result))
 
 
-@export_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@export_group.command("get")
 @click.argument("export_id")
-@click.option(
-    "--backend",
-    default=GetExportCollectionDefaults.backend,
-    type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
-    help=f"Export storage backend (default: '{GetExportCollectionDefaults.backend}').",
-)
+@_backend_option(GetExportCollectionDefaults.backend)
 @click.option(
     "--wait-seconds",
     type=click.IntRange(min=1),
     help="Poll for terminal status for up to this many seconds; otherwise check once.",
 )
-@leaf_json_option
-@click.pass_context
 def get_export_cli(
-    ctx: click.Context,
+    app: CommandContext,
     export_id: str,
     backend: str,
     wait_seconds: int | None,
-    json_output: bool | None,
 ) -> None:
     """Get the status of a collection export."""
     from weaviate_cli.managers.export_manager import ExportManager, wait_for_export
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "export get"
-    try:
-        if wait_seconds is None:
-            with sdk_client(ctx, runtime) as client:
-                result = ExportManager(client).get_export_status(
-                    export_id=export_id, backend=backend
-                )
-        else:
-            result = asyncio.run(
-                wait_for_export(
-                    ctx.obj["config"].get_async_client(),
-                    export_id,
-                    backend,
-                    wait_seconds,
-                    on_warning=lambda message: emit_warning(runtime, message),
-                )
+    if wait_seconds is None:
+        with app.sdk_client() as client:
+            result = ExportManager(client).get_export_status(
+                export_id=export_id, backend=backend
             )
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_export_status(result),
+    else:
+        result = asyncio.run(
+            wait_for_export(
+                app.config.get_async_client(),
+                export_id,
+                backend,
+                wait_seconds,
+                on_warning=app.warn,
+            )
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok(result, text_renderer=lambda: _render_export_status(result))
 
 
-@export_group.command("cancel", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@export_group.command("cancel")
 @click.argument("export_id", type=BACKUP_OR_EXPORT_ID)
-@click.option(
-    "--backend",
-    default=CancelExportCollectionDefaults.backend,
-    type=click.Choice(["filesystem", "s3", "gcs", "azure"]),
-    help=f"Export storage backend (default: '{CancelExportCollectionDefaults.backend}').",
-)
-@leaf_json_option
-@click.pass_context
+@_backend_option(CancelExportCollectionDefaults.backend)
 def cancel_export_cli(
-    ctx: click.Context,
+    app: CommandContext,
     export_id: str,
     backend: str,
-    json_output: bool | None,
 ) -> None:
     """Cancel an in-progress collection export."""
     from weaviate_cli.managers.export_manager import ExportManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "export cancel"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            export_manager = ExportManager(client)
-            export_manager.cancel_export(export_id=export_id, backend=backend)
-        emit_success_message(
-            runtime, command, f"Export '{export_id}' canceled successfully."
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    with app.sdk_client() as client:
+        export_manager = ExportManager(client)
+        export_manager.cancel_export(export_id=export_id, backend=backend)
+    app.ok_message(f"Export '{export_id}' canceled successfully.")

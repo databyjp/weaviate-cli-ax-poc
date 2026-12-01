@@ -13,14 +13,8 @@ from weaviate_cli.managers.local_manager import (
     render_template_compose_yaml,
 )
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_success,
-    emit_warning,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    require_confirmation,
+    CommandContext,
 )
 
 
@@ -124,7 +118,6 @@ def local_group() -> None:
 
 @local_group.command(
     "start",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -150,53 +143,38 @@ def local_group() -> None:
     default=None,
     help="Path to a custom docker-compose.yml file (run 'weaviate-cli local template' to generate one).",
 )
-@leaf_json_option
-@click.pass_context
 def local_start(
-    ctx: click.Context,
+    app: CommandContext,
     vectorizer: str | None,
     compose_file: str | None,
-    json_output: bool | None,
 ) -> None:
     """Start the local Weaviate Docker cluster (default stack or custom --compose-file).
 
     Both modes mark the resources they create. Startup refuses to adopt an
     unmarked project, even if it was started by an older CLI.
     """
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "local start"
-    try:
-        if compose_file is not None and vectorizer is not None:
-            raise CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot combine --compose-file with --vectorizer.",
-                exit_code=ExitCode.USAGE,
-                hint=(
-                    "When using --compose-file, edit the Compose file directly to "
-                    "configure modules or remove the vectorizer service."
-                ),
-            )
-        chosen_vec = cast(
-            Literal["transformers", "none"],
-            (vectorizer or "transformers").lower(),
+    if compose_file is not None and vectorizer is not None:
+        raise CLIError(
+            code="CONFLICTING_OPTIONS",
+            message="Cannot combine --compose-file with --vectorizer.",
+            exit_code=ExitCode.USAGE,
+            hint=(
+                "When using --compose-file, edit the Compose file directly to "
+                "configure modules or remove the vectorizer service."
+            ),
         )
-        manager = LocalManager(progress_callback=_progress_to_stderr)
-        result = manager.start(vectorizer=chosen_vec, compose_file=compose_file)
-        for warning in result.pop("warnings", ()):
-            emit_warning(runtime, warning)
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_local_status_text(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    chosen_vec = cast(
+        Literal["transformers", "none"],
+        (vectorizer or "transformers").lower(),
+    )
+    manager = LocalManager(progress_callback=_progress_to_stderr)
+    result = manager.start(vectorizer=chosen_vec, compose_file=compose_file)
+    app.drain_warnings(result)
+    app.ok(result, text_renderer=lambda: _render_local_status_text(result))
 
 
 @local_group.command(
     "template",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -210,19 +188,15 @@ def local_start(
     default=None,
     help="Emit JSON envelope when --json is explicitly set (defaults to raw YAML even when piped).",
 )
-@click.pass_context
-def local_template(ctx: click.Context, json_output: bool | None) -> None:
+def local_template(app: CommandContext) -> None:
     """Print a starter docker-compose.yml (with pinned version and commented RBAC settings)."""
     yaml_body = render_template_compose_yaml()
-    runtime = get_runtime(ctx, json_override=json_output)
-    if runtime.explicit_json is True:
-        emit_success(
-            runtime,
+    if app.explicit_json is True:
+        app.ok(
             {
                 "pinned_version": WEAVIATE_PINNED_VERSION,
                 "template": yaml_body,
-            },
-            command="local template",
+            }
         )
         return
     click.echo(yaml_body, nl=False)
@@ -230,7 +204,6 @@ def local_template(ctx: click.Context, json_output: bool | None) -> None:
 
 @local_group.command(
     "status",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -244,58 +217,31 @@ def local_template(ctx: click.Context, json_output: bool | None) -> None:
     default=False,
     help="Include redacted container environment variables for each service.",
 )
-@leaf_json_option
-@click.pass_context
-def local_status(ctx: click.Context, show_env: bool, json_output: bool | None) -> None:
+def local_status(app: CommandContext, show_env: bool) -> None:
     """Show the status, ports, config summary, readiness, and services of the local cluster."""
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "local status"
-    try:
-        manager = LocalManager()
-        result = manager.status(show_env=show_env)
-        for warning in result.pop("warnings", ()):
-            emit_warning(runtime, warning)
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_local_status_text(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    manager = LocalManager()
+    result = manager.status(show_env=show_env)
+    app.drain_warnings(result)
+    app.ok(result, text_renderer=lambda: _render_local_status_text(result))
 
 
 @local_group.command(
     "stop",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog="\b\nExamples:\n  weaviate-cli local stop",
 )
-@leaf_json_option
-@click.pass_context
-def local_stop(ctx: click.Context, json_output: bool | None) -> None:
+def local_stop(app: CommandContext) -> None:
     """Stop the managed local Weaviate cluster while preserving its data volume.
 
     Requires a local Docker endpoint. If any project container lacks the CLI's
     ownership label, no containers are stopped.
     """
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "local stop"
-    try:
-        manager = LocalManager()
-        result = manager.stop()
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_stop_text(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    manager = LocalManager()
+    result = manager.stop()
+    app.ok(result, text_renderer=lambda: _render_stop_text(result))
 
 
 @local_group.command(
     "logs",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -316,33 +262,19 @@ def local_stop(ctx: click.Context, json_output: bool | None) -> None:
     show_default=True,
     help="Number of recent log lines to return.",
 )
-@leaf_json_option
-@click.pass_context
 def local_logs(
-    ctx: click.Context,
+    app: CommandContext,
     service: str,
     tail: int,
-    json_output: bool | None,
 ) -> None:
     """Print recent logs from a service in the managed local cluster."""
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "local logs"
-    try:
-        manager = LocalManager()
-        result = manager.logs(service=service, tail=tail)
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: click.echo(result["logs"]),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    manager = LocalManager()
+    result = manager.logs(service=service, tail=tail)
+    app.ok(result, text_renderer=lambda: click.echo(result["logs"]))
 
 
 @local_group.command(
     "destroy",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog="\b\nExamples:\n  weaviate-cli local destroy --yes",
 )
 @click.option(
@@ -351,12 +283,9 @@ def local_logs(
     default=False,
     help="Confirm removal of the managed local containers, network, and persistent data volume.",
 )
-@leaf_json_option
-@click.pass_context
 def local_destroy(
-    ctx: click.Context,
+    app: CommandContext,
     yes: bool,
-    json_output: bool | None,
 ) -> None:
     """Remove CLI-owned local containers, networks, and volumes.
 
@@ -364,28 +293,15 @@ def local_destroy(
     is removed. Inspect and clean up unmarked legacy stacks manually; --yes does
     not adopt them.
     """
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "local destroy"
-    try:
-        require_confirmation(
-            runtime,
-            yes=yes,
-            command=command,
-            message=(
-                "Destroying the local cluster permanently deletes its containers "
-                "and persistent data volume."
-            ),
-            hint="Re-run with '--yes' to confirm: weaviate-cli local destroy --yes",
-        )
-        manager = LocalManager()
-        result = manager.destroy()
-        for warning in result.pop("warnings", ()):
-            emit_warning(runtime, warning)
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_destroy_text(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.require_confirmation(
+        yes=yes,
+        message=(
+            "Destroying the local cluster permanently deletes its containers "
+            "and persistent data volume."
+        ),
+        hint="Re-run with '--yes' to confirm: weaviate-cli local destroy --yes",
+    )
+    manager = LocalManager()
+    result = manager.destroy()
+    app.drain_warnings(result)
+    app.ok(result, text_renderer=lambda: _render_destroy_text(result))

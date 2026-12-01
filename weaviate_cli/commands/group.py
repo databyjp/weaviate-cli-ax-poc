@@ -9,13 +9,8 @@ import click
 
 from weaviate_cli.completion.complete import role_name_complete
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_success,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    sdk_client,
+    CommandContext,
 )
 
 
@@ -26,7 +21,6 @@ def group_group() -> None:
 
 @group_group.command(
     "list",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -41,62 +35,49 @@ def group_group() -> None:
     help="List groups assigned to a specific RBAC role.",
     shell_complete=role_name_complete,
 )
-@leaf_json_option
-@click.pass_context
 def list_groups_cli(
-    ctx: click.Context,
+    app: CommandContext,
     role_name: str | None,
-    json_output: bool | None,
 ) -> None:
     """List known OIDC groups, or groups assigned to a specific role."""
     from weaviate_cli.managers.group_manager import GroupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "group list"
-    try:
-        if role_name:
-            with sdk_client(ctx, runtime) as client:
-                assignments = GroupManager(client).get_groups_for_role(role_name)
-                payload: dict[str, Any] = {
-                    "role": role_name,
-                    "groups": assignments,
-                    "total": len(assignments),
-                }
+    if role_name:
+        with app.sdk_client() as client:
+            assignments = GroupManager(client).get_groups_for_role(role_name)
+            payload: dict[str, Any] = {
+                "role": role_name,
+                "groups": assignments,
+                "total": len(assignments),
+            }
 
-            def _render_role_groups() -> None:
-                if not assignments:
-                    click.echo(f"No groups assigned to role '{role_name}'.")
-                    return
-                click.echo(f"Groups assigned to role '{role_name}':")
-                for item in assignments:
-                    click.echo(f"  - {item['group_id']} ({item['group_type']})")
+        def _render_role_groups() -> None:
+            if not assignments:
+                click.echo(f"No groups assigned to role '{role_name}'.")
+                return
+            click.echo(f"Groups assigned to role '{role_name}':")
+            for item in assignments:
+                click.echo(f"  - {item['group_id']} ({item['group_type']})")
 
-            emit_success(
-                runtime, payload, command=command, text_renderer=_render_role_groups
-            )
-        else:
-            with sdk_client(ctx, runtime) as client:
-                groups = GroupManager(client).list_known_groups()
-                payload = {"groups": groups, "total": len(groups)}
+        app.ok(payload, text_renderer=_render_role_groups)
+    else:
+        with app.sdk_client() as client:
+            groups = GroupManager(client).list_known_groups()
+            payload = {"groups": groups, "total": len(groups)}
 
-            def _render_all_groups() -> None:
-                if not groups:
-                    click.echo("No OIDC groups found.")
-                    return
-                click.echo("OIDC Groups:")
-                for gid in groups:
-                    click.echo(f"  - {gid}")
+        def _render_all_groups() -> None:
+            if not groups:
+                click.echo("No OIDC groups found.")
+                return
+            click.echo("OIDC Groups:")
+            for gid in groups:
+                click.echo(f"  - {gid}")
 
-            emit_success(
-                runtime, payload, command=command, text_renderer=_render_all_groups
-            )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+        app.ok(payload, text_renderer=_render_all_groups)
 
 
 @group_group.command(
     "get",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -111,46 +92,37 @@ def list_groups_cli(
     default=False,
     help="Include full permissions for each role assigned to the group.",
 )
-@leaf_json_option
-@click.pass_context
 def get_group_cli(
-    ctx: click.Context,
+    app: CommandContext,
     group_id: str,
     include_permissions: bool,
-    json_output: bool | None,
 ) -> None:
     """Get RBAC roles assigned to an OIDC group."""
     from weaviate_cli.managers.group_manager import GroupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "group get"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            group_man = GroupManager(client)
-            data = group_man.get_group_roles(
-                group_id, include_permissions=include_permissions
-            )
+    with app.sdk_client() as client:
+        group_man = GroupManager(client)
+        data = group_man.get_group_roles(
+            group_id, include_permissions=include_permissions
+        )
 
-        def _render_group() -> None:
-            click.echo(f"Group: {data['group_id']} ({data['group_type']})")
-            roles = data["roles"]
-            if not roles:
-                click.echo("Roles: none")
-            elif include_permissions:
-                click.echo(json.dumps(roles, indent=2))
-            else:
-                click.echo("Roles:")
-                for role in roles:
-                    click.echo(f"  - {role}")
+    def _render_group() -> None:
+        click.echo(f"Group: {data['group_id']} ({data['group_type']})")
+        roles = data["roles"]
+        if not roles:
+            click.echo("Roles: none")
+        elif include_permissions:
+            click.echo(json.dumps(roles, indent=2))
+        else:
+            click.echo("Roles:")
+            for role in roles:
+                click.echo(f"  - {role}")
 
-        emit_success(runtime, data, command=command, text_renderer=_render_group)
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok(data, text_renderer=_render_group)
 
 
 @group_group.command(
     "assign-role",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -166,36 +138,22 @@ def get_group_cli(
     help="Role name to assign to the OIDC group (repeatable).",
     shell_complete=role_name_complete,
 )
-@leaf_json_option
-@click.pass_context
 def assign_group_role_cli(
-    ctx: click.Context,
+    app: CommandContext,
     group_id: str,
     role_names: tuple[str, ...],
-    json_output: bool | None,
 ) -> None:
     """Assign one or more RBAC roles to an OIDC group."""
     from weaviate_cli.managers.group_manager import GroupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "group assign-role"
-    try:
-        GroupManager.validate_grant_subject(group_id)
-        with sdk_client(ctx, runtime) as client:
-            result = GroupManager(client).assign_roles(group_id, role_names)
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: click.echo(result["message"]),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    GroupManager.validate_grant_subject(group_id)
+    with app.sdk_client() as client:
+        result = GroupManager(client).assign_roles(group_id, role_names)
+    app.ok(result, text_renderer=lambda: click.echo(result["message"]))
 
 
 @group_group.command(
     "revoke-role",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\nExamples:\n  weaviate-cli group revoke-role engineering --role viewer"
     ),
@@ -209,27 +167,14 @@ def assign_group_role_cli(
     help="Role name to revoke from the OIDC group (repeatable).",
     shell_complete=role_name_complete,
 )
-@leaf_json_option
-@click.pass_context
 def revoke_group_role_cli(
-    ctx: click.Context,
+    app: CommandContext,
     group_id: str,
     role_names: tuple[str, ...],
-    json_output: bool | None,
 ) -> None:
     """Revoke one or more RBAC roles from an OIDC group."""
     from weaviate_cli.managers.group_manager import GroupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "group revoke-role"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            result = GroupManager(client).revoke_roles(group_id, role_names)
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: click.echo(result["message"]),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    with app.sdk_client() as client:
+        result = GroupManager(client).revoke_roles(group_id, role_names)
+    app.ok(result, text_renderer=lambda: click.echo(result["message"]))

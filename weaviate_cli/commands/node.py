@@ -9,13 +9,8 @@ from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.defaults import GetNodesDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_success,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    sdk_client,
+    CommandContext,
 )
 
 
@@ -131,7 +126,6 @@ def node_group() -> None:
 
 @node_group.command(
     "list",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -167,81 +161,54 @@ def node_group() -> None:
     type=str,
     help="Filter shard details to a specific shard name (may be combined with --shards and --collection).",
 )
-@leaf_json_option
-@click.pass_context
 def list_nodes_cli(
-    ctx: click.Context,
+    app: CommandContext,
     minimal: bool,
     shards: bool,
     collections: bool,
     collection: str | None,
     shard: str | None,
-    json_output: bool | None,
 ) -> None:
     """List cluster nodes and their status."""
     from weaviate_cli.managers.node_manager import NodeManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "node list"
-    try:
-        shard_view = bool(shards or collection or shard)
-        if sum([shard_view, collections, minimal]) > 1:
-            raise CLIError(
-                code="CONFLICTING_OPTIONS",
-                message=(
-                    "Shard options (--shards, --collection, --shard) cannot be combined "
-                    "with --minimal or --collections, and --minimal cannot be combined "
-                    "with --collections."
-                ),
-                exit_code=ExitCode.USAGE,
-            )
-        with sdk_client(ctx, runtime) as client:
-            node_man = NodeManager(client)
-            result = node_man.get_nodes(
-                minimal=minimal,
-                shards=shards,
-                collections=collections,
-                collection=collection,
-                shard=shard,
-                include_empty_replication_factor=runtime.json_output,
-            )
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_nodes(result, minimal=minimal),
+    shard_view = bool(shards or collection or shard)
+    if sum([shard_view, collections, minimal]) > 1:
+        raise CLIError(
+            code="CONFLICTING_OPTIONS",
+            message=(
+                "Shard options (--shards, --collection, --shard) cannot be combined "
+                "with --minimal or --collections, and --minimal cannot be combined "
+                "with --collections."
+            ),
+            exit_code=ExitCode.USAGE,
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    with app.sdk_client() as client:
+        node_man = NodeManager(client)
+        result = node_man.get_nodes(
+            minimal=minimal,
+            shards=shards,
+            collections=collections,
+            collection=collection,
+            shard=shard,
+            include_empty_replication_factor=app.json_output,
+        )
+    app.ok(result, text_renderer=lambda: _render_nodes(result, minimal=minimal))
 
 
 @node_group.command(
     "stats",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\nExamples:\n  weaviate-cli node stats\n  weaviate-cli node stats --no-json"
     ),
 )
-@leaf_json_option
-@click.pass_context
 def node_stats_cli(
-    ctx: click.Context,
-    json_output: bool | None,
+    app: CommandContext,
 ) -> None:
     """Show Raft consensus and cluster synchronization statistics (/v1/cluster/statistics)."""
     from weaviate_cli.managers.node_manager import NodeManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "node stats"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            node_man = NodeManager(client)
-            result = node_man.get_cluster_statistics()
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_cluster_statistics(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    with app.sdk_client() as client:
+        node_man = NodeManager(client)
+        result = node_man.get_cluster_statistics()
+    app.ok(result, text_renderer=lambda: _render_cluster_statistics(result))
