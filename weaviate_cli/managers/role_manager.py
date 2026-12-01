@@ -35,7 +35,13 @@ class RoleManager:
                 return self.client.users.oidc.get_assigned_roles(
                     user_id=user_name, include_permissions=True
                 )
-            raise ValueError(f"Unsupported user type: {user_type}")
+            raise CLIError(
+                "INVALID_USER_TYPE",
+                f"Unsupported user type: {user_type}",
+                exit_code=ExitCode.USAGE,
+            )
+        except CLIError:
+            raise
         except Exception as e:
             raise Exception(
                 f"Error getting roles from {user_type} user '{user_name}': {e}"
@@ -51,7 +57,14 @@ class RoleManager:
                     exit_code=ExitCode.NOT_FOUND,
                 )
             self.client.roles.delete(role_name=role_name)
-            assert not self.client.roles.exists(role_name=role_name)
+            if self.client.roles.exists(role_name=role_name):
+                raise CLIError(
+                    "ROLE_DELETE_UNVERIFIED",
+                    f"Role '{role_name}' still exists after delete.",
+                    exit_code=ExitCode.RUNTIME,
+                )
+        except CLIError:
+            raise
         except Exception as e:
             raise Exception(f"Error deleting role '{role_name}': {e}") from e
 

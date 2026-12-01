@@ -115,7 +115,9 @@ def _progress_to_stderr(message: str) -> None:
     click.echo(message, err=True)
 
 
-@click.group("local", cls=AXGroup)
+@click.group(
+    "local", cls=AXGroup, default_requires_sdk=False, default_loads_config=False
+)
 def local_group() -> None:
     """Manage a local Docker Weaviate cluster (start, template, stop, status, logs, destroy)."""
 
@@ -194,7 +196,6 @@ def local_start(
 
 @local_group.command(
     "template",
-    requires_sdk=False,
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"

@@ -11,6 +11,7 @@ from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.cloud_manager import FREE_TIER_LIMITS_SUMMARY
 from weaviate_cli.runtime import (
     DEFAULT_CONTEXT_SETTINGS,
+    ConfiguredCommand,
     RuntimeContext,
     emit_error,
     emit_success,
@@ -286,6 +287,9 @@ def _resolve_root_group(ctx: click.Context) -> click.Group:
 
 @click.command(
     "guide",
+    cls=ConfiguredCommand,
+    requires_sdk=False,
+    loads_config=False,
     context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"

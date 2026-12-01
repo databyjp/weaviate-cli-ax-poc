@@ -311,11 +311,18 @@ def _command_label_from_ctx(ctx: click.Context | None) -> str:
 
 
 class ConfiguredCommand(click.Command):
-    """Load the target on invocation. Commands that use no SDK types can opt out of SDK setup."""
+    """Prepare the SDK and resolve the target on invocation, with independent opt-outs."""
 
-    def __init__(self, *args: Any, requires_sdk: bool = True, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        requires_sdk: bool = True,
+        loads_config: bool = True,
+        **kwargs: Any,
+    ) -> None:
         super().__init__(*args, **kwargs)
         self.requires_sdk = requires_sdk
+        self.loads_config = loads_config
 
     def invoke(self, ctx: click.Context) -> Any:
         offline = ctx.params.get("validate", False)
@@ -334,11 +341,13 @@ class ConfiguredCommand(click.Command):
                 if self.requires_sdk:
                     prepare_sdk()
                 # Preview commands validate input before resolving a target in sdk_client.
-                if not offline and not ctx.params.get("dry_run"):
+                if self.loads_config and not offline and not ctx.params.get("dry_run"):
                     ctx.obj["config"] = ctx.obj["load_config"]()
             except Exception as exc:
                 emit_error(
-                    get_runtime(ctx), classify_exception(exc), command="weaviate-cli"
+                    get_runtime(ctx, json_override=ctx.params.get("json_output")),
+                    classify_exception(exc),
+                    command=_command_label_from_ctx(ctx),
                 )
         return super().invoke(ctx)
 
@@ -348,12 +357,30 @@ class AXGroup(click.Group):
 
     command_class = ConfiguredCommand
 
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        *args: Any,
+        default_requires_sdk: bool = True,
+        default_loads_config: bool = True,
+        **kwargs: Any,
+    ) -> None:
+        self.default_requires_sdk = default_requires_sdk
+        self.default_loads_config = default_loads_config
         context_settings = dict(DEFAULT_CONTEXT_SETTINGS)
         if "context_settings" in kwargs and kwargs["context_settings"]:
             context_settings.update(kwargs["context_settings"])
         kwargs["context_settings"] = context_settings
         super().__init__(*args, **kwargs)
+
+    def command(self, *args: Any, **kwargs: Any) -> Any:
+        """Apply the group's setup defaults unless the leaf overrides them."""
+        if len(args) == 1 and callable(args[0]) and not kwargs:
+            return self.command()(args[0])
+        command_class = kwargs.get("cls") or self.command_class
+        if command_class is not None and issubclass(command_class, ConfiguredCommand):
+            kwargs.setdefault("requires_sdk", self.default_requires_sdk)
+            kwargs.setdefault("loads_config", self.default_loads_config)
+        return super().command(*args, **kwargs)
 
     def main(  # type: ignore[override]
         self,

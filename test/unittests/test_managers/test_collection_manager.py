@@ -579,6 +579,9 @@ def test_declarative_update_builds_inferred_hfresh_and_nested_dynamic_indexes(
     assert config.update.call_args.kwargs["vectorizer_config"].searchProbe == 13
 
     current.vector_config = {"body": MagicMock()}
+    current.vector_config[
+        "body"
+    ].vector_index_config.vector_index_type.return_value = "dynamic"
     manager.update_collection_from_spec(
         "Articles",
         {
@@ -601,6 +604,30 @@ def test_declarative_update_builds_inferred_hfresh_and_nested_dynamic_indexes(
         54,
         700,
     )
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["default-vector", "named-vector"])
+@pytest.mark.parametrize(
+    ("index_type", "patch"), [("hnsw", {"searchProbe": 64}), ("flat", {"ef": 128})]
+)
+def test_prepare_update_rejects_fields_incompatible_with_live_index(
+    mock_client, named, index_type, patch
+):
+    mock_client.collections = MagicMock()
+    config = mock_client.collections.get.return_value.config.get.return_value
+    spec = {"vectorIndexConfig": patch}
+    if named:
+        vector = MagicMock()
+        vector.vector_index_config.vector_index_type.return_value = index_type
+        config.vector_config = {"body": vector}
+        spec = {"vectorConfig": {"body": spec}}
+    else:
+        config.vector_index_type = index_type
+
+    with pytest.raises(CLIError) as exc:
+        CollectionManager(mock_client).prepare_update_from_spec("Articles", spec)
+    assert exc.value.code == "INVALID_UPDATE_SPEC"
+    assert exc.value.exit_code == ExitCode.USAGE
 
 
 def test_update_collection_from_spec_rejects_index_type_incompatible_fields(

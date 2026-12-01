@@ -14,6 +14,7 @@ from click.shell_completion import BashComplete
 
 from cli import main
 from weaviate_cli.commands.collection import collection_group
+from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.specs.collection import (
     VALID_DISTANCE_METRICS,
     VALID_FILTER_STRATEGIES,
@@ -110,7 +111,7 @@ def test_config_read_failure_without_sdk(malformed_profile_env):
 @pytest.mark.parametrize(
     ("argv", "error_code", "command"),
     [
-        (["config", "show"], "INVALID_CONFIG", "weaviate-cli"),
+        (["config", "show"], "INVALID_CONFIG", "config show"),
         (["collection", "get"], "USAGE_ERROR", "collection get"),
     ],
 )
@@ -188,6 +189,27 @@ def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
     assert [m.value for m in matches] == ["Readers"]
     prepare.assert_called_once_with()
     client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("group", ["collection", "role"])
+@pytest.mark.parametrize("failure", ["config", "connect", "list"])
+def test_dynamic_name_completion_returns_no_matches_on_failure(group, failure, capsys):
+    completion = BashComplete(main, {}, "weaviate-cli", "_WEAVIATE_CLI_COMPLETE")
+    with patch("weaviate_cli.completion.complete.ConfigManager") as config:
+        client = config.return_value.get_client.return_value
+        if failure == "config":
+            config.side_effect = CLIError(
+                "INVALID_CONFIG", "Invalid profile.", exit_code=ExitCode.USAGE
+            )
+        elif failure == "connect":
+            config.return_value.get_client.side_effect = ConnectionError("offline")
+        else:
+            listing = client.roles if group == "role" else client.collections
+            listing.list_all.side_effect = RuntimeError("forbidden")
+        assert completion.get_completions([group, "get"], "rea") == []
+        if failure == "list":
+            client.close.assert_called_once_with()
+    assert capsys.readouterr() == ("", "")
 
 
 @pytest.mark.parametrize("group", ["collection", "role"])
