@@ -39,7 +39,10 @@ def compatibility_warning(version: object) -> str | None:
         if minor < low
         else "Check for a newer weaviatectl release."
     )
-    return f"Weaviate {version} is outside this CLI's tested minors ({low[0]}.{low[1]} through {high[0]}.{high[1]}). Some commands may behave differently. {hint}"
+    return (
+        f"This CLI is tested against Weaviate {low[0]}.{low[1]}.x through {high[0]}.{high[1]}.x. "
+        f"This cluster is running {version}, so some commands may behave differently. {hint}"
+    )
 
 
 def connected_server_warning(client) -> str | None:
