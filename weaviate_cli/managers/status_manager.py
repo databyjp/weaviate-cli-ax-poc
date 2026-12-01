@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -47,7 +48,7 @@ def _parse_mcp_jsonrpc_body(response: httpx.Response) -> dict[str, Any] | None:
                 if not raw:
                     continue
                 try:
-                    parsed = httpx.Response(200, content=raw.encode("utf-8")).json()
+                    parsed = json.loads(raw)
                     if isinstance(parsed, dict):
                         return parsed
                 except Exception:

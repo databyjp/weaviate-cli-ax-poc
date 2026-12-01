@@ -7,6 +7,7 @@ from typing import Any
 from weaviate import WeaviateClient
 from weaviate.rbac.models import Role
 
+from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.role_manager import RoleManager
 
 
@@ -58,8 +59,10 @@ class GroupManager:
     def validate_grant_subject(group_id: str) -> None:
         """Reject the server's internal subject prefix in an external OIDC group ID."""
         if not group_id or group_id.startswith("group:"):
-            raise ValueError(
-                "Supply a nonempty external group ID without the reserved 'group:' prefix."
+            raise CLIError(
+                "CONFLICTING_OPTIONS",
+                "Supply a nonempty external group ID without the reserved 'group:' prefix.",
+                exit_code=ExitCode.USAGE,
             )
 
     def assign_roles(

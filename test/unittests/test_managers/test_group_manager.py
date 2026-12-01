@@ -6,6 +6,7 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
 from click.testing import CliRunner
 
 from cli import main
@@ -88,3 +89,11 @@ def test_group_cli_and_role_assign_group():
             main, ["role", "revoke", "--role", "viewer", "--group", "eng"]
         )
         assert res_role_revoke_grp.exit_code == 0
+
+
+def test_invalid_group_input():
+    from weaviate_cli.errors import CLIError
+
+    with pytest.raises(CLIError) as exc:
+        GroupManager.validate_grant_subject("group:alice")
+    assert (exc.value.code, exc.value.exit_code) == ("CONFLICTING_OPTIONS", 2)

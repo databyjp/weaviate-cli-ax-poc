@@ -48,9 +48,6 @@ def test_user_lifecycle(user_manager: UserManager):
         assert isinstance(user, UserDB)
         assert user.active
 
-        # Print user
-        user_manager.print_user(user=user_name)
-
     finally:
         # Delete user
         user_manager.delete_user(user_name=user_name)

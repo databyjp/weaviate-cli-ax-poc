@@ -34,10 +34,9 @@ def role_name_complete(
         if config is None:
             return []
         prepare_sdk()
-        from weaviate_cli.managers.role_manager import RoleManager
 
         with closing(config.get_client()) as client:
-            roles = RoleManager(client).get_all_roles().values()
+            roles = client.roles.list_all().values()
             return [
                 role.name for role in roles if incomplete.lower() in role.name.lower()
             ]

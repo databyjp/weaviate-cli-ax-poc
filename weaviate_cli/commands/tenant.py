@@ -106,7 +106,7 @@ def create_tenants_cli(
             collection=collection,
             tenant_batch_size=batch_size,
             state=state,
-            tenants_list=list(tenants),
+            tenants=tenants,
         )
     app.ok(result, text_renderer=lambda: click.echo(result["message"]))
 
@@ -259,7 +259,7 @@ def update_tenants_cli(
     with app.sdk_client() as client:
         tenant_manager = TenantManager(client)
         result = tenant_manager.update_tenants(
-            collection=collection, state=state, tenants=list(tenants)
+            collection=collection, state=state, tenants=tenants
         )
     app.ok(result, text_renderer=lambda: click.echo(result["message"]))
 
@@ -302,7 +302,5 @@ def delete_tenants_cli(
 
     with app.sdk_client() as client:
         tenant_manager = TenantManager(client)
-        result = tenant_manager.delete_tenants(
-            collection=collection, tenants_list=list(tenants)
-        )
+        result = tenant_manager.delete_tenants(collection=collection, tenants=tenants)
     app.ok(result, text_renderer=lambda: click.echo(result["message"]))

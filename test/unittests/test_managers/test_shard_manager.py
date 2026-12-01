@@ -145,3 +145,11 @@ def test_get_shards_json_uses_vector_queue_length(mock_client, cli_stdout):
     payload = json.loads(stdout)["data"]
     assert payload["shards"][0]["vector_queue_length"] == 7
     assert "vector_queue_size" not in payload["shards"][0]
+
+
+def test_invalid_shard_input(mock_client):
+    from weaviate_cli.errors import CLIError
+
+    with pytest.raises(CLIError) as exc:
+        list(ShardManager(mock_client).iter_shard_updates(status="unknown"))
+    assert (exc.value.code, exc.value.exit_code) == ("INVALID_INPUT", 2)

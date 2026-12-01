@@ -181,18 +181,17 @@ def list_roles_cli(
         )
 
     with app.sdk_client() as client:
-        role_man = RoleManager(client)
         roles: list[Role]
         if mine:
-            roles = list(role_man.role_of_current_user().values())
+            roles = list(client.users.get_my_user().roles.values())
         elif user_name:
             roles = list(
-                role_man.get_roles_from_user(
-                    user_name=user_name, user_type=user_type
-                ).values()
+                RoleManager(client)
+                .get_roles_from_user(user_name=user_name, user_type=user_type)
+                .values()
             )
         else:
-            roles = list(role_man.get_all_roles().values())
+            roles = list(client.roles.list_all().values())
 
         roles_data = [RoleManager.role_to_dict(role) for role in roles]
 
@@ -213,8 +212,7 @@ def get_role_cli(app: CommandContext, role_name: str) -> None:
     from weaviate_cli.managers.role_manager import RoleManager
 
     with app.sdk_client() as client:
-        role_man = RoleManager(client)
-        role = role_man.get_role(role_name=role_name)
+        role = client.roles.get(role_name=role_name)
         if role is None:
             raise CLIError(
                 code="ROLE_NOT_FOUND",

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from importlib.metadata import version
 from typing import Any
 
-import click
 from packaging.version import Version
 from weaviate import WeaviateClient
 from weaviate.users.users import OwnUser, UserDB
@@ -64,34 +62,22 @@ class UserManager:
     def __init__(self, client: WeaviateClient):
         self.client = client
 
-    def get_user_from_role(
-        self, role_name: str | None = GetUserDefaults.role_name
-    ) -> list[str]:
-        """Get all users assigned to a role."""
-        if role_name is None:
-            raise ValueError("Role name is required.")
-        try:
-            return self.client.roles.get_assigned_user_ids(role_name=role_name)
-        except Exception as e:
-            raise Exception(f"Error getting users for role '{role_name}': {e}") from e
-
     def get_user_assignments_from_role(
         self, role_name: str | None = GetUserDefaults.role_name
     ) -> list[dict[str, str]]:
         """Get user assignments (user_id + user_type) for a role."""
         if role_name is None:
-            raise ValueError("Role name is required.")
-        try:
-            assignments = self.client.roles.get_user_assignments(role_name=role_name)
-            return [
-                {
-                    "user_id": str(a.user_id),
-                    "user_type": str(getattr(a.user_type, "value", a.user_type)),
-                }
-                for a in assignments
-            ]
-        except Exception as e:
-            raise Exception(f"Error getting users for role '{role_name}': {e}") from e
+            raise CLIError(
+                "MISSING_ROLE_NAME", "Role name is required.", exit_code=ExitCode.USAGE
+            )
+        assignments = self.client.roles.get_user_assignments(role_name=role_name)
+        return [
+            {
+                "user_id": str(a.user_id),
+                "user_type": str(getattr(a.user_type, "value", a.user_type)),
+            }
+            for a in assignments
+        ]
 
     def get_user(
         self,
@@ -100,25 +86,19 @@ class UserManager:
         include_last_used_time: bool = False,
     ) -> OwnUser | UserDB | None:
         """Get a user in Weaviate. If no user name is provided, the current user is returned."""
-        try:
-            if user_name is None:
-                return self.client.users.get_my_user()
-            if include_last_used_time:
-                return self.client.users.db.get(
-                    user_id=user_name, include_last_used_time=True
-                )
-            return self.client.users.db.get(user_id=user_name)
-        except Exception as e:
-            raise Exception(f"Error getting user '{user_name}': {e}") from e
+        if user_name is None:
+            return self.client.users.get_my_user()
+        if include_last_used_time:
+            return self.client.users.db.get(
+                user_id=user_name, include_last_used_time=True
+            )
+        return self.client.users.db.get(user_id=user_name)
 
     def get_all_users(self, *, include_last_used_time: bool = False) -> list[UserDB]:
         """Get all users in Weaviate."""
-        try:
-            if include_last_used_time:
-                return self.client.users.db.list_all(include_last_used_time=True)
-            return self.client.users.db.list_all()
-        except Exception as e:
-            raise Exception(f"Error getting all users: {e}") from e
+        if include_last_used_time:
+            return self.client.users.db.list_all(include_last_used_time=True)
+        return self.client.users.db.list_all()
 
     def create_user(
         self,
@@ -128,13 +108,12 @@ class UserManager:
     ) -> str:
         """Create a DB user with optional expiry and return its one-time API key."""
         if user_name is None:
-            raise ValueError("User name is required.")
-        try:
-            return self.client.users.db.create(
-                user_id=user_name, user_expires_at=user_expires_at
+            raise CLIError(
+                "MISSING_USER_NAME", "User name is required.", exit_code=ExitCode.USAGE
             )
-        except Exception as e:
-            raise Exception(f"Error creating user '{user_name}': {e}") from e
+        return self.client.users.db.create(
+            user_id=user_name, user_expires_at=user_expires_at
+        )
 
     def update_user(
         self,
@@ -148,31 +127,38 @@ class UserManager:
         Returns the api key for the user if the api key was rotated, otherwise a bool or None.
         """
         if user_name is None:
-            raise ValueError("User name is required.")
+            raise CLIError(
+                "MISSING_USER_NAME", "User name is required.", exit_code=ExitCode.USAGE
+            )
         if rotate_api_key and (activate or deactivate):
-            raise ValueError(
-                "Cannot rotate api key and activate or deactivate user at the same time."
+            raise CLIError(
+                "CONFLICTING_OPTIONS",
+                "Cannot rotate api key and activate or deactivate user at the same time.",
+                exit_code=ExitCode.USAGE,
             )
         if activate and deactivate:
-            raise ValueError("Cannot activate and deactivate user at the same time.")
-        if revoke_key and not deactivate:
-            raise ValueError(
-                "--revoke-key can only be used together with --deactivate."
+            raise CLIError(
+                "CONFLICTING_OPTIONS",
+                "Cannot activate and deactivate user at the same time.",
+                exit_code=ExitCode.USAGE,
             )
-        try:
-            if rotate_api_key:
-                return self.client.users.db.rotate_key(user_id=user_name)
-            if activate:
-                return self.client.users.db.activate(user_id=user_name)
-            if deactivate:
-                if revoke_key:
-                    return self.client.users.db.deactivate(
-                        user_id=user_name, revoke_key=True
-                    )
-                return self.client.users.db.deactivate(user_id=user_name)
-            return None
-        except Exception as e:
-            raise Exception(f"Error updating user '{user_name}': {e}") from e
+        if revoke_key and not deactivate:
+            raise CLIError(
+                "INVALID_OPTIONS",
+                "--revoke-key can only be used together with --deactivate.",
+                exit_code=ExitCode.USAGE,
+            )
+        if rotate_api_key:
+            return self.client.users.db.rotate_key(user_id=user_name)
+        if activate:
+            return self.client.users.db.activate(user_id=user_name)
+        if deactivate:
+            if revoke_key:
+                return self.client.users.db.deactivate(
+                    user_id=user_name, revoke_key=True
+                )
+            return self.client.users.db.deactivate(user_id=user_name)
+        return None
 
     def delete_user(
         self,
@@ -180,11 +166,10 @@ class UserManager:
     ) -> None:
         """Delete a user in Weaviate."""
         if user_name is None:
-            raise ValueError("User name is required.")
-        try:
-            deleted = self.client.users.db.delete(user_id=user_name)
-        except Exception as e:
-            raise Exception(f"Error deleting user '{user_name}': {e}") from e
+            raise CLIError(
+                "MISSING_USER_NAME", "User name is required.", exit_code=ExitCode.USAGE
+            )
+        deleted = self.client.users.db.delete(user_id=user_name)
         if not deleted:
             raise CLIError(
                 "USER_NOT_FOUND",
@@ -199,23 +184,24 @@ class UserManager:
         user_type: str = "db",
     ) -> dict[str, str]:
         """Assign roles to a user and return the success status and message."""
-        try:
-            if older_than_version(self.client, "1.30.0"):
-                self.client.users.assign_roles(
-                    user_id=user_name, role_names=list(role_name)
-                )
-            elif user_type == "db":
-                self.client.users.db.assign_roles(
-                    user_id=user_name, role_names=list(role_name)
-                )
-            elif user_type == "oidc":
-                self.client.users.oidc.assign_roles(
-                    user_id=user_name, role_names=list(role_name)
-                )
-        except Exception as e:
-            raise Exception(
-                f"Error assigning {user_type} role '{role_name}' to user '{user_name}': {e}"
-            ) from e
+        if user_type not in {"db", "oidc"}:
+            raise CLIError(
+                "INVALID_USER_TYPE",
+                f"Unsupported user type: {user_type}",
+                exit_code=ExitCode.USAGE,
+            )
+        if older_than_version(self.client, "1.30.0"):
+            self.client.users.assign_roles(
+                user_id=user_name, role_names=list(role_name)
+            )
+        elif user_type == "db":
+            self.client.users.db.assign_roles(
+                user_id=user_name, role_names=list(role_name)
+            )
+        elif user_type == "oidc":
+            self.client.users.oidc.assign_roles(
+                user_id=user_name, role_names=list(role_name)
+            )
         return {
             "status": "success",
             "message": f"Role(s) {list(role_name)} assigned to {user_type} user '{user_name}' successfully.",
@@ -228,6 +214,12 @@ class UserManager:
         user_type: str = "db",
     ) -> dict[str, str]:
         """Revoke roles only from the selected identity type and return the success status and message."""
+        if user_type not in {"db", "oidc"}:
+            raise CLIError(
+                "INVALID_USER_TYPE",
+                f"Unsupported user type: {user_type}",
+                exit_code=ExitCode.USAGE,
+            )
         if Version(version("weaviate-client")) < Version("4.25.0"):
             raise CLIError(
                 "UNSUPPORTED_CLIENT",
@@ -240,71 +232,15 @@ class UserManager:
                 "Typed role revocation requires Weaviate 1.30.0 or later.",
                 exit_code=ExitCode.USAGE,
             )
-        try:
-            if user_type == "db":
-                self.client.users.db.revoke_roles(
-                    user_id=user_name, role_names=list(role_name)
-                )
-            elif user_type == "oidc":
-                self.client.users.oidc.revoke_roles(
-                    user_id=user_name, role_names=list(role_name)
-                )
-        except Exception as e:
-            raise Exception(
-                f"Error revoking {user_type} role '{role_name}' from user '{user_name}': {e}"
-            ) from e
+        if user_type == "db":
+            self.client.users.db.revoke_roles(
+                user_id=user_name, role_names=list(role_name)
+            )
+        elif user_type == "oidc":
+            self.client.users.oidc.revoke_roles(
+                user_id=user_name, role_names=list(role_name)
+            )
         return {
             "status": "success",
             "message": f"Role(s) {list(role_name)} revoked from {user_type} user '{user_name}' successfully.",
         }
-
-    def print_user(self, user: str, json_output: bool = False) -> None:
-        """Print user roles in a human readable format."""
-        if json_output:
-            click.echo(json.dumps({"user_id": user}, indent=2))
-            return
-        click.echo(f"User: {user}")
-
-    def print_own_user(self, user: OwnUser, json_output: bool = False) -> None:
-        """Print current user roles and groups in a human readable format."""
-        data = own_user_to_dict(user)
-        if json_output:
-            click.echo(json.dumps(data, indent=2))
-            return
-        click.echo(f"User: {user.user_id}")
-        if "user_expires_at" in data:
-            click.echo(f"Expires At: {data['user_expires_at']}")
-        click.echo("Roles:")
-        if len(user.roles) == 0:
-            click.echo(" - No roles assigned")
-        else:
-            for role in user.roles.keys():
-                click.echo(f" - Role: {role}")
-        if data["groups"]:
-            click.echo("Groups:")
-            for group in data["groups"]:
-                click.echo(f" - Group: {group}")
-
-    def print_db_user(self, user: UserDB, json_output: bool = False) -> None:
-        """Print DB user details including lifecycle audit metadata."""
-        data = db_user_to_dict(user)
-        if json_output:
-            click.echo(json.dumps(data, indent=2))
-            return
-        click.echo(f"User: {user.user_id}")
-        click.echo(f"Active: {'Yes' if user.active else 'No'}")
-        click.echo(f"Type: {user.user_type.name}")
-        if "api_key_first_letters" in data:
-            click.echo(f"API Key Prefix: {data['api_key_first_letters']}")
-        if "created_at" in data:
-            click.echo(f"Created At: {data['created_at']}")
-        if "last_used_time" in data:
-            click.echo(f"Last Used: {data['last_used_time']}")
-        if "user_expires_at" in data:
-            click.echo(f"Expires At: {data['user_expires_at']}")
-        click.echo("Roles:")
-        if len(user.role_names) == 0:
-            click.echo(" - No roles assigned")
-        else:
-            for role in user.role_names:
-                click.echo(f" - Role: {role}")
