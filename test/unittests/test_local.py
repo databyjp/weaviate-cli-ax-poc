@@ -73,11 +73,6 @@ def _container_inspect_entry(
     }
 
 
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
-
-
 @pytest.fixture(autouse=True)
 def isolate_docker_context(monkeypatch):
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)
@@ -96,6 +91,51 @@ def _local_socket(runner, *, empty_storage=True):
         return runner(["docker", *args[3:]], stdin_text)
 
     return pinned
+
+
+class DockerHandshake:
+    def __init__(
+        self,
+        handler,
+        *,
+        docker_version="29.5.2",
+        compose_version: str | None = "Docker Compose version 5.6.0",
+    ):
+        self.handler = handler
+        self.docker_version = docker_version
+        self.compose_version = compose_version
+        self.calls: list[tuple[list[str], str | None]] = []
+
+    def __call__(self, args: Sequence[str], stdin_text: str | None) -> CommandResult:
+        cmd = list(args)
+        self.calls.append((cmd, stdin_text))
+        if cmd == ["docker", "info", "--format", "{{.ServerVersion}}"]:
+            return CommandResult(0, self.docker_version, "")
+        if self.compose_version is not None and cmd == ["docker", "compose", "version"]:
+            return CommandResult(0, self.compose_version, "")
+        result = self.handler(cmd, stdin_text)
+        if result is None:
+            raise AssertionError(f"Unexpected docker call: {cmd}")
+        return result
+
+
+def make_local_manager(
+    runner,
+    *,
+    port_checker=lambda _: False,
+    http_ready_checker=lambda _: 200,
+    mcp_probe=lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True},
+    sleep_fn=lambda _: None,
+    **overrides,
+) -> LocalManager:
+    return LocalManager(
+        runner=runner,
+        port_checker=port_checker,
+        http_ready_checker=http_ready_checker,
+        mcp_probe=mcp_probe,
+        sleep_fn=sleep_fn,
+        **overrides,
+    )
 
 
 @pytest.mark.parametrize("source", ["active-context", "DOCKER_CONTEXT", "DOCKER_HOST"])
@@ -152,18 +192,11 @@ def test_template_and_default_compose_yaml_contents():
 
 
 def test_local_start_fresh_default_pulls_missing_images_and_waits():
-    calls: list[tuple[list[str], str | None]] = []
     progress: list[str] = []
     created = False
 
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
+    def handle(cmd, stdin_text):
         nonlocal created
-        cmd = list(args)
-        calls.append((cmd, stdin_text))
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "Docker Compose version 5.6.0\n", "")
         if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
             if any(a.startswith("publish=") for a in cmd):
                 return CommandResult(0, "", "")
@@ -199,16 +232,13 @@ def test_local_start_fresh_default_pulls_missing_images_and_waits():
                 ),
             ]
             return CommandResult(0, json.dumps(entries), "")
-        raise AssertionError(f"Unexpected docker call: {cmd}")
 
     ready_attempts = iter([None, 503, 200, 200])
-    manager = LocalManager(
-        runner=_local_socket(runner),
-        port_checker=lambda _: False,
+    runner = DockerHandshake(handle)
+    manager = make_local_manager(
+        _local_socket(runner),
         http_ready_checker=lambda _: next(ready_attempts),
-        mcp_probe=lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True},
         progress_callback=progress.append,
-        sleep_fn=lambda _: None,
     )
     result = manager.start(vectorizer="transformers")
 
@@ -223,20 +253,15 @@ def test_local_start_fresh_default_pulls_missing_images_and_waits():
     assert len(result["services"]) == 2
     assert any("Pulling" in msg and TRANSFORMERS_IMAGE in msg for msg in progress)
     # Weaviate was cached so only transformers should have been pulled
-    pull_cmds = [c for c, _ in calls if c[:2] == ["docker", "pull"]]
+    pull_cmds = [c for c, _ in runner.calls if c[:2] == ["docker", "pull"]]
     assert pull_cmds == [["docker", "pull", TRANSFORMERS_IMAGE]]
 
 
 def test_local_start_vectorizer_none_skips_sidecar():
     created = False
 
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
+    def handle(cmd, stdin_text):
         nonlocal created
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "v5\n", "")
         if cmd[:2] == ["docker", "ps"]:
             if any(a.startswith("publish=") for a in cmd):
                 return CommandResult(0, "", "")
@@ -261,14 +286,9 @@ def test_local_start_vectorizer_none_skips_sidecar():
                 )
             ]
             return CommandResult(0, json.dumps(entries), "")
-        raise AssertionError(f"Unexpected docker call: {cmd}")
 
-    manager = LocalManager(
-        runner=_local_socket(runner),
-        port_checker=lambda _: False,
-        http_ready_checker=lambda _: 200,
-        mcp_probe=lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True},
-        sleep_fn=lambda _: None,
+    manager = make_local_manager(
+        _local_socket(DockerHandshake(handle)),
     )
     result = manager.start(vectorizer="none")
     assert result["vectorizer"] == "none"
@@ -279,13 +299,8 @@ def test_local_start_idempotent_when_already_running_and_restarts_when_stopped()
     running_flag = True
     docker_start_called = False
 
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
+    def handle(cmd, stdin_text):
         nonlocal running_flag, docker_start_called
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "v5\n", "")
         if cmd[:2] == ["docker", "ps"]:
             if any(a.startswith("publish=") for a in cmd):
                 return CommandResult(0, "", "")
@@ -312,14 +327,9 @@ def test_local_start_idempotent_when_already_running_and_restarts_when_stopped()
             docker_start_called = True
             running_flag = True
             return CommandResult(0, "weaviate-cli-local-weaviate-1\n", "")
-        raise AssertionError(f"Unexpected docker call: {cmd}")
 
-    manager = LocalManager(
-        runner=_local_socket(runner),
-        port_checker=lambda _: False,
-        http_ready_checker=lambda _: 200,
-        mcp_probe=lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True},
-        sleep_fn=lambda _: None,
+    manager = make_local_manager(
+        _local_socket(DockerHandshake(handle)),
     )
 
     res_running = manager.start(vectorizer="none")
@@ -335,13 +345,11 @@ def test_local_start_idempotent_when_already_running_and_restarts_when_stopped()
 def test_degraded_default_start_only_restarts_stopped_vectorizer():
     sidecar_running = False
 
-    def runner(args, stdin_text):
+    def handle(cmd, stdin_text):
         nonlocal sidecar_running
-        if args[1] in ("info", "compose"):
-            return CommandResult(0, "ok", "")
-        if args[1] == "ps":
+        if cmd[1] == "ps":
             return CommandResult(0, "c1\nc2", "")
-        if args[1] == "inspect":
+        if cmd[1] == "inspect":
             entries = [
                 _container_inspect_entry(
                     name="db",
@@ -358,7 +366,7 @@ def test_degraded_default_start_only_restarts_stopped_vectorizer():
                 ),
             ]
             return CommandResult(0, json.dumps(entries), "")
-        assert list(args) == [
+        assert cmd == [
             "docker",
             "start",
             hashlib.sha256(b"vectorizer").hexdigest(),
@@ -366,10 +374,9 @@ def test_degraded_default_start_only_restarts_stopped_vectorizer():
         sidecar_running = True
         return CommandResult(0, "vectorizer", "")
 
-    manager = LocalManager(
-        runner=_local_socket(runner),
+    manager = make_local_manager(
+        _local_socket(DockerHandshake(handle)),
         port_checker=lambda _: True,
-        http_ready_checker=lambda _: 200,
         mcp_probe=lambda *_: {},
     )
     result = manager.start()
@@ -380,12 +387,7 @@ def test_local_start_detects_config_mismatch_across_modes_and_vectorizers(tmp_pa
     compose_path = tmp_path / "docker-compose.yml"
     compose_path.write_text("services: {}\n", encoding="utf-8")
 
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "v5\n", "")
+    def handle(cmd, stdin_text):
         if cmd[:2] == ["docker", "ps"]:
             return CommandResult(0, "c1\n", "")
         if cmd[:2] == ["docker", "inspect"]:
@@ -403,9 +405,8 @@ def test_local_start_detects_config_mismatch_across_modes_and_vectorizers(tmp_pa
                 ),
                 "",
             )
-        raise AssertionError(f"Unexpected docker call: {cmd}")
 
-    manager = LocalManager(runner=_local_socket(runner), port_checker=lambda _: False)
+    manager = make_local_manager(_local_socket(DockerHandshake(handle)))
 
     with pytest.raises(CLIError) as vec_err:
         manager.start(vectorizer="none")
@@ -429,13 +430,8 @@ def test_local_start_custom_compose_discovers_custom_ports(tmp_path):
     overlay: dict[str, Any] = {}
     removals = []
 
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
+    def handle(cmd, stdin_text):
         nonlocal created, overlay
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "v5\n", "")
         if cmd[:2] == ["docker", "ps"]:
             return CommandResult(0, "c1\n" if created else "", "")
         if cmd[-3:] == ["config", "--format", "json"]:
@@ -510,22 +506,19 @@ def test_local_start_custom_compose_discovers_custom_ports(tmp_path):
         if "rm" in cmd:
             removals.append(cmd)
             return CommandResult(0, "", "")
-        raise AssertionError(f"Unexpected docker call: {cmd}")
 
     def ready_check(url: str) -> int:
         checked_urls.append(url)
         return 200
 
-    manager = LocalManager(
-        runner=_local_socket(runner, empty_storage=False),
-        port_checker=lambda _: False,
+    manager = make_local_manager(
+        _local_socket(DockerHandshake(handle), empty_storage=False),
         http_ready_checker=ready_check,
         mcp_probe=lambda url, _: {
             "endpoint": f"{url}/v1/mcp",
             "available": True,
             "auth_required": True,
         },
-        sleep_fn=lambda _: None,
     )
     res = manager.start(compose_file=str(compose_path))
     assert res["mode"] == "compose"
@@ -539,20 +532,14 @@ def test_local_start_custom_compose_discovers_custom_ports(tmp_path):
 
 
 def test_local_start_fails_fast_on_unmanaged_port_conflict_without_touching_it():
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "v5\n", "")
+    def handle(cmd, stdin_text):
         if cmd[:2] == ["docker", "ps"]:
             if "publish=8080" in cmd:
                 return CommandResult(0, "sandpit-weaviate-1\tsandpit\n", "")
             return CommandResult(0, "", "")
-        raise AssertionError(f"Should not run further docker commands: {cmd}")
 
-    manager = LocalManager(
-        runner=_local_socket(runner), port_checker=lambda p: p == 8080
+    manager = make_local_manager(
+        _local_socket(DockerHandshake(handle)), port_checker=lambda p: p == 8080
     )
     with pytest.raises(CLIError) as exc:
         manager.start()
@@ -596,13 +583,8 @@ def test_local_start_attaches_logs_on_timeout():
         now += 5.0
         return now
 
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
+    def handle(cmd, stdin_text):
         nonlocal created
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(0, "v5\n", "")
         if cmd[:2] == ["docker", "ps"]:
             if any(a.startswith("publish=") for a in cmd):
                 return CommandResult(0, "", "")
@@ -631,14 +613,11 @@ def test_local_start_attaches_logs_on_timeout():
             )
         if cmd[:2] == ["docker", "logs"]:
             return CommandResult(0, "", "booting weaviate...")
-        raise AssertionError(cmd)
 
-    manager = LocalManager(
-        runner=_local_socket(runner),
-        port_checker=lambda _: False,
+    manager = make_local_manager(
+        _local_socket(DockerHandshake(handle)),
         http_ready_checker=lambda _: None,
         ready_timeout=10.0,
-        sleep_fn=lambda _: None,
         monotonic_fn=fake_monotonic,
     )
     with pytest.raises(CLIError) as exc:
@@ -649,17 +628,15 @@ def test_local_start_attaches_logs_on_timeout():
 
 
 def test_local_status_warns_about_unmanaged_container_without_touching_it():
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
+    def handle(cmd, stdin_text):
         if cmd[:2] == ["docker", "ps"]:
             if "publish=8080" in cmd:
                 return CommandResult(0, "sandpit-weaviate-1\tsandpit\n", "")
             return CommandResult(0, "", "")
-        raise AssertionError(cmd)
 
-    manager = LocalManager(runner=runner, port_checker=lambda _: True)
+    manager = make_local_manager(
+        DockerHandshake(handle, compose_version=None), port_checker=lambda _: True
+    )
     res = manager.status()
     assert res["state"] == "not_created"
     assert res["services"] == []
@@ -674,7 +651,10 @@ def test_local_stop_logs_and_destroy_only_target_managed_project():
         if cmd[:2] == ["docker", "info"]:
             return CommandResult(0, "29.5.2\n", "")
         if cmd[:2] == ["docker", "ps"]:
-            assert f"label={COMPOSE_PROJECT_LABEL}={LOCAL_PROJECT_NAME}" in cmd
+            assert cmd[3:5] == [
+                "--filter",
+                "label=com.docker.compose.project=weaviate-cli-local",
+            ]
             return CommandResult(0, "c1\n", "")
         if cmd[:2] == ["docker", "inspect"]:
             return CommandResult(
@@ -701,11 +681,17 @@ def test_local_stop_logs_and_destroy_only_target_managed_project():
         if cmd[:2] == ["docker", "logs"]:
             return CommandResult(0, "ready\n", "")
         if cmd[:3] == ["docker", "network", "ls"]:
-            assert f"label={COMPOSE_PROJECT_LABEL}={LOCAL_PROJECT_NAME}" in cmd
+            assert cmd[3:5] == [
+                "--filter",
+                "label=com.docker.compose.project=weaviate-cli-local",
+            ]
             assert "--no-trunc" in cmd and cmd[-1] == "{{.ID}}"
             return CommandResult(0, "e" * 64, "")
         if cmd[:3] == ["docker", "volume", "ls"]:
-            assert f"label={COMPOSE_PROJECT_LABEL}={LOCAL_PROJECT_NAME}" in cmd
+            assert cmd[3:5] == [
+                "--filter",
+                "label=com.docker.compose.project=weaviate-cli-local",
+            ]
             return CommandResult(0, "weaviate-cli-local_weaviate_data\n", "")
         if cmd[1:3] in (["network", "inspect"], ["volume", "inspect"]):
             entry = {
@@ -784,10 +770,11 @@ def test_destroy_reports_discovery_and_cleanup_failures(failure, message):
                 ),
                 "",
             )
-        assert (
-            args[2] == "ls"
-            and f"label={COMPOSE_PROJECT_LABEL}={LOCAL_PROJECT_NAME}" in args
-        )
+        assert args[2:5] == [
+            "ls",
+            "--filter",
+            "label=com.docker.compose.project=weaviate-cli-local",
+        ]
         return CommandResult(0, "e" * 64 if args[1] == "network" else "", "")
 
     with pytest.raises(CLIError, match=message) as err:
@@ -814,6 +801,10 @@ def test_unmarked_project_resource_blocks_all_mutation(action, unmarked, tmp_pat
         if args[1] == "info" or args[1:] == ["compose", "version"]:
             return CommandResult(0, "ok", "")
         if args[1] == "ps":
+            assert args[3:5] == [
+                "--filter",
+                "label=com.docker.compose.project=weaviate-cli-local",
+            ]
             return CommandResult(0, "c1\nc2", "")
         if args[1] == "inspect":
             entries = [
@@ -828,7 +819,10 @@ def test_unmarked_project_resource_blocks_all_mutation(action, unmarked, tmp_pat
         if args[1] in ("network", "volume"):
             kind = args[1]
             if args[2] == "ls":
-                assert f"label={COMPOSE_PROJECT_LABEL}={LOCAL_PROJECT_NAME}" in args
+                assert args[3:5] == [
+                    "--filter",
+                    "label=com.docker.compose.project=weaviate-cli-local",
+                ]
                 return CommandResult(0, "a" * 64 if kind == "network" else kind, "")
             if args[2] == "inspect":
                 labels = (
@@ -953,10 +947,7 @@ def test_redact_env_masks_secrets_but_preserves_toggles_and_users():
 
 
 def test_local_status_extracts_config_summary_and_optional_redacted_env():
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
+    def handle(cmd, stdin_text):
         if cmd[:2] == ["docker", "ps"]:
             return CommandResult(0, "c1\n", "")
         if cmd[:2] == ["docker", "inspect"]:
@@ -990,12 +981,9 @@ def test_local_status_extracts_config_summary_and_optional_redacted_env():
                 ),
                 "",
             )
-        raise AssertionError(cmd)
 
-    manager = LocalManager(
-        runner=runner,
-        http_ready_checker=lambda _: 200,
-        mcp_probe=lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True},
+    manager = make_local_manager(
+        DockerHandshake(handle, compose_version=None),
     )
 
     res_default = manager.status()

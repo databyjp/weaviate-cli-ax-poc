@@ -1,5 +1,4 @@
 from dataclasses import dataclass, replace
-from unittest.mock import Mock
 
 import pytest
 
@@ -32,11 +31,6 @@ class Node:
     stats: Stats | None
     status: str
     version: str
-
-
-@pytest.fixture
-def mock_client():
-    return Mock()
 
 
 @pytest.fixture

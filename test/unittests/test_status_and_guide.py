@@ -19,11 +19,6 @@ from weaviate_cli.main import main
 from weaviate_cli.managers.status_manager import StatusManager, probe_mcp_endpoint
 
 
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
-
-
 def _mock_client(
     *,
     live: bool = True,
@@ -226,6 +221,17 @@ def test_probe_mcp_endpoint_inspects_tools_list_and_write_enabled():
     assert res_ro["tools"] == ["weaviate-query-hybrid"]
 
 
+def test_guide_mcp_documents_tools_proxy_and_raw(cli_runner, isolated_env):
+    with isolated_env():
+        result = cli_runner.invoke(main, ["guide", "mcp"])
+    assert result.exit_code == 0, result.stderr
+    assert "weaviate-collections-get-config" in result.stdout
+    assert "weaviate-cli mcp config" in result.stdout
+    assert "mcp-proxy" in result.stdout
+    assert "which mcp-proxy" in result.stdout
+    assert "--raw" in result.stdout
+
+
 def test_status_cli_json_and_text_modes(cli_runner: CliRunner):
     client = _mock_client(collections={})
     forbidden = InsufficientPermissionsError(
@@ -369,3 +375,29 @@ def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
         "dry_run",
         "validate",
     } <= create_opts
+
+
+def test_guide_schema_forces_envelope_in_text_mode(cli_runner):
+    result = cli_runner.invoke(main, ["--no-json", "guide", "--schema", "collection"])
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["metadata"]["command"] == "guide"
+    assert envelope["data"]["topic"] == "collection"
+
+
+def test_guide_role_does_not_repeat_full_permission_help(cli_runner):
+    result = cli_runner.invoke(main, ["guide", "role"])
+    assert result.exit_code == 0
+    assert result.stdout.count("Available Permissions:") == 1
+
+
+def test_collection_count_discovery_points_to_cluster_stats(cli_runner):
+    help_result = cli_runner.invoke(main, ["collection", "count", "--help"])
+    schema = cli_runner.invoke(main, ["guide", "--schema", "collection"])
+    assert help_result.exit_code == schema.exit_code == 0
+    summary = json.loads(schema.stdout)["data"]["schema"]["subcommands"]["count"][
+        "summary"
+    ]
+    for text in (" ".join(help_result.stdout.split()), summary):
+        assert "expensive" in text
+        assert "weaviate-cli node list --collections" in text

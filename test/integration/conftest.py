@@ -1,8 +1,26 @@
+from collections.abc import Iterator
 from contextlib import ExitStack
 
 import pytest
+import weaviate
 
 from test.temporary_collections import temporary_collection
+from weaviate_cli.managers.collection_manager import CollectionManager
+from weaviate_cli.managers.config_manager import ConfigManager
+
+
+@pytest.fixture
+def client() -> Iterator[weaviate.WeaviateClient]:
+    client = ConfigManager().get_client()
+    try:
+        yield client
+    finally:
+        client.close()
+
+
+@pytest.fixture
+def collection_manager(client: weaviate.WeaviateClient) -> CollectionManager:
+    return CollectionManager(client)
 
 
 @pytest.fixture

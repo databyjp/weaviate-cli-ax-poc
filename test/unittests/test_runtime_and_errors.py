@@ -30,7 +30,7 @@ from weaviate_cli.runtime import (
 
 
 @pytest.mark.parametrize("leaf_json", [True, False])
-def test_frame_resolves_output_mode_before_dispatch(leaf_json):
+def test_frame_resolves_output_mode_before_dispatch(cli_runner, leaf_json):
     @click.group(cls=AXGroup)
     @click.option("--json/--no-json", "json_output")
     @click.pass_context
@@ -45,7 +45,8 @@ def test_frame_resolves_output_mode_before_dispatch(leaf_json):
     root_flag, leaf_flag = (
         ("--no-json", "--json") if leaf_json else ("--json", "--no-json")
     )
-    result = CliRunner().invoke(group, [root_flag, "leaf", leaf_flag])
+    result = cli_runner.invoke(group, [root_flag, "leaf", leaf_flag])
+    assert result.stderr == ""
     assert result.exit_code == 0, result.exception
     if leaf_json:
         assert json.loads(result.stdout)["data"] == "json"
@@ -249,9 +250,6 @@ def test_emit_error_text_mode_writes_strictly_to_stderr(capsys):
 
 
 def test_classify_missing_module_422_and_not_implemented_501():
-    import httpx
-    from weaviate.exceptions import UnexpectedStatusCodeError
-
     resp_422 = httpx.Response(
         422,
         json={

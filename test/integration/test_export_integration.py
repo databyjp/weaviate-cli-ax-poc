@@ -1,23 +1,20 @@
 import asyncio
+import json
+import uuid
 
-import click
 import pytest
 import weaviate
+from click.testing import CliRunner
 
+from weaviate_cli.errors import CLIError
+from weaviate_cli.main import main
 from weaviate_cli.managers.collection_manager import CollectionManager
 from weaviate_cli.managers.config_manager import ConfigManager
 from weaviate_cli.managers.export_manager import ExportManager, wait_for_export
 
 
-@pytest.fixture
-def client() -> weaviate.WeaviateClient:
-    config = ConfigManager()
-    return config.get_client()
-
-
-@pytest.fixture
-def collection_manager(client: weaviate.WeaviateClient) -> CollectionManager:
-    return CollectionManager(client)
+def _export_id(purpose: str) -> str:
+    return f"integration-{purpose}-{uuid.uuid4().hex}"
 
 
 @pytest.fixture
@@ -46,34 +43,44 @@ def _wait_for_s3_export(export_id: str) -> dict:
 
 def test_create_export_and_get_status(export_manager: ExportManager, export_collection):
     """Test creating an export and getting its status."""
+    export_id = _export_id("create")
     created = export_manager.create_export(
-        export_id="integration-test-export",
+        export_id=export_id,
         backend="s3",
         file_format="parquet",
         include=[export_collection],
     )
 
-    assert created["export_id"] == "integration-test-export"
+    assert created["export_id"] == export_id
     data = _wait_for_s3_export(created["export_id"])
 
-    assert data["export_id"] == "integration-test-export"
+    assert data["export_id"] == export_id
     assert data["status"] == "SUCCESS"
     assert export_collection in data["collections"]
     assert "shard_status" in data
 
 
-def test_create_export_json_output(export_manager: ExportManager, export_collection):
-    """Test creating an export with JSON output."""
-    data = export_manager.create_export(
-        export_id="integration-json-export",
-        include=[export_collection],
-        backend="s3",
-        file_format="parquet",
+def test_create_export_json_output(export_collection):
+    export_id = _export_id("json")
+    result = CliRunner(mix_stderr=False).invoke(
+        main,
+        [
+            "--json",
+            "export",
+            "create",
+            export_id,
+            "--backend",
+            "s3",
+            "--include",
+            export_collection,
+        ],
     )
-    data = _wait_for_s3_export(data["export_id"])
-
-    assert data["status"] == "SUCCESS"
-    assert data["export_id"] == "integration-json-export"
+    assert result.exit_code == 0, (result.stderr, result.exception)
+    envelope = json.loads(result.stdout)
+    assert envelope["error"] is None
+    assert envelope["metadata"]["command"] == "export create"
+    assert envelope["data"]["export_id"] == export_id
+    assert _wait_for_s3_export(export_id)["status"] == "SUCCESS"
 
 
 def test_create_export_with_exclude(
@@ -90,7 +97,7 @@ def test_create_export_with_exclude(
         [{"title": f"Excluded {i}"} for i in range(10)]
     )
     data = export_manager.create_export(
-        export_id="integration-exclude-export",
+        export_id=_export_id("exclude"),
         backend="s3",
         file_format="parquet",
         exclude=[second_collection],
@@ -103,9 +110,10 @@ def test_create_export_with_exclude(
 
 def test_cancel_export(export_manager: ExportManager, export_collection):
     """Test canceling an export."""
+    export_id = _export_id("cancel")
     # Create export without waiting
     export_manager.create_export(
-        export_id="integration-cancel-export",
+        export_id=export_id,
         backend="s3",
         include=[export_collection],
         file_format="parquet",
@@ -116,9 +124,9 @@ def test_cancel_export(export_manager: ExportManager, export_collection):
     # anything else is a real failure.
     try:
         export_manager.cancel_export(
-            export_id="integration-cancel-export",
+            export_id=export_id,
             backend="s3",
         )
-    except click.ClickException as e:
+    except CLIError as e:
+        assert e.code == "EXPORT_CANCEL_FAILED"
         assert "could not be canceled" in str(e)
-        return

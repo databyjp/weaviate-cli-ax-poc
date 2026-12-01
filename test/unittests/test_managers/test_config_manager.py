@@ -1,11 +1,18 @@
 import json
-from unittest.mock import MagicMock, mock_open, patch
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 import pytest
 import weaviate
 
 from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.config_manager import ConfigManager
+
+
+def _write_profile(tmp_path: Path, data: dict) -> Path:
+    path = tmp_path / "profile.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return path
 
 
 @pytest.mark.parametrize(
@@ -74,25 +81,19 @@ def test_remote_plaintext_rejected_on_either_transport(tmp_path, rest, grpc):
     assert "private" not in str(exc.value)
 
 
-def test_init_with_config_file():
+def test_init_with_config_file(tmp_path):
     config_data = {"host": "localhost", "http_port": "8080", "grpc_port": "50051"}
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        config = ConfigManager(config_file="test_config.json")
-        assert config.config == config_data
+    profile = _write_profile(tmp_path, config_data)
+    config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+    assert config.config == config_data
 
 
-def test_create_default_config():
-    with patch("pathlib.Path.exists") as mock_exists:
-        mock_exists.return_value = False
-        config = ConfigManager()
-        assert config.config["host"] == "localhost"
-        assert config.config["http_port"] == "8080"
-        assert config.config["grpc_port"] == "50051"
+def test_create_default_config(tmp_path):
+    config = ConfigManager(env={"HOME": str(tmp_path)})
+    assert config.config["host"] == "localhost"
+    assert config.config["http_port"] == "8080"
+    assert config.config["grpc_port"] == "50051"
 
 
 @pytest.mark.parametrize("async_client", [False, True])
@@ -126,7 +127,7 @@ def test_sdk_rejects_path_prefix_but_mcp_preserves_it(tmp_path, async_client):
     connect.assert_not_called()
 
 
-def test_init_with_user():
+def test_init_with_user(tmp_path):
     config_data = {
         "host": "localhost",
         "http_port": "8080",
@@ -134,17 +135,15 @@ def test_init_with_user():
         "auth": {"type": "user", "admin": "admin-key", "jose": "jose-key"},
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        config = ConfigManager(config_file="test_config.json", user="jose")
-        assert config.user == "jose"
-        assert config.config == config_data
+    profile = _write_profile(tmp_path, config_data)
+    config = ConfigManager(
+        config_file=str(profile), env={"HOME": str(tmp_path)}, user="jose"
+    )
+    assert config.user == "jose"
+    assert config.config == config_data
 
 
-def test_get_client_with_user_auth():
+def test_get_client_with_user_auth(tmp_path):
     config_data = {
         "host": "localhost",
         "http_port": "8080",
@@ -152,22 +151,20 @@ def test_get_client_with_user_auth():
         "auth": {"type": "user", "admin": "admin-key", "jose": "jose-key"},
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_local") as mock_connect:
-            config = ConfigManager(config_file="test_config.json", user="jose")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_local") as mock_connect:
+        config = ConfigManager(
+            config_file=str(profile), env={"HOME": str(tmp_path)}, user="jose"
+        )
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert isinstance(call_kwargs["auth_credentials"], weaviate.auth.AuthApiKey)
-            assert call_kwargs["auth_credentials"].api_key == "jose-key"
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert isinstance(call_kwargs["auth_credentials"], weaviate.auth.AuthApiKey)
+        assert call_kwargs["auth_credentials"].api_key == "jose-key"
 
 
-def test_get_client_with_invalid_user():
+def test_get_client_with_invalid_user(tmp_path):
     config_data = {
         "host": "localhost",
         "http_port": "8080",
@@ -175,18 +172,16 @@ def test_get_client_with_invalid_user():
         "auth": {"type": "user", "admin": "admin-key"},
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        config = ConfigManager(config_file="test_config.json", user="jose")
-        with pytest.raises(Exception) as exc_info:
-            config.get_client()
-        assert str(exc_info.value) == "User 'jose' not found in config file"
+    profile = _write_profile(tmp_path, config_data)
+    config = ConfigManager(
+        config_file=str(profile), env={"HOME": str(tmp_path)}, user="jose"
+    )
+    with pytest.raises(Exception) as exc_info:
+        config.get_client()
+    assert str(exc_info.value) == "User 'jose' not found in config file"
 
 
-def test_get_client_missing_user():
+def test_get_client_missing_user(tmp_path):
     config_data = {
         "host": "localhost",
         "http_port": "8080",
@@ -194,18 +189,14 @@ def test_get_client_missing_user():
         "auth": {"type": "user", "admin": "admin-key"},
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        config = ConfigManager(config_file="test_config.json")
-        with pytest.raises(Exception) as exc_info:
-            config.get_client()
-        assert str(exc_info.value) == "User must be specified when auth type is 'user'"
+    profile = _write_profile(tmp_path, config_data)
+    config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+    with pytest.raises(Exception) as exc_info:
+        config.get_client()
+    assert str(exc_info.value) == "User must be specified when auth type is 'user'"
 
 
-def test_get_client_with_api_key_auth():
+def test_get_client_with_api_key_auth(tmp_path):
     config_data = {
         "host": "localhost",
         "http_port": "8080",
@@ -213,22 +204,18 @@ def test_get_client_with_api_key_auth():
         "auth": {"type": "api_key", "api_key": "test-key"},
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_local") as mock_connect:
-            config = ConfigManager(config_file="test_config.json")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_local") as mock_connect:
+        config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert isinstance(call_kwargs["auth_credentials"], weaviate.auth.AuthApiKey)
-            assert call_kwargs["auth_credentials"].api_key == "test-key"
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert isinstance(call_kwargs["auth_credentials"], weaviate.auth.AuthApiKey)
+        assert call_kwargs["auth_credentials"].api_key == "test-key"
 
 
-def test_get_client_with_ip_address():
+def test_get_client_with_ip_address(tmp_path):
     config_data = {
         "host": "127.0.0.1",
         "grpc_host": "127.0.0.1",
@@ -236,26 +223,22 @@ def test_get_client_with_ip_address():
         "grpc_port": 50051,
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_custom") as mock_connect:
-            config = ConfigManager(config_file="test_config.json")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_custom") as mock_connect:
+        config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert call_kwargs["http_host"] == "127.0.0.1"
-            assert call_kwargs["grpc_host"] == "127.0.0.1"
-            assert call_kwargs["http_port"] == 8080
-            assert call_kwargs["grpc_port"] == 50051
-            assert call_kwargs["http_secure"] is False
-            assert call_kwargs["grpc_secure"] is False
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert call_kwargs["http_host"] == "127.0.0.1"
+        assert call_kwargs["grpc_host"] == "127.0.0.1"
+        assert call_kwargs["http_port"] == 8080
+        assert call_kwargs["grpc_port"] == 50051
+        assert call_kwargs["http_secure"] is False
+        assert call_kwargs["grpc_secure"] is False
 
 
-def test_get_client_with_ip_address_and_secure_ports():
+def test_get_client_with_ip_address_and_secure_ports(tmp_path):
     config_data = {
         "host": "127.0.0.1",
         "grpc_host": "127.0.0.1",
@@ -263,26 +246,22 @@ def test_get_client_with_ip_address_and_secure_ports():
         "grpc_port": 443,
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_custom") as mock_connect:
-            config = ConfigManager(config_file="test_config.json")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_custom") as mock_connect:
+        config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert call_kwargs["http_host"] == "127.0.0.1"
-            assert call_kwargs["grpc_host"] == "127.0.0.1"
-            assert call_kwargs["http_port"] == 443
-            assert call_kwargs["grpc_port"] == 443
-            assert call_kwargs["http_secure"] is True
-            assert call_kwargs["grpc_secure"] is True
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert call_kwargs["http_host"] == "127.0.0.1"
+        assert call_kwargs["grpc_host"] == "127.0.0.1"
+        assert call_kwargs["http_port"] == 443
+        assert call_kwargs["grpc_port"] == 443
+        assert call_kwargs["http_secure"] is True
+        assert call_kwargs["grpc_secure"] is True
 
 
-def test_get_client_with_ip_address_with_https():
+def test_get_client_with_ip_address_with_https(tmp_path):
     config_data = {
         "host": "https://85.10.20.30",
         "grpc_host": "https://85.10.20.31",
@@ -290,51 +269,43 @@ def test_get_client_with_ip_address_with_https():
         "grpc_port": 443,
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_custom") as mock_connect:
-            config = ConfigManager(config_file="test_config.json")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_custom") as mock_connect:
+        config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert call_kwargs["http_host"] == "85.10.20.30"
-            assert call_kwargs["grpc_host"] == "85.10.20.31"
-            assert call_kwargs["http_port"] == 443
-            assert call_kwargs["grpc_port"] == 443
-            assert call_kwargs["http_secure"] is True
-            assert call_kwargs["grpc_secure"] is True
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert call_kwargs["http_host"] == "85.10.20.30"
+        assert call_kwargs["grpc_host"] == "85.10.20.31"
+        assert call_kwargs["http_port"] == 443
+        assert call_kwargs["grpc_port"] == 443
+        assert call_kwargs["http_secure"] is True
+        assert call_kwargs["grpc_secure"] is True
 
 
-def test_get_client_with_host_and_custom():
+def test_get_client_with_host_and_custom(tmp_path):
     config_data = {
         "host": "https://weaviate.google.my-cloud.com",
         "grpc_host": "https://grpc.weaviate.google.my-cloud.com",
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_custom") as mock_connect:
-            config = ConfigManager(config_file="test_config.json")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_custom") as mock_connect:
+        config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert call_kwargs["http_host"] == "weaviate.google.my-cloud.com"
-            assert call_kwargs["grpc_host"] == "grpc.weaviate.google.my-cloud.com"
-            assert call_kwargs["http_port"] == 443
-            assert call_kwargs["grpc_port"] == 443
-            assert call_kwargs["http_secure"] is True
-            assert call_kwargs["grpc_secure"] is True
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert call_kwargs["http_host"] == "weaviate.google.my-cloud.com"
+        assert call_kwargs["grpc_host"] == "grpc.weaviate.google.my-cloud.com"
+        assert call_kwargs["http_port"] == 443
+        assert call_kwargs["grpc_port"] == 443
+        assert call_kwargs["http_secure"] is True
+        assert call_kwargs["grpc_secure"] is True
 
 
-def test_get_client_with_host_and_custom_with_ports():
+def test_get_client_with_host_and_custom_with_ports(tmp_path):
     config_data = {
         "host": "https://weaviate.google.my-cloud.com",
         "grpc_host": "https://grpc.weaviate.google.my-cloud.com",
@@ -342,38 +313,33 @@ def test_get_client_with_host_and_custom_with_ports():
         "grpc_port": 8080,
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile") as mock_isfile,
-    ):
-        mock_isfile.return_value = True
-        with patch("weaviate.connect_to_custom") as mock_connect:
-            config = ConfigManager(config_file="test_config.json")
-            config.get_client()
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_custom") as mock_connect:
+        config = ConfigManager(config_file=str(profile), env={"HOME": str(tmp_path)})
+        config.get_client()
 
-            mock_connect.assert_called_once()
-            call_kwargs = mock_connect.call_args.kwargs
-            assert call_kwargs["http_host"] == "weaviate.google.my-cloud.com"
-            assert call_kwargs["grpc_host"] == "grpc.weaviate.google.my-cloud.com"
-            assert call_kwargs["http_port"] == 8080
-            assert call_kwargs["grpc_port"] == 8080
-            assert call_kwargs["http_secure"] is True  # URL contains https
-            assert call_kwargs["grpc_secure"] is True  # URL contains https
+        mock_connect.assert_called_once()
+        call_kwargs = mock_connect.call_args.kwargs
+        assert call_kwargs["http_host"] == "weaviate.google.my-cloud.com"
+        assert call_kwargs["grpc_host"] == "grpc.weaviate.google.my-cloud.com"
+        assert call_kwargs["http_port"] == 8080
+        assert call_kwargs["grpc_port"] == 8080
+        assert call_kwargs["http_secure"] is True  # URL contains https
+        assert call_kwargs["grpc_secure"] is True
 
 
-def test_env_vars_override_config_file_and_connect_wcd():
+def test_env_vars_override_config_file_and_connect_wcd(tmp_path):
     config_data = {"host": "localhost", "http_port": 8080, "grpc_port": 50051}
     env = {
         "WEAVIATE_URL": "https://demo.c0.us-west3.gcp.weaviate.cloud/",
         "WEAVIATE_API_KEY": "env-secret",
     }
 
-    with (
-        patch("builtins.open", mock_open(read_data=json.dumps(config_data))),
-        patch("os.path.isfile", return_value=True),
-        patch("weaviate.connect_to_weaviate_cloud") as mock_connect,
-    ):
-        config = ConfigManager(config_file="test_config.json", env=env)
+    profile = _write_profile(tmp_path, config_data)
+    with patch("weaviate.connect_to_weaviate_cloud") as mock_connect:
+        config = ConfigManager(
+            config_file=str(profile), env={"HOME": str(tmp_path), **env}
+        )
         assert config.source == "env"
         config.get_client()
 

@@ -6,21 +6,15 @@ import json
 from unittest.mock import patch
 
 import pytest
-from click.testing import CliRunner
 
 from weaviate_cli.main import main
-
-
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 @pytest.mark.parametrize("command", [["config", "show"], ["status"]])
 @pytest.mark.parametrize("source", ["flag", "profile", "env-file"])
 def test_connection_errors_never_print_url_secrets(
-    cli_runner, tmp_path, mode, command, source
+    cli_runner, isolated_env, tmp_path, mode, command, source
 ):
     if source == "flag":
         options = ["--url", "https://name:sentinel@db.test"]
@@ -32,7 +26,7 @@ def test_connection_errors_never_print_url_secrets(
         path = tmp_path / "target.env"
         path.write_text("WEAVIATE_URL=https://db.test#sentinel")
         options = ["--env-file", str(path)]
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+    with isolated_env():
         result = cli_runner.invoke(main, [mode, *options, *command])
     assert result.exit_code == 2
     assert "sentinel" not in result.stdout + result.stderr
@@ -53,10 +47,12 @@ def test_connection_errors_never_print_url_secrets(
         {"grpc_host": "db.test:123", "grpc_port": 456},
     ],
 )
-def test_config_show_rejects_invalid_endpoint(cli_runner, tmp_path, fields):
+def test_config_show_rejects_invalid_endpoint(
+    cli_runner, isolated_env, tmp_path, fields
+):
     profile = tmp_path / "profile.json"
     profile.write_text(json.dumps(fields))
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+    with isolated_env():
         result = cli_runner.invoke(
             main, ["--config-file", str(profile), "config", "show"]
         )
@@ -64,8 +60,10 @@ def test_config_show_rejects_invalid_endpoint(cli_runner, tmp_path, fields):
     assert json.loads(result.stdout)["error"]["code"] == "INVALID_ENDPOINT"
 
 
-def test_config_show_default_localhost_no_network_and_redacted(cli_runner, tmp_path):
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+def test_config_show_default_localhost_no_network_and_redacted(
+    cli_runner, isolated_env
+):
+    with isolated_env():
         result = cli_runner.invoke(main, ["config", "show"])
 
     assert result.exit_code == 0, result.stderr
@@ -84,7 +82,7 @@ def test_config_show_default_localhost_no_network_and_redacted(cli_runner, tmp_p
 
 
 def test_config_show_env_file_redacts_api_key_and_resolves_wcd_grpc(
-    cli_runner, tmp_path
+    cli_runner, isolated_env, tmp_path
 ):
     env_file = tmp_path / ".env.cloud"
     env_file.write_text(
@@ -92,7 +90,7 @@ def test_config_show_env_file_redacts_api_key_and_resolves_wcd_grpc(
         "WEAVIATE_API_KEY=super-secret-wcd-key-999\n",
         encoding="utf-8",
     )
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+    with isolated_env():
         json_res = cli_runner.invoke(
             main, ["--env-file", str(env_file), "config", "show"]
         )
@@ -125,7 +123,7 @@ def test_config_show_env_file_redacts_api_key_and_resolves_wcd_grpc(
 
 
 def test_config_show_config_file_user_auth_lists_users_without_keys(
-    cli_runner, tmp_path
+    cli_runner, isolated_env, tmp_path
 ):
     cfg_file = tmp_path / "rbac.json"
     cfg_file.write_text(
@@ -144,7 +142,7 @@ def test_config_show_config_file_user_auth_lists_users_without_keys(
         ),
         encoding="utf-8",
     )
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+    with isolated_env():
         result = cli_runner.invoke(
             main,
             ["--config-file", str(cfg_file), "--user", "admin", "config", "show"],
@@ -167,7 +165,7 @@ def test_config_show_config_file_user_auth_lists_users_without_keys(
     assert data["header_names"] == ["X-OpenAI-Api-Key"]
 
 
-def test_mcp_override_does_not_export_profile_key(cli_runner, tmp_path):
+def test_mcp_override_does_not_export_profile_key(cli_runner, isolated_env, tmp_path):
     profile = tmp_path / "profile.json"
     profile.write_text(
         json.dumps(
@@ -177,11 +175,7 @@ def test_mcp_override_does_not_export_profile_key(cli_runner, tmp_path):
             }
         )
     )
-    with patch.dict(
-        "os.environ",
-        {"HOME": str(tmp_path), "WEAVIATE_URL": "https://b.test"},
-        clear=True,
-    ):
+    with isolated_env(WEAVIATE_URL="https://b.test"):
         result = cli_runner.invoke(
             main, ["--config-file", str(profile), "mcp", "config", "--include-key"]
         )
@@ -192,8 +186,8 @@ def test_mcp_override_does_not_export_profile_key(cli_runner, tmp_path):
     assert "profile-key" not in result.stdout + result.stderr
 
 
-def test_mcp_config_generic_local_no_auth(cli_runner, tmp_path):
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+def test_mcp_config_generic_local_no_auth(cli_runner, isolated_env):
+    with isolated_env():
         result = cli_runner.invoke(main, ["mcp", "config"])
 
     assert result.exit_code == 0, result.stderr
@@ -240,20 +234,14 @@ def test_mcp_config_generic_local_no_auth(cli_runner, tmp_path):
 )
 def test_mcp_config_client_formats_use_env_placeholder_by_default(
     cli_runner,
-    tmp_path,
+    isolated_env,
     client_name: str,
     expected_root_key: str,
     expected_auth_header: str,
     expected_file: str,
 ):
-    with patch.dict(
-        "os.environ",
-        {
-            "HOME": str(tmp_path),
-            "WEAVIATE_URL": "https://demo.weaviate.cloud",
-            "WEAVIATE_API_KEY": "my-secret-api-key",
-        },
-        clear=True,
+    with isolated_env(
+        WEAVIATE_URL="https://demo.weaviate.cloud", WEAVIATE_API_KEY="my-secret-api-key"
     ):
         result = cli_runner.invoke(
             main,
@@ -281,15 +269,11 @@ def test_mcp_config_client_formats_use_env_placeholder_by_default(
         assert "my-secret-api-key" not in data["cli_command"]
 
 
-def test_mcp_config_include_key_embeds_key_and_warns_to_stderr(cli_runner, tmp_path):
-    with patch.dict(
-        "os.environ",
-        {
-            "HOME": str(tmp_path),
-            "WEAVIATE_URL": "https://demo.weaviate.cloud",
-            "WEAVIATE_API_KEY": "inline-secret-123",
-        },
-        clear=True,
+def test_mcp_config_include_key_embeds_key_and_warns_to_stderr(
+    cli_runner, isolated_env
+):
+    with isolated_env(
+        WEAVIATE_URL="https://demo.weaviate.cloud", WEAVIATE_API_KEY="inline-secret-123"
     ):
         result = cli_runner.invoke(
             main,
@@ -307,9 +291,9 @@ def test_mcp_config_include_key_embeds_key_and_warns_to_stderr(cli_runner, tmp_p
     assert "inline-secret-123" in data["cli_command"]
 
 
-def test_mcp_config_check_success_and_unavailable_exit_5(cli_runner, tmp_path):
+def test_mcp_config_check_success_and_unavailable_exit_5(cli_runner, isolated_env):
     with (
-        patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True),
+        isolated_env(),
         patch(
             "weaviate_cli.commands.mcp.probe_mcp_endpoint",
             return_value={
@@ -325,7 +309,7 @@ def test_mcp_config_check_success_and_unavailable_exit_5(cli_runner, tmp_path):
     assert json.loads(ok_res.stdout)["data"]["probe"]["available"] is True
 
     with (
-        patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True),
+        isolated_env(),
         patch(
             "weaviate_cli.commands.mcp.probe_mcp_endpoint",
             return_value={
@@ -342,33 +326,22 @@ def test_mcp_config_check_success_and_unavailable_exit_5(cli_runner, tmp_path):
     assert "MCP_SERVER_ENABLED=true" in payload["error"]["hint"]
 
 
-def test_mcp_config_text_mode_renders_snippet_and_guide_topic(cli_runner, tmp_path):
-    with patch.dict("os.environ", {"HOME": str(tmp_path)}, clear=True):
+def test_mcp_config_text_mode_renders_snippet(cli_runner, isolated_env):
+    with isolated_env():
         text_res = cli_runner.invoke(
             main, ["--no-json", "mcp", "config", "--client", "claude-code"]
         )
-        guide_res = cli_runner.invoke(main, ["guide", "mcp"])
 
     assert text_res.exit_code == 0, text_res.stderr
     assert '"mcpServers"' in text_res.stdout
     assert "claude mcp add --transport http weaviate" in text_res.stdout
 
-    assert guide_res.exit_code == 0, guide_res.stderr
-    assert "weaviate-collections-get-config" in guide_res.stdout
-    assert "weaviate-cli mcp config" in guide_res.stdout
-
 
 def test_mcp_config_cursor_streamable_http_and_claude_desktop_proxy(
-    cli_runner, tmp_path
+    cli_runner, isolated_env
 ):
-    with patch.dict(
-        "os.environ",
-        {
-            "HOME": str(tmp_path),
-            "WEAVIATE_URL": "https://demo.weaviate.cloud",
-            "WEAVIATE_API_KEY": "secret-key",
-        },
-        clear=True,
+    with isolated_env(
+        WEAVIATE_URL="https://demo.weaviate.cloud", WEAVIATE_API_KEY="secret-key"
     ):
         cursor_res = cli_runner.invoke(main, ["mcp", "config", "--client", "cursor"])
         desktop_res = cli_runner.invoke(
@@ -396,37 +369,24 @@ def test_mcp_config_cursor_streamable_http_and_claude_desktop_proxy(
     assert any("mcp-proxy" in p and "install" in p.lower() for p in prereqs)
     assert any("which mcp-proxy" in p for p in prereqs)
 
-    with patch.dict(
-        "os.environ",
-        {
-            "HOME": str(tmp_path),
-            "WEAVIATE_URL": "https://demo.weaviate.cloud",
-            "WEAVIATE_API_KEY": "secret-key",
-        },
-        clear=True,
+    with isolated_env(
+        WEAVIATE_URL="https://demo.weaviate.cloud", WEAVIATE_API_KEY="secret-key"
     ):
         desktop_text_res = cli_runner.invoke(
             main, ["--no-json", "mcp", "config", "--client", "claude-desktop"]
         )
-        guide_res = cli_runner.invoke(main, ["guide", "mcp"])
 
     assert desktop_text_res.exit_code == 0, desktop_text_res.stderr
     assert "Prerequisites:" in desktop_text_res.stdout
     assert "uv tool install mcp-proxy" in desktop_text_res.stdout
     assert "which mcp-proxy" in desktop_text_res.stdout
-    assert "mcp-proxy" in guide_res.stdout
-    assert "which mcp-proxy" in guide_res.stdout
 
 
-def test_mcp_config_raw_emits_bare_json_and_rejects_explicit_json(cli_runner, tmp_path):
-    with patch.dict(
-        "os.environ",
-        {
-            "HOME": str(tmp_path),
-            "WEAVIATE_URL": "http://127.0.0.1:18080",
-            "WEAVIATE_API_KEY": "raw-secret",
-        },
-        clear=True,
+def test_mcp_config_raw_emits_bare_json_and_rejects_explicit_json(
+    cli_runner, isolated_env
+):
+    with isolated_env(
+        WEAVIATE_URL="http://127.0.0.1:18080", WEAVIATE_API_KEY="raw-secret"
     ):
         raw_res = cli_runner.invoke(
             main, ["mcp", "config", "--client", "claude-code", "--raw"]
@@ -437,7 +397,6 @@ def test_mcp_config_raw_emits_bare_json_and_rejects_explicit_json(cli_runner, tm
         global_conflict_res = cli_runner.invoke(
             main, ["--json", "mcp", "config", "--client", "claude-code", "--raw"]
         )
-        guide_res = cli_runner.invoke(main, ["guide", "mcp"])
 
     assert raw_res.exit_code == 0, raw_res.stderr
     parsed = json.loads(raw_res.stdout)
@@ -456,21 +415,12 @@ def test_mcp_config_raw_emits_bare_json_and_rejects_explicit_json(cli_runner, tm
         json.loads(global_conflict_res.stdout)["error"]["code"] == "CONFLICTING_OPTIONS"
     )
 
-    assert guide_res.exit_code == 0, guide_res.stderr
-    assert "--raw" in guide_res.stdout
-
 
 def test_mcp_config_raw_claude_desktop_emits_prerequisites_to_stderr(
-    cli_runner, tmp_path
+    cli_runner, isolated_env
 ):
-    with patch.dict(
-        "os.environ",
-        {
-            "HOME": str(tmp_path),
-            "WEAVIATE_URL": "https://demo.weaviate.cloud",
-            "WEAVIATE_API_KEY": "desktop-secret",
-        },
-        clear=True,
+    with isolated_env(
+        WEAVIATE_URL="https://demo.weaviate.cloud", WEAVIATE_API_KEY="desktop-secret"
     ):
         res = cli_runner.invoke(
             main, ["mcp", "config", "--client", "claude-desktop", "--raw"]

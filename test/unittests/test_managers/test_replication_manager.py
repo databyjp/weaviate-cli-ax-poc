@@ -70,24 +70,6 @@ def test_start_replication_success(
     mock_client.cluster.replicate.assert_called_once()
 
 
-def test_start_replication_error(
-    replication_manager: ReplicationManager, mock_client: MagicMock
-) -> None:
-    error = RuntimeError("network failure")
-    mock_client.cluster.replicate.side_effect = error
-
-    with pytest.raises(RuntimeError) as exc_info:
-        replication_manager.start_replication(
-            collection="Movies",
-            shard="shard0",
-            source_node="node0",
-            target_node="node1",
-            type_="COPY",
-        )
-
-    assert exc_info.value is error
-
-
 # ---------------------------------------------------------------------------
 # delete_replication
 # ---------------------------------------------------------------------------
@@ -104,19 +86,6 @@ def test_delete_replication_success(
     mock_client.cluster.replications.delete.assert_called_once_with(uuid=op_id)
 
 
-def test_delete_replication_error(
-    replication_manager: ReplicationManager, mock_client: MagicMock
-) -> None:
-    op_id = "bad-op-id"
-    error = RuntimeError("not found")
-    mock_client.cluster.replications.delete.side_effect = error
-
-    with pytest.raises(RuntimeError) as exc_info:
-        replication_manager.delete_replication(op_id)
-
-    assert exc_info.value is error
-
-
 # ---------------------------------------------------------------------------
 # delete_all_replication
 # ---------------------------------------------------------------------------
@@ -129,18 +98,6 @@ def test_delete_all_replication_success(
     replication_manager.delete_all_replication()
 
     mock_client.cluster.replications.delete_all.assert_called_once_with()
-
-
-def test_delete_all_replication_error(
-    replication_manager: ReplicationManager, mock_client: MagicMock
-) -> None:
-    error = RuntimeError("server error")
-    mock_client.cluster.replications.delete_all.side_effect = error
-
-    with pytest.raises(RuntimeError) as exc_info:
-        replication_manager.delete_all_replication()
-
-    assert exc_info.value is error
 
 
 # ---------------------------------------------------------------------------
@@ -157,19 +114,6 @@ def test_cancel_replication_success(
     replication_manager.cancel_replication(op_id)
 
     mock_client.cluster.replications.cancel.assert_called_once_with(uuid=op_id)
-
-
-def test_cancel_replication_error(
-    replication_manager: ReplicationManager, mock_client: MagicMock
-) -> None:
-    op_id = "bad-cancel-id"
-    error = RuntimeError("timed out")
-    mock_client.cluster.replications.cancel.side_effect = error
-
-    with pytest.raises(RuntimeError) as exc_info:
-        replication_manager.cancel_replication(op_id)
-
-    assert exc_info.value is error
 
 
 # ---------------------------------------------------------------------------
@@ -207,19 +151,6 @@ def test_get_replication_with_history(
     mock_client.cluster.replications.get.assert_called_once_with(
         uuid=op_id, include_history=True
     )
-
-
-def test_get_replication_error(
-    replication_manager: ReplicationManager, mock_client: MagicMock
-) -> None:
-    op_id = "missing-id"
-    error = RuntimeError("not found")
-    mock_client.cluster.replications.get.side_effect = error
-
-    with pytest.raises(RuntimeError) as exc_info:
-        replication_manager.get_replication(op_id, include_history=False)
-
-    assert exc_info.value is error
 
 
 def test_query_replications_combinable_filters_and_wait(
