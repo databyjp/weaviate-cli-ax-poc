@@ -8,6 +8,8 @@ from weaviate import WeaviateAsyncClient
 
 from weaviate_cli.errors import CLIError
 
+_CLOSE_TIMEOUT_SECONDS = 1
+
 
 async def wait_for_job(
     client: WeaviateAsyncClient,
@@ -17,7 +19,10 @@ async def wait_for_job(
     seconds: int,
     on_warning: Callable[[str], None],
 ) -> dict:
-    """Bound connection, status reads and sleeps without cancelling the remote job."""
+    """Poll for up to `seconds`, then allow one extra second to close the client.
+
+    Cleanup failures warn without replacing the observed result or polling error.
+    """
     last_status = None
     deadline = asyncio.timeout(seconds)
     try:
@@ -46,6 +51,7 @@ async def wait_for_job(
         ) from None
     finally:
         try:
-            await client.close()
+            async with asyncio.timeout(_CLOSE_TIMEOUT_SECONDS):
+                await client.close()
         except Exception:
             on_warning("Could not close the Weaviate client.")

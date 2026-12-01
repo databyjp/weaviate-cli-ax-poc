@@ -65,7 +65,7 @@ def _render_tenants(result: dict, *, verbose: bool, limit: int | None = None) ->
 
 @click.group("tenant", cls=AXGroup)
 def tenant_group() -> None:
-    """Manage multi-tenancy tenants in Weaviate."""
+    """Manage tenants. Names accept 1 to 64 ASCII letters, digits, underscores or hyphens."""
 
 
 @tenant_group.command(
@@ -78,7 +78,7 @@ def tenant_group() -> None:
         "  weaviate-cli tenant create tenant-c --collection Articles --state inactive"
     ),
 )
-@click.argument("tenants", nargs=-1, required=True)
+@click.argument("tenants", type=TENANT, nargs=-1, required=True)
 @click.option(
     "--collection",
     required=True,
@@ -234,7 +234,7 @@ def list_tenants_cli(
         "  weaviate-cli tenant get tenant-a tenant-b --collection Articles"
     ),
 )
-@click.argument("tenants", nargs=-1, required=True)
+@click.argument("tenants", type=TENANT, nargs=-1, required=True)
 @click.option(
     "--collection",
     required=True,
@@ -335,7 +335,7 @@ def update_tenants_cli(
         "  weaviate-cli tenant delete tenant-a tenant-b --collection Articles --yes"
     ),
 )
-@click.argument("tenants", nargs=-1, required=True)
+@click.argument("tenants", type=TENANT, nargs=-1, required=True)
 @click.option(
     "--collection",
     required=True,

@@ -169,7 +169,7 @@ def render_guide_markdown(
             )
             extra_notes = [
                 "## Check an existing job",
-                f"- Run `{lookup}` with the original job ID and backend. Omit `--wait-seconds` to check once.",
+                f"- Run `{lookup}` with the original job ID and backend. The wait limits polling; client cleanup has a separate one-second timeout. Omit `--wait-seconds` to check once.",
             ]
             if topic == "backup":
                 extra_notes.append(

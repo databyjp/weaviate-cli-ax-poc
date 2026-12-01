@@ -49,7 +49,7 @@ The evidence is the schema returned by `weaviate-cli collection get PilotNotes`,
 - **Prepare a Cloud sandbox:** "Use `weaviate-cli guide cloud` and check whether I'm signed in. Show me the proposed region and where you'll save the one-time admin key. Ask before provisioning anything, and don't print the key." Cloud provisioning delegates to `wcloud`. Complete `cloud login` in an interactive terminal if needed. Use a new, gitignored file with `--wait --write-env <path>` to capture the key. This fork provisions sandboxes; it does not delete Cloud clusters.
 - **Inspect backups:** "Use `weaviate-cli` to list backups on the filesystem backend and report the most recent successful backup you can find. If that backend isn't configured, tell me. Don't start a backup or restore one."
 
-`backup create`, `backup restore` and `export create` submit the job once. To observe it, use `backup get` (add `--restore` for a restore) or `export get` with the original ID, backend and storage location. By default `get` checks once; `--wait-seconds 60` polls for up to 60 seconds. `WAIT_TIMEOUT` means the CLI did not observe completion, not that the remote job failed. Retry `get`, not the mutation.
+`backup create`, `backup restore` and `export create` submit the job once. To observe it, use `backup get` (add `--restore` for a restore) or `export get` with the original ID, backend and storage location. By default `get` checks once; `--wait-seconds 60` polls for up to 60 seconds, then allows one extra second for client cleanup. Cleanup warnings do not change the job result. `WAIT_TIMEOUT` means the CLI did not observe completion, not that the remote job failed. Retry `get`, not the mutation.
 
 ## Which tool should the agent use?
 
