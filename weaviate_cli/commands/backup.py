@@ -20,39 +20,37 @@ from weaviate_cli.identifiers import (
     unqualified_collections,
 )
 from weaviate_cli.runtime import (
-    CONFIRMATION_HINT,
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    RuntimeContext,
-    emit_success,
-    emit_success_message,
-    emit_warning,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
-    require_confirmation,
-    sdk_client,
+    CommandContext,
+    yes_option,
 )
 
 BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
 
 
+def _backend_option(default: str):
+    return click.option(
+        "--backend",
+        default=default,
+        type=click.Choice(BACKUP_BACKENDS),
+        help=f"Backup storage backend (default: '{default}').",
+    )
+
+
 def _emit_job_result(
-    runtime: RuntimeContext,
+    app: CommandContext,
     *,
-    command: str,
     backup_id: str,
     backend: str,
     job_status: str,
 ) -> None:
     completed = job_status == "SUCCESS"
     if completed:
-        action = "created" if command == "backup create" else "restored"
+        action = "created" if app.command == "backup create" else "restored"
         message = f"Backup '{backup_id}' {action} successfully on {backend} (status: {job_status})."
     else:
-        message = f"Submitted {command} for '{backup_id}' on {backend} (status: {job_status})."
-    emit_success(
-        runtime,
+        message = f"Submitted {app.command} for '{backup_id}' on {backend} (status: {job_status})."
+    app.ok(
         {
             "status": "success" if completed else "submitted",
             "backup_id": backup_id,
@@ -60,7 +58,6 @@ def _emit_job_result(
             "backend": backend,
             "message": message,
         },
-        command=command,
         text_renderer=lambda: click.echo(message),
     )
 
@@ -113,7 +110,6 @@ def backup_group() -> None:
 
 @backup_group.command(
     "list",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -121,50 +117,31 @@ def backup_group() -> None:
         "  weaviate-cli backup list --backend filesystem --sort-asc"
     ),
 )
-@click.option(
-    "--backend",
-    default=GetBackupDefaults.backend,
-    type=click.Choice(BACKUP_BACKENDS),
-    help=f"Backup storage backend (default: '{GetBackupDefaults.backend}').",
-)
+@_backend_option(GetBackupDefaults.backend)
 @click.option(
     "--sort-asc",
     is_flag=True,
     default=False,
     help="Sort backups by starting time ascending.",
 )
-@leaf_json_option
-@click.pass_context
 def list_backups_cli(
-    ctx: click.Context,
+    app: CommandContext,
     backend: str,
     sort_asc: bool,
-    json_output: bool | None,
 ) -> None:
     """List existing backups for a storage backend."""
     from weaviate_cli.managers.backup_manager import BackupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "backup list"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            backup_manager = BackupManager(client)
-            result = backup_manager.list_backups(
-                backend=backend, sort_asc=True if sort_asc else None
-            )
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_backups(result),
+    with app.sdk_client() as client:
+        backup_manager = BackupManager(client)
+        result = backup_manager.list_backups(
+            backend=backend, sort_asc=True if sort_asc else None
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok(result, text_renderer=lambda: _render_backups(result))
 
 
 @backup_group.command(
     "create",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -173,12 +150,7 @@ def list_backups_cli(
     ),
 )
 @click.argument("backup_id")
-@click.option(
-    "--backend",
-    default=CreateBackupDefaults.backend,
-    type=click.Choice(BACKUP_BACKENDS),
-    help=f"Backup storage backend (default: '{CreateBackupDefaults.backend}').",
-)
+@_backend_option(CreateBackupDefaults.backend)
 @click.option(
     "--include",
     default=CreateBackupDefaults.include,
@@ -230,10 +202,8 @@ def list_backups_cli(
     default=CreateBackupDefaults.incremental_base_backup_id,
     help="Backup ID of the previous backup to create an incremental backup from.",
 )
-@leaf_json_option
-@click.pass_context
 def create_backup_cli(
-    ctx: click.Context,
+    app: CommandContext,
     backup_id: str,
     backend: str,
     include: list[str] | None,
@@ -245,48 +215,36 @@ def create_backup_cli(
     include_roles: list[str] | None,
     include_users: list[str] | None,
     incremental_base_backup_id: str | None,
-    json_output: bool | None,
 ) -> None:
     """Create a backup in Weaviate."""
     from weaviate_cli.managers.backup_manager import BackupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "backup create"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            backup_manager = BackupManager(client)
-            status = backup_manager.create_backup(
-                backend=backend,
-                backup_id=backup_id,
-                include=include,
-                exclude=exclude,
-                cpu_for_backup=cpu_for_backup,
-                compression_level=compression_level,
-                bucket=bucket,
-                path=path,
-                include_roles=include_roles,
-                include_users=include_users,
-                incremental_base_backup_id=incremental_base_backup_id,
-            )
-        _emit_job_result(
-            runtime,
-            command=command,
-            backup_id=backup_id,
+    with app.sdk_client() as client:
+        backup_manager = BackupManager(client)
+        status = backup_manager.create_backup(
             backend=backend,
-            job_status=status,
+            backup_id=backup_id,
+            include=include,
+            exclude=exclude,
+            cpu_for_backup=cpu_for_backup,
+            compression_level=compression_level,
+            bucket=bucket,
+            path=path,
+            include_roles=include_roles,
+            include_users=include_users,
+            incremental_base_backup_id=incremental_base_backup_id,
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    _emit_job_result(
+        app,
+        backup_id=backup_id,
+        backend=backend,
+        job_status=status,
+    )
 
 
-@backup_group.command("get", context_settings=DEFAULT_CONTEXT_SETTINGS)
+@backup_group.command("get")
 @click.argument("backup_id")
-@click.option(
-    "--backend",
-    default=GetBackupDefaults.backend,
-    type=click.Choice(BACKUP_BACKENDS),
-    help=f"Backup storage backend (default: '{GetBackupDefaults.backend}').",
-)
+@_backend_option(GetBackupDefaults.backend)
 @click.option(
     "--restore",
     is_flag=True,
@@ -308,59 +266,45 @@ def create_backup_cli(
     type=click.IntRange(min=1),
     help="Poll for terminal status for up to this many seconds; otherwise check once.",
 )
-@leaf_json_option
-@click.pass_context
 def get_backup_cli(
-    ctx: click.Context,
+    app: CommandContext,
     backup_id: str,
     backend: str,
     restore: bool,
     bucket: str | None,
     path: str | None,
     wait_seconds: int | None,
-    json_output: bool | None,
 ) -> None:
     """Get backup status (or restore job status with --restore)."""
     from weaviate_cli.managers.backup_manager import BackupManager, wait_for_backup
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "backup get"
-    try:
-        if wait_seconds is None:
-            with sdk_client(ctx, runtime) as client:
-                result = BackupManager(client).get_backup(
-                    backend=backend,
-                    backup_id=backup_id,
-                    restore=restore,
-                    bucket=bucket,
-                    path=path,
-                )
-        else:
-            result = asyncio.run(
-                wait_for_backup(
-                    ctx.obj["config"].get_async_client(),
-                    backup_id,
-                    backend,
-                    restore=restore,
-                    bucket=bucket,
-                    path=path,
-                    seconds=wait_seconds,
-                    on_warning=lambda message: emit_warning(runtime, message),
-                )
+    if wait_seconds is None:
+        with app.sdk_client() as client:
+            result = BackupManager(client).get_backup(
+                backend=backend,
+                backup_id=backup_id,
+                restore=restore,
+                bucket=bucket,
+                path=path,
             )
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_backup(result),
+    else:
+        result = asyncio.run(
+            wait_for_backup(
+                app.config.get_async_client(),
+                backup_id,
+                backend,
+                restore=restore,
+                bucket=bucket,
+                path=path,
+                seconds=wait_seconds,
+                on_warning=app.warn,
+            )
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok(result, text_renderer=lambda: _render_backup(result))
 
 
 @backup_group.command(
     "restore",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -369,12 +313,7 @@ def get_backup_cli(
     ),
 )
 @click.argument("backup_id")
-@click.option(
-    "--backend",
-    default=RestoreBackupDefaults.backend,
-    type=click.Choice(BACKUP_BACKENDS),
-    help=f"Backup storage backend (default: '{RestoreBackupDefaults.backend}').",
-)
+@_backend_option(RestoreBackupDefaults.backend)
 @click.option(
     "--include",
     default=RestoreBackupDefaults.include,
@@ -421,17 +360,9 @@ def get_backup_cli(
     default=RestoreBackupDefaults.path,
     help="Custom storage path within the backend or bucket.",
 )
-@click.option(
-    "-y",
-    "--yes",
-    is_flag=True,
-    default=False,
-    help="Confirm restoring the backup onto the cluster.",
-)
-@leaf_json_option
-@click.pass_context
+@yes_option("Confirm restoring the backup onto the cluster.")
 def restore_backup_cli(
-    ctx: click.Context,
+    app: CommandContext,
     backup_id: str,
     backend: str,
     include: list[str] | None,
@@ -443,50 +374,39 @@ def restore_backup_cli(
     bucket: str | None,
     path: str | None,
     yes: bool,
-    json_output: bool | None,
 ) -> None:
     """Restore a backup in Weaviate (requires --yes)."""
     from weaviate_cli.managers.backup_manager import BackupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "backup restore"
-    require_confirmation(
-        runtime,
+    app.require_confirmation(
         yes=yes,
-        command=command,
         message=f"Restoring backup '{backup_id}' modifies cluster data and requires --yes.",
-        hint=CONFIRMATION_HINT,
     )
 
-    try:
-        with sdk_client(ctx, runtime) as client:
-            backup_manager = BackupManager(client)
-            status = backup_manager.restore_backup(
-                backend=backend,
-                backup_id=backup_id,
-                include=include,
-                exclude=exclude,
-                override_alias=override_alias,
-                roles_restore=roles_restore,
-                users_restore=users_restore,
-                cpu_for_restore=cpu_for_restore,
-                bucket=bucket,
-                path=path,
-            )
-        _emit_job_result(
-            runtime,
-            command=command,
-            backup_id=backup_id,
+    with app.sdk_client() as client:
+        backup_manager = BackupManager(client)
+        status = backup_manager.restore_backup(
             backend=backend,
-            job_status=status,
+            backup_id=backup_id,
+            include=include,
+            exclude=exclude,
+            override_alias=override_alias,
+            roles_restore=roles_restore,
+            users_restore=users_restore,
+            cpu_for_restore=cpu_for_restore,
+            bucket=bucket,
+            path=path,
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    _emit_job_result(
+        app,
+        backup_id=backup_id,
+        backend=backend,
+        job_status=status,
+    )
 
 
 @backup_group.command(
     "cancel",
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -495,12 +415,7 @@ def restore_backup_cli(
     ),
 )
 @click.argument("backup_id", type=BACKUP_OR_EXPORT_ID)
-@click.option(
-    "--backend",
-    default=CancelBackupDefaults.backend,
-    type=click.Choice(BACKUP_BACKENDS),
-    help=f"Backup storage backend (default: '{CancelBackupDefaults.backend}').",
-)
+@_backend_option(CancelBackupDefaults.backend)
 @click.option(
     "--restore",
     is_flag=True,
@@ -517,36 +432,26 @@ def restore_backup_cli(
     default=CancelBackupDefaults.path,
     help="Custom storage path within the backend or bucket.",
 )
-@leaf_json_option
-@click.pass_context
 def cancel_backup_cli(
-    ctx: click.Context,
+    app: CommandContext,
     backup_id: str,
     backend: str,
     restore: bool,
     bucket: str | None,
     path: str | None,
-    json_output: bool | None,
 ) -> None:
     """Cancel an in-progress backup (or restore with --restore) in Weaviate."""
     from weaviate_cli.managers.backup_manager import BackupManager
 
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "backup cancel"
-    try:
-        with sdk_client(ctx, runtime) as client:
-            backup_manager = BackupManager(client)
-            backup_manager.cancel_backup(
-                backend=backend,
-                backup_id=backup_id,
-                restore=restore,
-                bucket=bucket,
-                path=path,
-            )
-        emit_success_message(
-            runtime,
-            command,
-            f"{'Backup restore' if restore else 'Backup'} '{backup_id}' cancelled successfully in Weaviate.",
+    with app.sdk_client() as client:
+        backup_manager = BackupManager(client)
+        backup_manager.cancel_backup(
+            backend=backend,
+            backup_id=backup_id,
+            restore=restore,
+            bucket=bucket,
+            path=path,
         )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok_message(
+        f"{'Backup restore' if restore else 'Backup'} '{backup_id}' cancelled successfully in Weaviate."
+    )

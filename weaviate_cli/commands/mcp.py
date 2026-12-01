@@ -12,13 +12,8 @@ from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.config_manager import ConfigManager
 from weaviate_cli.managers.status_manager import McpProbeFn, probe_mcp_endpoint
 from weaviate_cli.runtime import (
-    DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
-    emit_success,
-    emit_warning,
-    get_runtime,
-    handle_command_error,
-    leaf_json_option,
+    CommandContext,
 )
 
 McpClientFormat = Literal[
@@ -189,7 +184,6 @@ def mcp_group() -> None:
 @mcp_group.command(
     "config",
     requires_sdk=False,
-    context_settings=DEFAULT_CONTEXT_SETTINGS,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -241,95 +235,77 @@ def mcp_group() -> None:
     default=False,
     help="Output only the bare MCP client config JSON snippet to stdout (ready to redirect into a file; mutually exclusive with --json).",
 )
-@leaf_json_option
-@click.pass_context
 def mcp_config(
-    ctx: click.Context,
+    app: CommandContext,
     client_format: str,
     server_name: str,
     include_key: bool,
     check: bool,
     raw: bool,
-    json_output: bool | None,
 ) -> None:
     """Emit a ready-to-use Streamable HTTP MCP client config for the active Weaviate target."""
-    runtime = get_runtime(ctx, json_override=json_output)
-    command = "mcp config"
-    try:
-        root_json_explicit = ctx.find_root().params.get("json_output") is True
-        if raw and (
-            json_output is True or runtime.explicit_json is True or root_json_explicit
-        ):
+    root_json_explicit = app.click_ctx.find_root().params.get("json_output") is True
+    if raw and (app.explicit_json is True or root_json_explicit):
+        raise CLIError(
+            code="CONFLICTING_OPTIONS",
+            message="--raw cannot be combined with --json.",
+            exit_code=ExitCode.USAGE,
+            hint="Use --raw alone to emit the bare MCP config JSON without the CLI envelope.",
+        )
+    config: ConfigManager = app.config
+    api_key = config.get_api_key()
+    normalized_client = cast(McpClientFormat, client_format.lower())
+
+    result = build_mcp_config(
+        rest_base_url=config.rest_base_url,
+        api_key=api_key,
+        client=normalized_client,
+        server_name=server_name,
+        include_key=include_key,
+    )
+
+    if include_key and api_key:
+        app.warn(
+            "Output contains a plaintext Weaviate API key (--include-key). "
+            "Avoid committing generated MCP config files containing secrets to Git."
+        )
+    elif include_key and not api_key:
+        app.warn(
+            "--include-key was set, but no API key is configured for the active target."
+        )
+
+    if check:
+        probe_fn: McpProbeFn = probe_mcp_endpoint
+        probe = probe_fn(config.rest_base_url, api_key)
+        result["probe"] = probe
+        if probe.get("available") is not True:
+            status_code = probe.get("status_code")
+            detail = (
+                f" (HTTP {status_code})"
+                if status_code is not None
+                else " (returned 404)"
+                if probe.get("available") is False
+                else " (endpoint unreachable)"
+            )
             raise CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="--raw cannot be combined with --json.",
-                exit_code=ExitCode.USAGE,
-                hint="Use --raw alone to emit the bare MCP config JSON without the CLI envelope.",
+                code="MCP_UNAVAILABLE",
+                message=f"Native MCP endpoint '{result['endpoint']}' is not available{detail}.",
+                exit_code=ExitCode.CONNECTIVITY,
+                hint=(
+                    "Ensure Weaviate v1.37.1+ is running with MCP_SERVER_ENABLED=true "
+                    "(enabled automatically by 'weaviate-cli local start' and on Weaviate Cloud)."
+                ),
             )
-        config: ConfigManager = ctx.obj["config"]
-        api_key = config.get_api_key()
-        normalized_client = cast(McpClientFormat, client_format.lower())
-
-        result = build_mcp_config(
-            rest_base_url=config.rest_base_url,
-            api_key=api_key,
-            client=normalized_client,
-            server_name=server_name,
-            include_key=include_key,
-        )
-
-        if include_key and api_key:
-            emit_warning(
-                runtime,
-                "Output contains a plaintext Weaviate API key (--include-key). "
-                "Avoid committing generated MCP config files containing secrets to Git.",
-            )
-        elif include_key and not api_key:
-            emit_warning(
-                runtime,
-                "--include-key was set, but no API key is configured for the active target.",
+        if probe.get("auth_required"):
+            app.warn(
+                "Native MCP endpoint is reachable but requires Bearer API key authentication. "
+                "Pass --api-key, --env-file, or set WEAVIATE_API_KEY."
             )
 
-        if check:
-            probe_fn: McpProbeFn = probe_mcp_endpoint
-            probe = probe_fn(config.rest_base_url, api_key)
-            result["probe"] = probe
-            if probe.get("available") is not True:
-                status_code = probe.get("status_code")
-                detail = (
-                    f" (HTTP {status_code})"
-                    if status_code is not None
-                    else " (returned 404)"
-                    if probe.get("available") is False
-                    else " (endpoint unreachable)"
-                )
-                raise CLIError(
-                    code="MCP_UNAVAILABLE",
-                    message=f"Native MCP endpoint '{result['endpoint']}' is not available{detail}.",
-                    exit_code=ExitCode.CONNECTIVITY,
-                    hint=(
-                        "Ensure Weaviate v1.37.1+ is running with MCP_SERVER_ENABLED=true "
-                        "(enabled automatically by 'weaviate-cli local start' and on Weaviate Cloud)."
-                    ),
-                )
-            if probe.get("auth_required"):
-                emit_warning(
-                    runtime,
-                    "Native MCP endpoint is reachable but requires Bearer API key authentication. "
-                    "Pass --api-key, --env-file, or set WEAVIATE_API_KEY.",
-                )
+    if raw:
+        for item in result.get("prerequisites") or ():
+            app.warn(item)
+        click.echo(json.dumps(result["config"], indent=2))
+        return
 
-        if raw:
-            for item in result.get("prerequisites") or ():
-                emit_warning(runtime, item)
-            click.echo(json.dumps(result["config"], indent=2))
-            return
-
-        emit_success(
-            runtime,
-            result,
-            command=command,
-            text_renderer=lambda: _render_mcp_config_text(result),
-        )
-    except Exception as exc:
-        handle_command_error(ctx, runtime, exc, command=command)
+    app.ok(result, text_renderer=lambda: _render_mcp_config_text(result))

@@ -661,6 +661,44 @@ def test_collection_create_template_outputs_raw_valid_json(cli_runner):
         assert json.loads(named.stdout)["class"] == "SupportDocs"
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--json", "collection", "create", "--template"],
+        ["collection", "create", "--template", "--json"],
+    ],
+)
+def test_collection_template_stays_file_ready_with_explicit_json(cli_runner, args):
+    with patch("cli.ConfigManager"):
+        result = cli_runner.invoke(main, args)
+    assert result.exit_code == 0, result.output
+    schema = json.loads(result.stdout)
+    assert schema["class"] == "Articles"
+    assert "data" not in schema
+
+
+def test_alias_dry_run_invalid_name_preserves_command_error(cli_runner):
+    with patch("cli.ConfigManager") as config:
+        result = cli_runner.invoke(
+            main, ["alias", "update", "", "Articles", "--dry-run", "--json"]
+        )
+    assert result.exit_code == 2
+    envelope = json.loads(result.stdout)
+    assert envelope["metadata"] == {"command": "alias update", "exit_code": 2}
+    assert envelope["error"]["code"] == "USAGE_ERROR"
+    assert "literal alias name" in envelope["error"]["message"]
+    assert "hint" not in envelope["error"]
+    config.assert_not_called()
+
+
+def test_guide_schema_forces_envelope_in_text_mode(cli_runner):
+    result = cli_runner.invoke(main, ["--no-json", "guide", "--schema", "collection"])
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["metadata"]["command"] == "guide"
+    assert envelope["data"]["topic"] == "collection"
+
+
 def test_collection_create_from_json_and_envelope(cli_runner):
     mock_client = MagicMock()
     mock_client.collections.exists.return_value = False
