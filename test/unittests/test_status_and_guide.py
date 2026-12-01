@@ -221,6 +221,17 @@ def test_probe_mcp_endpoint_inspects_tools_list_and_write_enabled():
     assert res_ro["tools"] == ["weaviate-query-hybrid"]
 
 
+def test_guide_mcp_documents_tools_proxy_and_raw(cli_runner, isolated_env):
+    with isolated_env():
+        result = cli_runner.invoke(main, ["guide", "mcp"])
+    assert result.exit_code == 0, result.stderr
+    assert "weaviate-collections-get-config" in result.stdout
+    assert "weaviate-cli mcp config" in result.stdout
+    assert "mcp-proxy" in result.stdout
+    assert "which mcp-proxy" in result.stdout
+    assert "--raw" in result.stdout
+
+
 def test_status_cli_json_and_text_modes(cli_runner: CliRunner):
     client = _mock_client(collections={})
     forbidden = InsufficientPermissionsError(

@@ -78,16 +78,23 @@ def test_parse_async_replication_config_reset_with_other_keys():
         parse_async_replication_config(("reset", "max_workers=10"))
 
 
-def test_deprecated_async_replication_keys_still_accepted():
+def test_deprecated_async_replication_keys():
+    assert {
+        "max_workers",
+        "alive_nodes_checking_frequency",
+    } == ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS
+
+
+@pytest.mark.parametrize("key", ["max_workers", "alive_nodes_checking_frequency"])
+def test_deprecated_async_replication_keys_still_accepted(key):
     """Deprecated keys must keep parsing, so older servers are not broken."""
-    for key in ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS:
-        assert key in ASYNC_REPLICATION_CONFIG_KEYS
-        assert parse_async_replication_config((f"{key}=10",)) == {key: 10}
+    assert key in ASYNC_REPLICATION_CONFIG_KEYS
+    assert parse_async_replication_config((f"{key}=10",)) == {key: 10}
 
 
-def test_async_replication_help_flags_deprecated_keys():
+@pytest.mark.parametrize("key", ["max_workers", "alive_nodes_checking_frequency"])
+def test_async_replication_help_flags_deprecated_keys(key):
     assert "Deprecated keys, ignored by Weaviate >= v1.37.3" in (
         ASYNC_REPLICATION_CONFIG_HELP
     )
-    for key in ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS:
-        assert key in ASYNC_REPLICATION_CONFIG_HELP
+    assert key in ASYNC_REPLICATION_CONFIG_HELP

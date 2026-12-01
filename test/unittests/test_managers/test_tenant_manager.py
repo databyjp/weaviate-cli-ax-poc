@@ -14,25 +14,6 @@ WEAVIATE_VERSION_GTE_1_25 = "1.26.0"
 
 
 # ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def mock_client() -> MagicMock:
-    """
-    Return a plain MagicMock for the Weaviate client.
-
-    We intentionally do NOT use spec=weaviate.WeaviateClient here because
-    the spec only exposes a handful of top-level methods and does not expose
-    `collections` (which is a property on the real object). Using a plain
-    MagicMock lets us configure .collections.* freely, matching how
-    TenantManager actually uses the client.
-    """
-    return MagicMock()
-
-
-# ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 

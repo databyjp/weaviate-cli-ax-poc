@@ -1,15 +1,9 @@
-from unittest.mock import MagicMock, call
+from unittest.mock import call
 
 import pytest
 
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.role_manager import RoleManager
-
-
-@pytest.fixture
-def mock_client():
-    client = MagicMock()
-    return client
 
 
 @pytest.fixture

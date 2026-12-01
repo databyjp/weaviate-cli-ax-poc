@@ -250,9 +250,6 @@ def test_emit_error_text_mode_writes_strictly_to_stderr(capsys):
 
 
 def test_classify_missing_module_422_and_not_implemented_501():
-    import httpx
-    from weaviate.exceptions import UnexpectedStatusCodeError
-
     resp_422 = httpx.Response(
         422,
         json={

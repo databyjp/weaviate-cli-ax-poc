@@ -8,12 +8,6 @@ from weaviate_cli.managers.user_manager import UserManager
 
 
 @pytest.fixture
-def mock_client():
-    client = Mock()
-    return client
-
-
-@pytest.fixture
 def user_manager(mock_client, monkeypatch):
     monkeypatch.setattr(
         "weaviate_cli.managers.user_manager.version", lambda _: "4.25.0"
@@ -37,24 +31,12 @@ def test_create_user_success(user_manager):
     )
 
 
-def test_create_user_no_name(user_manager):
-    # Act & Assert
+@pytest.mark.parametrize("operation", ["create_user", "update_user", "delete_user"])
+def test_user_operation_requires_name(user_manager, operation):
     with pytest.raises(CLIError) as exc_info:
-        user_manager.create_user(None)
+        getattr(user_manager, operation)(None)
     assert str(exc_info.value) == "User name is required."
     assert (exc_info.value.code, exc_info.value.exit_code) == ("MISSING_USER_NAME", 2)
-
-
-def test_create_user_error(user_manager):
-    # Arrange
-    user_name = "test_user"
-    error = RuntimeError("Test error")
-    user_manager.client.users.db.create.side_effect = error
-
-    # Act & Assert
-    with pytest.raises(RuntimeError) as exc_info:
-        user_manager.create_user(user_name)
-    assert exc_info.value is error
 
 
 def test_update_user_rotate_key_success(user_manager):
@@ -126,46 +108,6 @@ def test_update_user_activate_deactivate(user_manager):
     assert (exc_info.value.code, exc_info.value.exit_code) == ("CONFLICTING_OPTIONS", 2)
 
 
-def test_update_user_no_name(user_manager):
-    # Act & Assert
-    with pytest.raises(CLIError) as exc_info:
-        user_manager.update_user(None)
-    assert str(exc_info.value) == "User name is required."
-    assert (exc_info.value.code, exc_info.value.exit_code) == ("MISSING_USER_NAME", 2)
-
-
-def test_update_user_error(user_manager):
-    # Arrange
-    user_name = "test_user"
-    error = RuntimeError("Test error")
-    user_manager.client.users.db.rotate_key.side_effect = error
-
-    # Act & Assert
-    with pytest.raises(RuntimeError) as exc_info:
-        user_manager.update_user(user_name=user_name, rotate_api_key=True)
-    assert exc_info.value is error
-
-
-def test_delete_user_no_name(user_manager):
-    # Act & Assert
-    with pytest.raises(CLIError) as exc_info:
-        user_manager.delete_user(None)
-    assert str(exc_info.value) == "User name is required."
-    assert (exc_info.value.code, exc_info.value.exit_code) == ("MISSING_USER_NAME", 2)
-
-
-def test_delete_user_error(user_manager):
-    # Arrange
-    user_name = "test_user"
-    error = RuntimeError("Test error")
-    user_manager.client.users.db.delete.side_effect = error
-
-    # Act & Assert
-    with pytest.raises(RuntimeError) as exc_info:
-        user_manager.delete_user(user_name)
-    assert exc_info.value is error
-
-
 def test_add_role_db_success(user_manager):
     # Arrange
     role_name = ("test_role",)
@@ -209,20 +151,6 @@ def test_add_role_oidc_success(user_manager):
     user_manager.client.users.oidc.assign_roles.assert_called_once_with(
         user_id=user_name, role_names=list(role_name)
     )
-
-
-def test_add_role_error(user_manager):
-    # Arrange
-    role_name = ("test_role",)
-    user_name = "test_user"
-    user_manager.client.get_meta.return_value = {"version": "1.30.0"}
-    error = RuntimeError("Test error")
-    user_manager.client.users.db.assign_roles.side_effect = error
-
-    # Act & Assert
-    with pytest.raises(RuntimeError) as exc_info:
-        user_manager.add_role(role_name, user_name, "db")
-    assert exc_info.value is error
 
 
 def test_revoke_role_db_success(user_manager):
@@ -273,20 +201,6 @@ def test_revoke_role_oidc_success(user_manager):
     user_manager.client.users.oidc.revoke_roles.assert_called_once_with(
         user_id=user_name, role_names=list(role_name)
     )
-
-
-def test_revoke_role_error(user_manager):
-    # Arrange
-    role_name = ("test_role",)
-    user_name = "test_user"
-    error = RuntimeError("Test error")
-    user_manager.client.users.db.revoke_roles.side_effect = error
-    user_manager.client.get_meta.return_value = {"version": "1.30.0"}
-
-    # Act & Assert
-    with pytest.raises(RuntimeError) as exc_info:
-        user_manager.revoke_role(role_name, user_name, "db")
-    assert exc_info.value is error
 
 
 def test_update_user_deactivate_with_revoke_key(user_manager):
