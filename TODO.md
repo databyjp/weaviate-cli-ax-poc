@@ -35,7 +35,7 @@ Active checklist, command specifications, and dated progress log for the `weavia
   - Added `weaviate_cli/errors.py`, `weaviate_cli/runtime.py`, and `weaviate_cli/specs/collection.py`.
   - Enabled global `--url`, `--api-key`, `--grpc-url`, `--env-file` + `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_GRPC_URL` precedence in `ConfigManager` (pair-isolated `--env-file`, gRPC fallback warnings on `stderr`, and silenced `AuthlibDeprecationWarning` on CLI startup).
   - Added global `--json`/`--no-json` (auto-enabled when `!isatty()`) with `data`/`error`/`metadata` envelope, semantic exit codes (`0`..`5`), `-h`/`--help` with connection precedence and surface boundaries, and `collection delete NAME --yes` for a single named collection.
-  - Refactored `collection create` to JSON-only (`/v1/schema` via `--from-file <path|->` or `--from-json`, `--template`, `--dry-run`, `--check-cluster`, `--if-not-exists`) with pure client-side + live cluster module validation and strict rejection of top-level `"name"`.
+  - Refactored `collection create` to JSON-only (`/v1/schema` via `--from-file <path|->` or `--from-json`, `--template`, `--validate`, `--dry-run`, `--if-not-exists`) with pure client-side + live cluster module validation and strict rejection of top-level `"name"`.
 - [x] Add one-shot command/syntax discovery (`guide` Markdown + `guide --schema` machine-readable Click command introspection) and `status` diagnostics (readiness, version, identity, enabled vectorizers/modules, `/v1/mcp` probe, graceful RBAC fallback).
 - [x] Roll out shared AX runtime (`stderr` routing, global `--json` envelope, semantic exit codes, `--yes` guards, `-h`/`--help` examples) to remaining command groups (`tenant`, `alias`, `node`, `shard`, `replication`, `backup`, `export`, `role`, `user`).
 
@@ -91,7 +91,7 @@ Recheck these items on each `weaviate-client` pin change and before expanding th
   - Tier 1 (DDL/metadata): copy collection schemas, tenants, and aliases from local to WCD, automatically rewriting `text2vec-transformers` to `text2vec-weaviate` (`Snowflake/snowflake-arctic-embed-m-v1.5`), with `--dry-run` preview.
   - Tier 2 (prototype data copy): stream objects (and optionally precomputed vectors) for small local dev datasets, after empirically verifying vector-space parity (pooling, normalization, query prefix) between local `snowflake-snowflake-arctic-embed-m-v1.5-onnx` and WCD `text2vec-weaviate`.
 - Explicit demo dataset seeding (e.g., `demo load movies`).
-- Full `--dry-run` simulation across all mutating commands.
+- Consider live previews for explicit tenant names and named-collection shard updates. Keep previews scoped to observable state rather than adding `--dry-run` to every mutation.
 - Shell tab-completion updates for the `noun-verb` tree.
 
 ---
@@ -107,7 +107,7 @@ Recheck these items on each `weaviate-client` pin change and before expanding th
 - Resolved all 121 Pyright errors without raising the SDK minimum. Fixes included stale collection config annotations, shell completion without `--config-file`, and collection listing for vectorizers the SDK returns as plain strings. All 286 existing unit tests passed; no new tests were added.
 - Configured GitHub Actions to run `make lint` and `make typecheck` before the test jobs on pull requests and pushes to `main`. Removed Black's dependency and configuration. Both checks passed locally; the release workflow was unchanged.
 - Migrated all existing admin and DDL commands to `noun-verb` groups (`collection`, `tenant`, `alias`, `node`, `shard`, `replication`, `backup`, `export`, `role`, `user`) with `kebab-case` flags and no legacy `verb-noun` aliases. Redesigned `collection create` with `--from-file`/`--from-json` (`create_from_dict`) and `--property name:type`, and required explicit tenant names across `tenant` commands.
-- Surveyed `weaviate-client`, `wcloud`, `kubectl`, `aws` CLI, `supabase/cli`, `mongodb-atlas-cli`, `neonctl`, and `pscale` for declarative schema creation and AX contracts, then implemented the shared AX foundation (`errors.py`, `runtime.py`, `ConfigManager` env/flag precedence) and refactored the `collection` group (`collection create` simplified to JSON-only with `--template`, `--dry-run`, `--check-cluster`, `--if-not-exists`, and pure `specs/collection.py` client-side + live module validation; `collection delete --all` guarded by `--yes`).
+- Surveyed `weaviate-client`, `wcloud`, `kubectl`, `aws` CLI, `supabase/cli`, `mongodb-atlas-cli`, `neonctl`, and `pscale` for declarative schema creation and AX contracts, then implemented the shared AX foundation (`errors.py`, `runtime.py`, `ConfigManager` env/flag precedence) and refactored the `collection` group (`collection create` simplified to JSON-only with `--template`, `--if-not-exists`, and pure `specs/collection.py` client-side + live module validation; `collection delete --all` guarded by `--yes`).
 
 ### 2026.11.27
 - Ran isolated `claude -p` black-box eval traces (cluster inspect, collection lifecycle, validation recovery), fixed trace-discovered issues (rejecting `"vectorizer": "none"`/`vectorIndex*` with `"vectorConfig"`, 1-round `"name"` + `"type"` validation hints, and silencing `AuthlibDeprecationWarning` on startup), and added pair-isolated global `--env-file <path>`.

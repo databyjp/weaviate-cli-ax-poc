@@ -365,5 +365,5 @@ def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
         "from_json",
         "template",
         "dry_run",
-        "check_cluster",
+        "validate",
     } <= create_opts

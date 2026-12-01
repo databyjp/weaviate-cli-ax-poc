@@ -675,7 +675,7 @@ def test_collection_create_from_file_and_stdin_with_name_override(cli_runner, tm
         )
 
 
-def test_collection_create_dry_run_offline_and_check_cluster(cli_runner):
+def test_collection_create_validate_offline_and_dry_run_live(cli_runner):
     mock_client = MagicMock()
     mock_client.collections.exists.return_value = False
     mock_client.get_meta.return_value = {
@@ -686,7 +686,7 @@ def test_collection_create_dry_run_offline_and_check_cluster(cli_runner):
     mock_config.get_client.return_value = mock_client
 
     with patch("cli.ConfigManager", return_value=mock_config):
-        # Offline dry-run must not call get_client()
+        # Offline validation must not call get_client().
         offline = cli_runner.invoke(
             main,
             [
@@ -694,14 +694,14 @@ def test_collection_create_dry_run_offline_and_check_cluster(cli_runner):
                 "create",
                 "--from-json",
                 '{"class": "Articles", "vectorizer": "text2vec-transformers"}',
-                "--dry-run",
+                "--validate",
             ],
         )
         assert offline.exit_code == 0, offline.stdout
         mock_config.get_client.assert_not_called()
-        assert json.loads(offline.stdout)["data"]["dry_run"] is True
+        assert json.loads(offline.stdout)["data"]["cluster_checked"] is False
 
-        # --dry-run --check-cluster catches module not enabled on the cluster
+        # The live preview rejects modules missing from this cluster.
         live = cli_runner.invoke(
             main,
             [
@@ -710,7 +710,6 @@ def test_collection_create_dry_run_offline_and_check_cluster(cli_runner):
                 "--from-json",
                 '{"class": "Articles", "vectorizer": "text2vec-transformers"}',
                 "--dry-run",
-                "--check-cluster",
             ],
         )
         assert live.exit_code == 2
