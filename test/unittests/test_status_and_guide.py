@@ -1,4 +1,4 @@
-"""Unit tests for `weaviate-cli status` and `weaviate-cli guide`."""
+"""Unit tests for `weaviatectl status` and `weaviatectl guide`."""
 
 from __future__ import annotations
 
@@ -226,7 +226,7 @@ def test_guide_mcp_documents_tools_proxy_and_raw(cli_runner, isolated_env):
         result = cli_runner.invoke(main, ["guide", "mcp"])
     assert result.exit_code == 0, result.stderr
     assert "weaviate-collections-get-config" in result.stdout
-    assert "weaviate-cli mcp config" in result.stdout
+    assert "weaviatectl mcp config" in result.stdout
     assert "mcp-proxy" in result.stdout
     assert "which mcp-proxy" in result.stdout
     assert "--raw" in result.stdout
@@ -296,7 +296,7 @@ def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(
     result = cli_runner.invoke(main, ["guide"])
     assert result.exit_code == 0
     assert result.stderr == ""
-    assert result.stdout.startswith("# weaviate-cli guide")
+    assert result.stdout.startswith("# weaviatectl guide")
     workflows = result.stdout.split("## Common workflows", 1)[1]
     assert "collection create" in workflows
     assert "collection delete" not in workflows
@@ -312,7 +312,7 @@ def test_job_guide_explains_timeout_recovery(cli_runner: CliRunner, topic):
     result = cli_runner.invoke(main, ["guide", topic])
     assert result.exit_code == 0
     assert (
-        f"weaviate-cli {topic} get <id> --backend <backend> --wait-seconds 60"
+        f"weaviatectl {topic} get <id> --backend <backend> --wait-seconds 60"
         in result.stdout
     )
     assert "`WAIT_TIMEOUT`" in result.stdout and "do not resubmit" in result.stdout
@@ -324,8 +324,8 @@ def test_job_guide_explains_timeout_recovery(cli_runner: CliRunner, topic):
 def test_guide_cli_topic_filter_and_unknown_topic(cli_runner: CliRunner):
     res_topic = cli_runner.invoke(main, ["guide", "collection"])
     assert res_topic.exit_code == 0
-    assert "# weaviate-cli guide: collection" in res_topic.stdout
-    assert "### `weaviate-cli collection create" in res_topic.stdout
+    assert "# weaviatectl guide: collection" in res_topic.stdout
+    assert "### `weaviatectl collection create" in res_topic.stdout
     assert "--from-file" in res_topic.stdout
 
     res_bad = cli_runner.invoke(main, ["guide", "nonexistent"])
@@ -355,7 +355,7 @@ def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
     assert payload["error"] is None
     assert payload["metadata"]["command"] == "guide"
     schema = payload["data"]["schema"]
-    assert schema["path"] == "weaviate-cli"
+    assert schema["path"] == "weaviatectl"
     assert set(schema["subcommands"].keys()) == set(main.commands.keys())
 
     # Scoped schema for one group
@@ -400,4 +400,4 @@ def test_collection_count_discovery_points_to_cluster_stats(cli_runner):
     ]
     for text in (" ".join(help_result.stdout.split()), summary):
         assert "expensive" in text
-        assert "weaviate-cli node list --collections" in text
+        assert "weaviatectl node list --collections" in text

@@ -83,7 +83,7 @@ def get_alias_cli(app: CommandContext, alias_name: str) -> None:
                 code="ALIAS_NOT_FOUND",
                 message=f"Alias '{alias_name}' not found.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli alias list' to see existing aliases.",
+                hint="Run 'weaviatectl alias list' to see existing aliases.",
             )
 
     def _render_text() -> None:

@@ -83,7 +83,7 @@ def probe_mcp_endpoint(
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "weaviate-cli", "version": __version__},
+            "clientInfo": {"name": "weaviatectl", "version": __version__},
         },
     }
     try:

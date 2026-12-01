@@ -46,7 +46,7 @@ WCLOUD_ASSETS: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 WCLOUD_INSTALL_HINT = (
-    "Install wcloud via 'weaviate-cli cloud install-wcloud' (SHA-256 verified), "
+    "Install wcloud via 'weaviatectl cloud install-wcloud' (SHA-256 verified), "
     "'brew install weaviate/tap/weaviate-cloud', 'npm install -g weaviate-cloud', "
     "or point WEAVIATE_WCLOUD_PATH to an existing binary."
 )
@@ -184,7 +184,7 @@ class WcloudInstaller:
                 code="WCLOUD_NOT_FOUND",
                 message=f"WEAVIATE_WCLOUD_PATH points to '{override}', which is missing or not executable.",
                 exit_code=ExitCode.CONNECTIVITY,
-                hint="Fix WEAVIATE_WCLOUD_PATH or unset it to let weaviate-cli resolve wcloud automatically.",
+                hint="Fix WEAVIATE_WCLOUD_PATH or unset it to let weaviatectl resolve wcloud automatically.",
             )
 
         from_path = self._which("wcloud")

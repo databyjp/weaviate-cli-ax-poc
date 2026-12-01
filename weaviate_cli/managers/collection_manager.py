@@ -304,7 +304,7 @@ class CollectionManager:
                 code="COLLECTION_NOT_FOUND",
                 message=f"Collection '{collection}' does not exist.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
+                hint="Run 'weaviatectl collection list' to see existing collections.",
             )
         return response.json()
 
@@ -343,7 +343,7 @@ class CollectionManager:
                 exit_code=ExitCode.NOT_FOUND,
                 hint=(
                     "Pass --if-not-exists to succeed idempotently, provide a different NAME, "
-                    f"or delete it first with 'weaviate-cli collection delete {collection} --yes'."
+                    f"or delete it first with 'weaviatectl collection delete {collection} --yes'."
                 ),
             )
 
@@ -384,7 +384,7 @@ class CollectionManager:
                 code="COLLECTION_NOT_FOUND",
                 message=f"Collection '{collection}' does not exist.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
+                hint="Run 'weaviatectl collection list' to see existing collections.",
             )
 
     def plan_property_addition(

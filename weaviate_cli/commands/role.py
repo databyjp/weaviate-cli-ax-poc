@@ -112,9 +112,9 @@ def role_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli role create reader -p 'read_collections:*' -p 'read_data:*'\n"
-        "  weaviate-cli role create mcp-agent -p read_mcp -p 'read_collections:Articles' -p 'read_data:Articles:tenant-a'\n"
-        "  weaviate-cli role create ops-backup -p 'read_backups:*' -p 'crud_replicate:Articles:*'"
+        "  weaviatectl role create reader -p 'read_collections:*' -p 'read_data:*'\n"
+        "  weaviatectl role create mcp-agent -p read_mcp -p 'read_collections:Articles' -p 'read_data:Articles:tenant-a'\n"
+        "  weaviatectl role create ops-backup -p 'read_backups:*' -p 'crud_replicate:Articles:*'"
     ),
 )
 @click.argument("role_name")
@@ -217,7 +217,7 @@ def get_role_cli(app: CommandContext, role_name: str) -> None:
                 code="ROLE_NOT_FOUND",
                 message=f"Role '{role_name}' not found.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli role list' to see existing roles.",
+                hint="Run 'weaviatectl role list' to see existing roles.",
             )
         role_data = RoleManager.role_to_dict(role)
     app.ok(role_data, text_renderer=lambda: _render_role(role_data))
@@ -233,7 +233,7 @@ def delete_role_cli(app: CommandContext, role_name: str, yes: bool) -> None:
     app.require_confirmation(
         yes=yes,
         message=f"Deleting RBAC role '{role_name}' is destructive and requires --yes.",
-        hint=f"Re-run with 'weaviate-cli role delete {role_name} --yes' after confirming.",
+        hint=f"Re-run with 'weaviatectl role delete {role_name} --yes' after confirming.",
     )
 
     with app.sdk_client() as client:
@@ -360,7 +360,7 @@ def revoke_role_cli(
 
 _SHORT_PERMISSION_HELP = (
     "Permission in format action[:target[:subtarget]] (repeatable; "
-    "see 'weaviate-cli role create -h' or 'weaviate-cli guide role' for all permissions and shorthands)."
+    "see 'weaviatectl role create -h' or 'weaviatectl guide role' for all permissions and shorthands)."
 )
 
 
@@ -427,8 +427,8 @@ def revoke_permission_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli role check-permission viewer -p 'read_collections:Articles'\n"
-        "  weaviate-cli role check-permission mcp-agent -p read_mcp -p 'read_data:Articles'"
+        "  weaviatectl role check-permission viewer -p 'read_collections:Articles'\n"
+        "  weaviatectl role check-permission mcp-agent -p read_mcp -p 'read_data:Articles'"
     ),
 )
 @click.argument("role_name", shell_complete=role_name_complete)

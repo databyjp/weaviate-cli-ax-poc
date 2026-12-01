@@ -106,8 +106,8 @@ def backup_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli backup list --backend s3\n"
-        "  weaviate-cli backup list --backend filesystem --sort-asc"
+        "  weaviatectl backup list --backend s3\n"
+        "  weaviatectl backup list --backend filesystem --sort-asc"
     ),
 )
 @_backend_option("s3")
@@ -138,8 +138,8 @@ def list_backups_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli backup create bk-2026 --backend s3 --include Articles\n"
-        "  weaviate-cli backup create bk-rbac --backend azure --bucket backups --path prod/2026 --compression-level zstd-default --include-roles Admin"
+        "  weaviatectl backup create bk-2026 --backend s3 --include Articles\n"
+        "  weaviatectl backup create bk-rbac --backend azure --bucket backups --path prod/2026 --compression-level zstd-default --include-roles Admin"
     ),
 )
 @click.argument("backup_id")
@@ -301,8 +301,8 @@ def get_backup_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli backup restore bk-2026 --backend s3 --yes\n"
-        "  weaviate-cli backup restore bk-rbac --backend s3 --roles-restore all --users-restore all --cpu-for-restore 60 --yes"
+        "  weaviatectl backup restore bk-2026 --backend s3 --yes\n"
+        "  weaviatectl backup restore bk-rbac --backend s3 --roles-restore all --users-restore all --cpu-for-restore 60 --yes"
     ),
 )
 @click.argument("backup_id")
@@ -403,8 +403,8 @@ def restore_backup_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli backup cancel bk-2026 --backend s3\n"
-        "  weaviate-cli backup cancel bk-2026 --backend s3 --restore"
+        "  weaviatectl backup cancel bk-2026 --backend s3\n"
+        "  weaviatectl backup cancel bk-2026 --backend s3 --restore"
     ),
 )
 @click.argument("backup_id", type=BACKUP_OR_EXPORT_ID)

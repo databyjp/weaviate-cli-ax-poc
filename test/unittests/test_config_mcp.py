@@ -1,4 +1,4 @@
-"""Unit tests for `weaviate-cli config show` and `weaviate-cli mcp config`."""
+"""Unit tests for `weaviatectl config show` and `weaviatectl mcp config`."""
 
 from __future__ import annotations
 

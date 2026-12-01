@@ -66,8 +66,8 @@ def tenant_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli tenant create tenant-a tenant-b --collection Articles\n"
-        "  weaviate-cli tenant create tenant-c --collection Articles --state inactive"
+        "  weaviatectl tenant create tenant-a tenant-b --collection Articles\n"
+        "  weaviatectl tenant create tenant-c --collection Articles --state inactive"
     ),
 )
 @click.argument("tenants", type=TENANT, nargs=-1, required=True)
@@ -115,8 +115,8 @@ def create_tenants_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli tenant list --collection Articles\n"
-        "  weaviate-cli tenant list --collection Articles --state offloaded --prefix acme- --limit 50"
+        "  weaviatectl tenant list --collection Articles\n"
+        "  weaviatectl tenant list --collection Articles --state offloaded --prefix acme- --limit 50"
     ),
 )
 @click.option(
@@ -195,8 +195,8 @@ def list_tenants_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli tenant get tenant-a --collection Articles\n"
-        "  weaviate-cli tenant get tenant-a tenant-b --collection Articles"
+        "  weaviatectl tenant get tenant-a --collection Articles\n"
+        "  weaviatectl tenant get tenant-a tenant-b --collection Articles"
     ),
 )
 @click.argument("tenants", type=TENANT, nargs=-1, required=True)
@@ -229,8 +229,8 @@ def get_tenant_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli tenant update tenant-a --collection Articles --state offloaded\n"
-        "  weaviate-cli tenant update tenant-a tenant-b --collection Articles --state active"
+        "  weaviatectl tenant update tenant-a --collection Articles --state offloaded\n"
+        "  weaviatectl tenant update tenant-a tenant-b --collection Articles --state active"
     ),
 )
 @click.argument("tenants", type=TENANT, nargs=-1, required=True)
@@ -268,8 +268,8 @@ def update_tenants_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli tenant delete tenant-b --collection Articles --yes\n"
-        "  weaviate-cli tenant delete tenant-a tenant-b --collection Articles --yes"
+        "  weaviatectl tenant delete tenant-b --collection Articles --yes\n"
+        "  weaviatectl tenant delete tenant-a tenant-b --collection Articles --yes"
     ),
 )
 @click.argument("tenants", type=TENANT, nargs=-1, required=True)

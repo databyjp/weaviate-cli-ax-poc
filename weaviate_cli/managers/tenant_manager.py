@@ -112,7 +112,7 @@ class TenantManager:
                 code="COLLECTION_NOT_FOUND",
                 message=f"Collection '{collection}' does not exist in Weaviate.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
+                hint="Run 'weaviatectl collection list' to see existing collections.",
             )
 
         col = self.client.collections.get(collection)

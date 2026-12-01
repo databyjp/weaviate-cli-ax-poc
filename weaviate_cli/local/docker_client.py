@@ -285,7 +285,7 @@ class DockerClient:
                 exit_code=ExitCode.CONNECTIVITY,
                 hint=(
                     "Stop the conflicting process or change published ports in a "
-                    "custom Compose file ('weaviate-cli local template > docker-compose.yml')."
+                    "custom Compose file ('weaviatectl local template > docker-compose.yml')."
                 ),
             )
         raise CLIError(

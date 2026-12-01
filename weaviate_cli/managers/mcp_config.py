@@ -60,7 +60,7 @@ def build_mcp_config(
         server_entry: dict[str, Any] = {"command": "mcp-proxy", "args": args}
         transport = "stdio-proxy"
         prerequisites.append(
-            "Install 'mcp-proxy' (not bundled with weaviate-cli): "
+            "Install 'mcp-proxy' (not bundled with weaviatectl): "
             "e.g. 'uv tool install mcp-proxy', 'pipx install mcp-proxy', or 'pip install mcp-proxy'."
         )
         prerequisites.append(

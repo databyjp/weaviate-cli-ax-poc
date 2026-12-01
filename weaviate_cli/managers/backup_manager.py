@@ -236,7 +236,7 @@ class BackupManager:
                     "COLLECTION_NOT_FOUND",
                     f"Collection '{collection}' does not exist in Weaviate. Cannot include in backup.",
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli collection list' to see existing collections.",
+                    hint="Run 'weaviatectl collection list' to see existing collections.",
                 )
         for collection in exclude or ():
             if not self.client.collections.exists(collection):
@@ -244,7 +244,7 @@ class BackupManager:
                     "COLLECTION_NOT_FOUND",
                     f"Collection '{collection}' does not exist in Weaviate. Cannot exclude from backup.",
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli collection list' to see existing collections.",
+                    hint="Run 'weaviatectl collection list' to see existing collections.",
                 )
 
         resolved_compression = _resolve_compression_level(compression_level)
@@ -337,7 +337,7 @@ class BackupManager:
                 "MISSING_BACKUP_ID",
                 "Backup ID is required.",
                 exit_code=ExitCode.USAGE,
-                hint="Use 'weaviate-cli backup list' to list backups.",
+                hint="Use 'weaviatectl backup list' to list backups.",
             )
 
         backup_location = _build_backup_location(backend, bucket, path)

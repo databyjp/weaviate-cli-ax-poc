@@ -123,6 +123,19 @@ def test_classify_connection_error_hints():
     assert cloud_err.exit_code == ExitCode.CONNECTIVITY
     assert cloud_err.hint and "https://demo.weaviate.cloud" in cloud_err.hint
 
+    eperm_cause = PermissionError(1, "Operation not permitted")
+    sandbox_exc = WeaviateConnectionError("Connection to Weaviate failed.")
+    sandbox_exc.__cause__ = eperm_cause
+    sandbox_err = classify_exception(
+        sandbox_exc,
+        target="localhost:8080",
+        config_source="default_localhost",
+    )
+    assert sandbox_err.exit_code == ExitCode.CONNECTIVITY
+    assert sandbox_err.code == "CONNECTION_FAILED"
+    assert sandbox_err.hint and "Operation not permitted" in sandbox_err.hint
+    assert "sandbox" in sandbox_err.hint
+
 
 @pytest.mark.parametrize(
     ("status_code", "expected_exit", "expected_code"),

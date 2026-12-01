@@ -288,7 +288,7 @@ def test_mutation_rejects_missing_collection(mock_client, operation, args):
     assert exc_info.value.message == "Collection 'Missing' does not exist."
     assert (
         exc_info.value.hint
-        == "Run 'weaviate-cli collection list' to see existing collections."
+        == "Run 'weaviatectl collection list' to see existing collections."
     )
     mock_client.collections.exists.assert_called_once_with("Missing")
     mock_client.collections.get.assert_not_called()

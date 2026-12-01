@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import sys
 from dataclasses import dataclass
 from enum import IntEnum
@@ -74,7 +75,34 @@ class CLIError(Exception):
         return payload
 
 
-def _connection_hint(target: str | None, config_source: str | None) -> str:
+def is_permission_denied_socket_error(exc: BaseException) -> bool:
+    """Return True if exc or its cause chain indicates an OS-level EPERM socket denial."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, OSError) and cur.errno == errno.EPERM:
+            return True
+        if "operation not permitted" in str(cur).lower():
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _connection_hint(
+    target: str | None,
+    config_source: str | None,
+    *,
+    permission_denied: bool = False,
+) -> str:
+    if permission_denied:
+        target_label = f" to {target}" if target else ""
+        return (
+            f"The OS denied opening a network connection{target_label} "
+            "(Operation not permitted). Check local firewall or OS permissions, "
+            "or if running inside a restricted shell or agent sandbox, allow "
+            "network access or run outside the sandbox."
+        )
     if config_source == "default_localhost":
         return (
             "No Weaviate target was configured, so the CLI defaulted to localhost:8080. "
@@ -171,7 +199,11 @@ def _classify_exception_inner(  # noqa: C901
             code="CONNECTION_FAILED",
             message=str(exc) or "Failed to connect to Weaviate.",
             exit_code=ExitCode.CONNECTIVITY,
-            hint=_connection_hint(target, config_source),
+            hint=_connection_hint(
+                target,
+                config_source,
+                permission_denied=is_permission_denied_socket_error(exc),
+            ),
         )
 
     if isinstance(exc, UnexpectedStatusCodeError):
@@ -219,7 +251,7 @@ def _classify_exception_inner(  # noqa: C901
                     exit_code=ExitCode.RUNTIME,
                     hint=(
                         "Enable the required module on your Weaviate cluster "
-                        "(run 'weaviate-cli status' to see currently enabled modules)."
+                        "(run 'weaviatectl status' to see currently enabled modules)."
                     ),
                     details={"status_code": status_code},
                 )

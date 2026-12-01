@@ -12,7 +12,9 @@ from weaviate_cli.errors import CLIError
 from weaviate_cli.main import main
 
 
-@pytest.fixture(params=[["create", "reader"], ["update", "reader", "--rotate-api-key"]])
+@pytest.fixture(
+    params=[["create", "reader"], ["update", "reader", "--rotate-api-key", "--yes"]]
+)
 def user_command(request):
     return ["user", *request.param]
 

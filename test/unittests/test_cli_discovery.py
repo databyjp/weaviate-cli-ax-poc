@@ -32,7 +32,7 @@ class RejectSDK:
 
 sys.meta_path.insert(0, RejectSDK())
 from weaviate_cli.main import main
-main(prog_name='weaviate-cli')
+main(prog_name='weaviatectl')
 """
 
 
@@ -61,16 +61,16 @@ def malformed_profile_env(tmp_path):
 @pytest.mark.parametrize(
     ("args", "expected"),
     [
-        (["--help"], "Usage: weaviate-cli"),
-        (["--version"], "Weaviate CLI version"),
-        (["collection", "-h"], "Usage: weaviate-cli collection"),
+        (["--help"], "Usage: weaviatectl"),
+        (["--version"], "weaviatectl version"),
+        (["collection", "-h"], "Usage: weaviatectl collection"),
         (["collection", "add-vector", "--help"], "--filter-strategy"),
         (["user", "create", "--help"], "--expires-at"),
         (["user", "update", "--help"], "--clear-expiry"),
-        (["guide"], "# weaviate-cli guide"),
-        (["guide", "role"], "# weaviate-cli guide: role"),
-        (["guide", "--schema"], '"path": "weaviate-cli collection add-vector"'),
-        (["guide", "--schema", "backup"], '"path": "weaviate-cli backup restore"'),
+        (["guide"], "# weaviatectl guide"),
+        (["guide", "role"], "# weaviatectl guide: role"),
+        (["guide", "--schema"], '"path": "weaviatectl collection add-vector"'),
+        (["guide", "--schema", "backup"], '"path": "weaviatectl backup restore"'),
     ],
 )
 def test_cli_discovery_without_sdk_or_profile(malformed_profile_env, args, expected):
@@ -132,8 +132,8 @@ def test_new_role_name_completion_without_sdk(malformed_profile_env):
         [],
         {
             **malformed_profile_env,
-            "_WEAVIATE_CLI_COMPLETE": "bash_complete",
-            "COMP_WORDS": "weaviate-cli role create rea",
+            "_WEAVIATECTL_COMPLETE": "bash_complete",
+            "COMP_WORDS": "weaviatectl role create rea",
             "COMP_CWORD": "3",
         },
     )
@@ -163,7 +163,7 @@ def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
         "get",
     ]
     monkeypatch.delenv("COMP_WORDS", raising=False)
-    completion = BashComplete(main, {}, "weaviate-cli", "_WEAVIATE_CLI_COMPLETE")
+    completion = BashComplete(main, {}, "weaviatectl", "_WEAVIATECTL_COMPLETE")
     with (
         patch("weaviate_cli.completion.complete.ConfigManager") as config,
         patch("weaviate_cli.completion.complete.prepare_sdk") as prepare,
@@ -194,7 +194,7 @@ def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
 @pytest.mark.parametrize("group", ["collection", "role"])
 @pytest.mark.parametrize("failure", ["config", "connect", "list"])
 def test_dynamic_name_completion_returns_no_matches_on_failure(group, failure, capsys):
-    completion = BashComplete(main, {}, "weaviate-cli", "_WEAVIATE_CLI_COMPLETE")
+    completion = BashComplete(main, {}, "weaviatectl", "_WEAVIATECTL_COMPLETE")
     with patch("weaviate_cli.completion.complete.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         if failure == "config":
@@ -214,7 +214,7 @@ def test_dynamic_name_completion_returns_no_matches_on_failure(group, failure, c
 
 @pytest.mark.parametrize("group", ["collection", "role"])
 def test_invalid_explicit_profile_never_completes_from_default(tmp_path, group):
-    completion = BashComplete(main, {}, "weaviate-cli", "_WEAVIATE_CLI_COMPLETE")
+    completion = BashComplete(main, {}, "weaviatectl", "_WEAVIATECTL_COMPLETE")
     args = ["--config-file", str(tmp_path / "missing.json"), group, "get"]
     with patch("weaviate_cli.completion.complete.ConfigManager") as config:
         assert completion.get_completions(args, "rea") == []

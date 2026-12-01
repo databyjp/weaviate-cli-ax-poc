@@ -239,7 +239,8 @@ def test_role_list_rejects_mine_with_user_before_connecting(cli_runner):
 
 
 @pytest.mark.parametrize(
-    "flags", [["--activate"], ["--deactivate"], ["--deactivate", "--revoke-key"]]
+    "flags",
+    [["--activate"], ["--deactivate"], ["--deactivate", "--revoke-key", "--yes"]],
 )
 def test_unchanged_user_has_no_success_receipt(cli_runner, flags):
     with patch("weaviate_cli.main.ConfigManager") as config:

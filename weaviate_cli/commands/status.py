@@ -1,4 +1,4 @@
-"""Click command for `weaviate-cli status`."""
+"""Click command for `weaviatectl status`."""
 
 from __future__ import annotations
 
@@ -73,9 +73,9 @@ def _render_status_text(status: dict[str, Any]) -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli status\n"
-        "  weaviate-cli --env-file .env status\n"
-        "  weaviate-cli --url https://demo.weaviate.cloud --api-key $KEY status"
+        "  weaviatectl status\n"
+        "  weaviatectl --env-file .env status\n"
+        "  weaviatectl --url https://demo.weaviate.cloud --api-key $KEY status"
     ),
 )
 def status_command(app: CommandContext) -> None:

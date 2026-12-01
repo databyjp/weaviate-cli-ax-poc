@@ -107,6 +107,6 @@ class ReplicationManager:
                     code="REPLICATION_TIMEOUT",
                     message=f"Timed out after {int(timeout)}s waiting for replication '{op_id}' (last state: {state}).",
                     exit_code=ExitCode.RUNTIME,
-                    hint=f"Check progress with 'weaviate-cli replication get {op_id} --history'.",
+                    hint=f"Check progress with 'weaviatectl replication get {op_id} --history'.",
                 )
             sleep_fn(poll_interval)

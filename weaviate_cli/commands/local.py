@@ -1,4 +1,4 @@
-"""Click commands for local Docker Weaviate cluster lifecycle (`weaviate-cli local`)."""
+"""Click commands for local Docker Weaviate cluster lifecycle (`weaviatectl local`)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from weaviate_cli.local import (
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
+    yes_option,
 )
 
 
@@ -24,7 +25,7 @@ def _render_local_status_text(data: dict[str, Any]) -> None:
     header = f"State:       {state}" + (f" ({action})" if action else "")
     click.echo(header)
     if state == "not_created":
-        click.echo("Start one with: weaviate-cli local start")
+        click.echo("Start one with: weaviatectl local start")
         return
 
     mode = data.get("mode") or "default"
@@ -95,7 +96,7 @@ def _render_stop_text(data: dict[str, Any]) -> None:
 
 def _render_destroy_text(data: dict[str, Any]) -> None:
     if data.get("already_absent"):
-        click.echo("No weaviate-cli-managed local cluster exists.")
+        click.echo("No weaviatectl-managed local cluster exists.")
         return
     click.echo(
         "Destroyed local Weaviate cluster "
@@ -121,10 +122,10 @@ def local_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli local start\n"
-        "  weaviate-cli local start --vectorizer none\n"
-        "  weaviate-cli local template > docker-compose.yml\n"
-        "  weaviate-cli local start --compose-file docker-compose.yml"
+        "  weaviatectl local start\n"
+        "  weaviatectl local start --vectorizer none\n"
+        "  weaviatectl local template > docker-compose.yml\n"
+        "  weaviatectl local start --compose-file docker-compose.yml"
     ),
 )
 @click.option(
@@ -141,7 +142,7 @@ def local_group() -> None:
     "compose_file",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Path to a custom docker-compose.yml file (run 'weaviate-cli local template' to generate one).",
+    help="Path to a custom docker-compose.yml file (run 'weaviatectl local template' to generate one).",
 )
 def local_start(
     app: CommandContext,
@@ -178,8 +179,8 @@ def local_start(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli local template > docker-compose.yml\n"
-        "  weaviate-cli local start --compose-file docker-compose.yml"
+        "  weaviatectl local template > docker-compose.yml\n"
+        "  weaviatectl local start --compose-file docker-compose.yml"
     ),
 )
 @click.option(
@@ -207,8 +208,8 @@ def local_template(app: CommandContext) -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli local status\n"
-        "  weaviate-cli local status --show-env"
+        "  weaviatectl local status\n"
+        "  weaviatectl local status --show-env"
     ),
 )
 @click.option(
@@ -227,7 +228,7 @@ def local_status(app: CommandContext, show_env: bool) -> None:
 
 @local_group.command(
     "stop",
-    epilog="\b\nExamples:\n  weaviate-cli local stop",
+    epilog="\b\nExamples:\n  weaviatectl local stop",
 )
 def local_stop(app: CommandContext) -> None:
     """Stop the managed local Weaviate cluster while preserving its data volume.
@@ -245,8 +246,8 @@ def local_stop(app: CommandContext) -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli local logs\n"
-        "  weaviate-cli local logs --service vectorizer --tail 50"
+        "  weaviatectl local logs\n"
+        "  weaviatectl local logs --service vectorizer --tail 50"
     ),
 )
 @click.option(
@@ -275,13 +276,10 @@ def local_logs(
 
 @local_group.command(
     "destroy",
-    epilog="\b\nExamples:\n  weaviate-cli local destroy --yes",
+    epilog="\b\nExamples:\n  weaviatectl local destroy --yes",
 )
-@click.option(
-    "--yes",
-    is_flag=True,
-    default=False,
-    help="Confirm removal of the managed local containers, network, and persistent data volume.",
+@yes_option(
+    "Confirm removal of the managed local containers, network, and persistent data volume."
 )
 def local_destroy(
     app: CommandContext,
@@ -299,7 +297,7 @@ def local_destroy(
             "Destroying the local cluster permanently deletes its containers "
             "and persistent data volume."
         ),
-        hint="Re-run with '--yes' to confirm: weaviate-cli local destroy --yes",
+        hint="Re-run with '--yes' to confirm: weaviatectl local destroy --yes",
     )
     manager = LocalManager()
     result = manager.destroy()
