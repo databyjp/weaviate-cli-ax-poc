@@ -2,9 +2,45 @@ from collections.abc import Iterator
 
 from weaviate import WeaviateClient
 from weaviate.collections.classes.config import ShardStatus
+from weaviate.exceptions import UnexpectedStatusCodeError
+from weaviate.outputs.cluster import ShardingState
 
 from weaviate_cli.defaults import GetShardsDefaults, UpdateShardsDefaults
 from weaviate_cli.errors import CLIError, ExitCode
+
+
+def get_sharding_state(
+    client: WeaviateClient, collection: str, shard: str | None
+) -> ShardingState:
+    """Read shard replicas, distinguishing an unsupported endpoint from missing state."""
+    try:
+        state = client.cluster.query_sharding_state(collection=collection, shard=shard)
+    except UnexpectedStatusCodeError as exc:
+        if exc.status_code == 501:
+            raise CLIError(
+                code="SHARDING_STATE_UNSUPPORTED",
+                message=(
+                    f"Sharding state endpoint returned HTTP 501 Not Implemented for "
+                    f"collection '{collection}'."
+                ),
+                exit_code=ExitCode.RUNTIME,
+                hint=(
+                    "The sharding-state endpoint requires a cluster with replication "
+                    "enabled. Use 'weaviate-cli shard list --collection "
+                    f"{collection}' or 'weaviate-cli node list --collection "
+                    f"{collection}' to inspect shard status."
+                ),
+                details={"status_code": 501},
+            ) from exc
+        raise
+    if not state:
+        raise CLIError(
+            code="SHARDING_STATE_NOT_FOUND",
+            message=f"No sharding state found for collection '{collection}'.",
+            exit_code=ExitCode.NOT_FOUND,
+        )
+
+    return state
 
 
 class ShardManager:
@@ -38,7 +74,11 @@ class ShardManager:
     ) -> Iterator[tuple[str, list[str]]]:
         """Apply updates during iteration, yielding each completed collection before starting the next."""
         if status not in ("READY", "READONLY"):
-            raise ValueError("Shard status must be READY or READONLY.")
+            raise CLIError(
+                "INVALID_INPUT",
+                "Shard status must be READY or READONLY.",
+                exit_code=ExitCode.USAGE,
+            )
         if all and collection is not None:
             raise CLIError(
                 "CONFLICTING_OPTIONS",

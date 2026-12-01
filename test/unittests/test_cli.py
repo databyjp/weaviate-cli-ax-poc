@@ -1206,6 +1206,7 @@ def test_tenant_list_filters_multi_get_and_delete_yes_cli(cli_runner):
         "beta-1": Tenant(name="beta-1", activity_status=TenantActivityStatus.ONLOADING),
     }
     active = mock_col.tenants.get.return_value["acme-1"]
+    mock_client.get_meta.return_value = {"version": "1.30.0"}
     mock_col.tenants.get_by_name.side_effect = [active, None, active, None]
     mock_client.collections.get.return_value = mock_col
     mock_config = MagicMock()

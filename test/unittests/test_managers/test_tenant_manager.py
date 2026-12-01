@@ -1,8 +1,9 @@
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, call
 
 import pytest
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
+from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.tenant_manager import TenantManager
 
 # ---------------------------------------------------------------------------
@@ -10,7 +11,6 @@ from weaviate_cli.managers.tenant_manager import TenantManager
 # ---------------------------------------------------------------------------
 
 WEAVIATE_VERSION_GTE_1_25 = "1.26.0"
-WEAVIATE_VERSION_LT_1_25 = "1.24.0"
 
 
 # ---------------------------------------------------------------------------
@@ -71,371 +71,160 @@ def _make_manager_and_collection(
     return TenantManager(mock_client), mock_collection
 
 
-# ---------------------------------------------------------------------------
-# create_tenants
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize("tenants", [[], None])
+def test_empty_tenants_never_mutates(mock_client, operation, tenants):
+    manager, col = _make_manager_and_collection(mock_client)
+    with pytest.raises(CLIError) as exc:
+        getattr(manager, f"{operation}_tenants")("Books", tenants)
+    assert (exc.value.code, exc.value.exit_code) == ("MISSING_TENANTS", 2)
+    assert not col.tenants.method_calls
 
 
-class TestCreateTenants:
-    def test_raises_when_collection_does_not_exist(
-        self, mock_client: MagicMock
-    ) -> None:
-        """create_tenants raises when the target collection is missing."""
-        manager, _ = _make_manager_and_collection(mock_client, collection_exists=False)
+@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize(
+    "collection,exists,enabled,code,exit_code",
+    [
+        (None, True, True, "MISSING_COLLECTION", 2),
+        ("Books", False, True, "COLLECTION_NOT_FOUND", 4),
+        ("Books", True, False, "MULTI_TENANCY_DISABLED", 2),
+    ],
+)
+def test_mutation_requires_mt_collection(
+    mock_client, operation, collection, exists, enabled, code, exit_code
+):
+    manager, col = _make_manager_and_collection(
+        mock_client, collection_exists=exists, mt_enabled=enabled
+    )
+    with pytest.raises(CLIError) as exc:
+        getattr(manager, f"{operation}_tenants")(collection, ["t1"])
+    assert (exc.value.code, exc.value.exit_code) == (code, exit_code)
+    if not enabled:
+        assert exc.value.hint and "multiTenancyConfig" in exc.value.hint
+    assert not col.tenants.method_calls
 
-        with pytest.raises(Exception, match="does not exist"):
-            manager.create_tenants(collection="Missing")
 
-    def test_raises_when_multi_tenancy_not_enabled(
-        self, mock_client: MagicMock
-    ) -> None:
-        """create_tenants raises when MT is disabled on the collection."""
-        manager, _ = _make_manager_and_collection(mock_client, mt_enabled=False)
-
-        with pytest.raises(Exception, match="does not have multi-tenancy enabled"):
-            manager.create_tenants(collection="TestCollection")
-
-    def test_creates_numbered_tenants_from_zero(self, mock_client: MagicMock) -> None:
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        # No existing tenants
-        mock_collection.tenants.get.return_value = {}
-
-        tenant_suffix = "Tenant"
-        number_tenants = 3
-        expected_names = [f"{tenant_suffix}-{i}" for i in range(number_tenants)]
-
-        # get_by_names returns a dict with the right statuses
-        created = {
-            name: _make_tenant(TenantActivityStatus.ACTIVE) for name in expected_names
+@pytest.mark.parametrize("version", ["1.24.9", "1.25.0", "1.30.0"])
+@pytest.mark.parametrize("verified", [True, False])
+def test_create_verifies_only_new_names(mock_client, version, verified):
+    manager, col = _make_manager_and_collection(mock_client, version=version)
+    names = ["t1", "t2"]
+    expected = [
+        Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE) for name in names
+    ]
+    col.tenants.get_by_name.return_value = None
+    observed = dict(zip(names, expected)) if verified else {"t1": expected[0]}
+    if version == "1.24.9":
+        col.tenants.get.return_value = {
+            **observed,
+            "unrelated": _make_tenant(TenantActivityStatus.INACTIVE),
         }
-        mock_collection.tenants.get_by_names.return_value = created
+    else:
+        col.tenants.get_by_names.return_value = observed
 
-        result = manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix=tenant_suffix,
-            number_tenants=number_tenants,
-            state="active",
-        )
+    if verified:
+        result = manager.create_tenants("Books", ["t1", "t2", "t1"], state="active")
+        assert result["tenants_created"] == 2
+    else:
+        with pytest.raises(CLIError, match="Missing: t2") as exc:
+            manager.create_tenants("Books", ["t1", "t2", "t1"], state="active")
+        assert (exc.value.code, exc.value.exit_code) == ("TENANT_CREATE_UNVERIFIED", 1)
+    col.tenants.create.assert_called_once_with(expected)
+    assert col.tenants.get_by_name.call_args_list == [call("t1"), call("t2")]
+    if version == "1.24.9":
+        col.tenants.get.assert_called_once_with()
+        col.tenants.get_by_names.assert_not_called()
+    else:
+        col.tenants.get.assert_not_called()
+        col.tenants.get_by_names.assert_called_once_with(names)
 
-        mock_collection.tenants.create.assert_called_once_with(
-            [
-                Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE)
-                for name in expected_names
-            ]
-        )
-        assert result["status"] == "success"
-        assert result["tenants_created"] == number_tenants
-        message = result["message"]
-        assert str(number_tenants) in message and "tenants added" in message
-        assert "'ACTIVE'" in message and "TenantActivityStatus." not in message
 
-    def test_continues_numbering_from_highest_plus_one(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        When existing tenants are present that follow the pattern, new tenants
-        continue numbering from highest_index + 1.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        # Existing tenants: Tenant-0 and Tenant-1 (highest index = 1)
-        existing = {
-            "Tenant-0": _make_tenant(TenantActivityStatus.ACTIVE),
-            "Tenant-1": _make_tenant(TenantActivityStatus.ACTIVE),
+@pytest.mark.parametrize("version", ["1.24.9", "1.25.0", "1.30.0"])
+@pytest.mark.parametrize("verified", [True, False])
+def test_update_verifies_only_requested_names(mock_client, version, verified):
+    manager, col = _make_manager_and_collection(mock_client, version=version)
+    names = ["t1", "t2"]
+    before = [
+        Tenant(name=n, activity_status=TenantActivityStatus.INACTIVE) for n in names
+    ]
+    expected = [
+        Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE) for n in names
+    ]
+    after = [expected[0], expected[1] if verified else None]
+    if version == "1.24.9":
+        col.tenants.get_by_name.side_effect = before
+        col.tenants.get.return_value = {
+            "unrelated": before[0],
+            **{t.name: t for t in after if t},
         }
-        mock_collection.tenants.get.return_value = existing
+    else:
+        col.tenants.get_by_name.side_effect = before + after
 
-        number_new = 2
-        # Expected new names start from index 2
-        expected_new_names = ["Tenant-2", "Tenant-3"]
-        created = {
-            name: _make_tenant(TenantActivityStatus.ACTIVE)
-            for name in expected_new_names
-        }
-        mock_collection.tenants.get_by_names.return_value = created
-
-        result = manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=number_new,
-            state="active",
-        )
-
-        # Verify get_by_names was called with the new names only
-        mock_collection.tenants.get_by_names.assert_called_once_with(expected_new_names)
-        message = result["message"]
-        assert str(number_new) in message
-
-    def test_skips_tenant_with_non_numeric_index_in_suffix_pattern(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        When an existing tenant matches the suffix prefix but has a non-numeric
-        index (e.g. "Tenant-abc"), it is silently skipped for index tracking.
-        New tenants are still generated from index 0.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        # "Tenant-abc" matches prefix "Tenant-" but index is non-numeric → skipped
-        non_numeric = _make_tenant(TenantActivityStatus.ACTIVE)
-        # Single get() call: used for both resolve and filter
-        mock_collection.tenants.get.return_value = {"Tenant-abc": non_numeric}
-        new_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        mock_collection.tenants.get_by_names.return_value = {"Tenant-0": new_tenant}
-
-        # Should succeed: generates "Tenant-0" because highest_index stays -1
-        result = manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="active",
-        )
-
-        mock_collection.tenants.create.assert_called_once()
-        message = result["message"]
-        assert "1" in message
-
-    def test_ignores_tenants_with_different_suffix(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        When an existing tenant does not start with the provided suffix,
-        it is ignored and new tenants are generated from index 0.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        other_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        # Single get() call: used for both resolve and filter
-        mock_collection.tenants.get.return_value = {"OtherSuffix-0": other_tenant}
-        new_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        mock_collection.tenants.get_by_names.return_value = {"Tenant-0": new_tenant}
-
-        result = manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="active",
-        )
-
-        mock_collection.tenants.create.assert_called_once()
-        message = result["message"]
-        assert "1" in message
-
-    def test_uses_batching_when_tenant_batch_size_provided(
-        self, mock_client: MagicMock
-    ) -> None:
-        """When tenant_batch_size is given, tenants.create is called in batches."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        mock_collection.tenants.get.return_value = {}
-
-        number_tenants = 5
-        batch_size = 2
-        expected_names = [f"Tenant-{i}" for i in range(number_tenants)]
-        created = {
-            name: _make_tenant(TenantActivityStatus.ACTIVE) for name in expected_names
-        }
-        mock_collection.tenants.get_by_names.return_value = created
-
-        manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=number_tenants,
-            tenant_batch_size=batch_size,
-            state="active",
-        )
-
-        # 5 tenants with batch_size=2 → 3 calls: [0,1], [2,3], [4]
-        assert mock_collection.tenants.create.call_count == 3
-
-    def test_raises_when_not_all_tenants_were_created(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        If get_by_names returns fewer tenants than requested,
-        create_tenants raises a descriptive error.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        mock_collection.tenants.get.return_value = {}
-        # Only 1 of 2 tenants came back from the server
-        mock_collection.tenants.get_by_names.return_value = {
-            "Tenant-0": _make_tenant(TenantActivityStatus.ACTIVE),
-        }
-
-        with pytest.raises(Exception, match="Not all requested tenants were created"):
-            manager.create_tenants(
-                collection="TestCollection",
-                tenant_suffix="Tenant",
-                number_tenants=2,
-                state="active",
-            )
-
-    def test_uses_get_fallback_for_version_lt_1_25(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        For Weaviate < 1.25.0, verification falls back to tenants.get() instead
-        of tenants.get_by_names().
-
-        create_tenants calls tenants.get() twice:
-          1. In create_tenants (resolve + filter, single fetch)
-          2. In _verify_tenant_creation (fallback for old versions)
-        """
-        manager, mock_collection = _make_manager_and_collection(
-            mock_client, version=WEAVIATE_VERSION_LT_1_25
-        )
-
-        expected_names = ["Tenant-0", "Tenant-1"]
-        all_tenants = {
-            name: _make_tenant(TenantActivityStatus.ACTIVE) for name in expected_names
-        }
-        # Call 1 (resolve + filter): no existing → generates Tenant-0, Tenant-1
-        # Call 2 (verify, old-version fallback): returns created tenants
-        mock_collection.tenants.get.side_effect = [{}, all_tenants]
-
-        result = manager.create_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=2,
-            state="active",
-        )
-
-        # get_by_names must NOT have been called for old versions
-        mock_collection.tenants.get_by_names.assert_not_called()
-        message = result["message"]
-        assert "2" in message
+    if verified:
+        result = manager.update_tenants("Books", ["t1", "t2", "t1"], state="active")
+        assert result["tenants_updated"] == 2
+    else:
+        with pytest.raises(CLIError) as exc:
+            manager.update_tenants("Books", ["t1", "t2", "t1"], state="active")
+        assert (exc.value.code, exc.value.exit_code) == ("TENANT_UPDATE_UNVERIFIED", 1)
+    col.tenants.update.assert_called_once_with(expected)
+    _assert_named_checks(col, version)
 
 
-# ---------------------------------------------------------------------------
-# delete_tenants
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("version", ["1.24.9", "1.25.0", "1.30.0"])
+@pytest.mark.parametrize("verified", [True, False])
+def test_delete_verifies_only_requested_names(mock_client, version, verified):
+    manager, col = _make_manager_and_collection(mock_client, version=version)
+    before = [
+        Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE)
+        for n in ["t1", "t2"]
+    ]
+    if version == "1.24.9":
+        col.tenants.get_by_name.side_effect = before
+        col.tenants.get.return_value = {"unrelated": before[0]}
+        if not verified:
+            col.tenants.get.return_value["t2"] = before[1]
+    else:
+        col.tenants.get_by_name.side_effect = before + [
+            None,
+            None if verified else before[1],
+        ]
+
+    if verified:
+        result = manager.delete_tenants("Books", ["t1", "t2", "t1"])
+        assert result["tenants_deleted"] == 2
+    else:
+        with pytest.raises(CLIError, match="still present: t2") as exc:
+            manager.delete_tenants("Books", ["t1", "t2", "t1"])
+        assert (exc.value.code, exc.value.exit_code) == ("TENANT_DELETE_UNVERIFIED", 1)
+    col.tenants.remove.assert_called_once_with(["t1", "t2"])
+    _assert_named_checks(col, version)
 
 
-class TestDeleteTenants:
-    def test_raises_when_collection_does_not_exist(
-        self, mock_client: MagicMock
-    ) -> None:
-        """delete_tenants raises when the target collection is missing."""
-        manager, _ = _make_manager_and_collection(mock_client, collection_exists=False)
-
-        with pytest.raises(Exception, match="does not exist"):
-            manager.delete_tenants(collection="Missing")
-
-    def test_raises_when_multi_tenancy_not_enabled(
-        self, mock_client: MagicMock
-    ) -> None:
-        """delete_tenants raises when MT is disabled."""
-        manager, _ = _make_manager_and_collection(mock_client, mt_enabled=False)
-
-        with pytest.raises(Exception, match="does not have multi-tenancy enabled"):
-            manager.delete_tenants(collection="TestCollection")
-
-    def test_raises_when_no_tenants_present(self, mock_client: MagicMock) -> None:
-        """delete_tenants raises when the collection has no tenants."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        mock_collection.tenants.get.return_value = {}
-
-        with pytest.raises(Exception, match="No tenants present"):
-            manager.delete_tenants(
-                collection="TestCollection",
-                tenant_suffix="Tenant",
-                number_tenants=1,
-            )
-
-    def test_deletes_selected_tenants(self, mock_client: MagicMock) -> None:
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        tenant_name = "Tenant-0"
-        mock_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-
-        # get() for initial listing; get_by_names() for post-delete verification
-        mock_collection.tenants.get.return_value = {tenant_name: mock_tenant}
-        mock_collection.tenants.get_by_names.return_value = {}
-
-        result = manager.delete_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-        )
-
-        mock_collection.tenants.remove.assert_called_once_with([tenant_name])
-        assert result["status"] == "success"
-        assert result["tenants_deleted"] == 1
-        assert "1" in result["message"] and "deleted" in result["message"]
-
-    def test_deletes_only_up_to_number_tenants(self, mock_client: MagicMock) -> None:
-        """
-        When there are more tenants than number_tenants, only the first
-        number_tenants are deleted.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        tenants = {
-            f"Tenant-{i}": _make_tenant(TenantActivityStatus.ACTIVE) for i in range(5)
-        }
-        mock_collection.tenants.get.return_value = tenants
-        # Verification finds no remaining tenants.
-        mock_collection.tenants.get_by_names.return_value = {}
-
-        manager.delete_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=2,
-        )
-
-        # Batch delete: single call with list of tenants to delete
-        mock_collection.tenants.remove.assert_called_once()
-        removed = mock_collection.tenants.remove.call_args[0][0]
-        assert len(removed) == 2
-
-    def test_deletes_using_tenants_list(self, mock_client: MagicMock) -> None:
-        """Named deletes verify both existence and removal by name."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        specific_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        mock_collection.tenants.get_by_name.side_effect = [specific_tenant, None]
-
-        manager.delete_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            tenants_list=["Tenant-5"],
-            number_tenants=1,
-        )
-
-        # get() should NOT be called when tenants_list is provided
-        mock_collection.tenants.get.assert_not_called()
-        assert mock_collection.tenants.get_by_name.call_count == 2
-        mock_collection.tenants.remove.assert_called_once_with(["Tenant-5"])
-
-    def test_delete_all_with_wildcard_suffix(self, mock_client: MagicMock) -> None:
-        """When tenant_suffix='*', all tenants in the collection are deleted."""
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        tenants = {
-            "Alpha-0": _make_tenant(TenantActivityStatus.ACTIVE),
-            "Beta-0": _make_tenant(TenantActivityStatus.INACTIVE),
-        }
-        mock_collection.tenants.get.return_value = tenants
-        mock_collection.tenants.get_by_names.return_value = {}  # verification
-
-        manager.delete_tenants(
-            collection="TestCollection",
-            tenant_suffix="*",
-            number_tenants=2,
-        )
-
-        # Batch delete: single call with all tenants
-        mock_collection.tenants.remove.assert_called_once()
-        removed = mock_collection.tenants.remove.call_args[0][0]
-        assert len(removed) == 2
+def _assert_named_checks(col, version):
+    names = [call("t1"), call("t2")]
+    if version == "1.24.9":
+        assert col.tenants.get_by_name.call_args_list == names
+        col.tenants.get.assert_called_once_with()
+    else:
+        assert col.tenants.get_by_name.call_args_list == names + names
+        col.tenants.get.assert_not_called()
+    col.tenants.get_by_names.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# get_tenants
-# ---------------------------------------------------------------------------
+def test_create_batches_only_missing_names(mock_client):
+    manager, col = _make_manager_and_collection(mock_client)
+    names = ["a", "b", "c"]
+    expected = [
+        Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE) for n in names
+    ]
+    col.tenants.get_by_name.return_value = None
+    col.tenants.get_by_names.return_value = dict(zip(names, expected))
+    manager.create_tenants("Books", names, tenant_batch_size=2, state="active")
+    assert [c.args[0] for c in col.tenants.create.call_args_list] == [
+        expected[:2],
+        expected[2:],
+    ]
 
 
 class TestGetTenants:
@@ -548,183 +337,8 @@ class TestGetTenants:
         assert result["tenants"] == [{"name": "Tenant-0", "activity_status": "ACTIVE"}]
 
 
-# ---------------------------------------------------------------------------
-# update_tenants
-# ---------------------------------------------------------------------------
-
-
-class TestUpdateTenants:
-    def test_raises_when_collection_does_not_exist(
-        self, mock_client: MagicMock
-    ) -> None:
-        """update_tenants raises when the target collection is missing."""
-        manager, _ = _make_manager_and_collection(mock_client, collection_exists=False)
-
-        with pytest.raises(Exception, match="does not exist"):
-            manager.update_tenants(collection="Missing")
-
-    def test_raises_when_multi_tenancy_not_enabled(
-        self, mock_client: MagicMock
-    ) -> None:
-        """update_tenants raises when MT is disabled."""
-        manager, _ = _make_manager_and_collection(mock_client, mt_enabled=False)
-
-        with pytest.raises(Exception, match="does not have multi-tenancy enabled"):
-            manager.update_tenants(collection="TestCollection")
-
-    def test_raises_when_not_enough_tenants_with_suffix(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        update_tenants raises when fewer tenants than number_tenants have the
-        requested suffix.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        # Only 1 tenant with the suffix but we request 5
-        mock_collection.tenants.get.return_value = {
-            "Tenant-0": _make_tenant(TenantActivityStatus.INACTIVE),
-        }
-
-        with pytest.raises(Exception, match="Not enough tenants present"):
-            manager.update_tenants(
-                collection="TestCollection",
-                tenant_suffix="Tenant",
-                number_tenants=5,
-                state="active",
-            )
-
-    def test_updates_selected_tenants_to_active(self, mock_client: MagicMock) -> None:
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        inactive_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
-        inactive_tenant.name = "Tenant-0"
-
-        mock_collection.tenants.get.return_value = {
-            "Tenant-0": inactive_tenant,
-        }
-
-        updated_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        updated_tenant.name = "Tenant-0"
-        mock_collection.tenants.get_by_names.return_value = {
-            "Tenant-0": updated_tenant,
-        }
-
-        result = manager.update_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="active",
-            tenants=None,
-        )
-
-        mock_collection.tenants.update.assert_called_once_with(
-            [Tenant(name="Tenant-0", activity_status=TenantActivityStatus.ACTIVE)]
-        )
-        assert result["status"] == "success"
-        assert result["tenants_updated"] == 1
-        message = result["message"]
-        assert "1" in message
-        assert "updated" in message
-        assert "'ACTIVE'" in message
-        assert "TenantActivityStatus." not in message
-
-    def test_update_via_tenants_argument(self, mock_client: MagicMock) -> None:
-        """
-        When explicit tenant names are given,
-        the named lookup preserves permission errors.
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        cold_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
-        cold_tenant.name = "Tenant-3"
-
-        mock_collection.tenants.get_by_name.return_value = cold_tenant
-
-        result = manager.update_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="cold",
-            tenants=["Tenant-3"],
-        )
-
-        # tenants.get() should NOT have been called for the suffix-filter path
-        mock_collection.tenants.get.assert_not_called()
-        message = result["message"]
-        assert "updated" in message
-
-    def test_uses_get_fallback_for_version_lt_1_25(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        For Weaviate < 1.25.0, verification after update falls back to
-        tenants.get() filtered by name instead of get_by_names().
-        """
-        manager, mock_collection = _make_manager_and_collection(
-            mock_client, version=WEAVIATE_VERSION_LT_1_25
-        )
-
-        existing_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
-        existing_tenant.name = "Tenant-0"
-
-        updated_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-        updated_tenant.name = "Tenant-0"
-
-        # First call → suffix-filter; second call → post-update verify
-        mock_collection.tenants.get.side_effect = [
-            {"Tenant-0": existing_tenant},
-            {"Tenant-0": updated_tenant},
-        ]
-
-        result = manager.update_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="active",
-            tenants=None,
-        )
-
-        # get_by_names must NOT have been called for old versions
-        mock_collection.tenants.get_by_names.assert_not_called()
-        message = result["message"]
-        assert "updated" in message
-
-    def test_skips_update_call_when_tenant_already_in_desired_state(
-        self, mock_client: MagicMock
-    ) -> None:
-        """
-        When a tenant already has the target activity_status, tenants.update
-        is called with the tenant as-is (no new Tenant object).
-        """
-        manager, mock_collection = _make_manager_and_collection(mock_client)
-
-        already_active = _make_tenant(TenantActivityStatus.ACTIVE)
-        already_active.name = "Tenant-0"
-
-        mock_collection.tenants.get.return_value = {
-            "Tenant-0": already_active,
-        }
-        mock_collection.tenants.get_by_names.return_value = {
-            "Tenant-0": already_active,
-        }
-
-        manager.update_tenants(
-            collection="TestCollection",
-            tenant_suffix="Tenant",
-            number_tenants=1,
-            state="active",
-            tenants=None,
-        )
-
-        # Batch update: single call with list containing the existing tenant as-is
-        mock_collection.tenants.update.assert_called_once_with([already_active])
-
-
 @pytest.mark.parametrize("operation", ["update", "delete"])
 def test_missing_name_refuses_entire_mutation(mock_client, operation):
-    from weaviate_cli.errors import CLIError
-
     manager, collection = _make_manager_and_collection(mock_client)
     collection.tenants.get_by_name.side_effect = [
         _make_tenant(TenantActivityStatus.ACTIVE),
@@ -736,9 +350,7 @@ def test_missing_name_refuses_entire_mutation(mock_client, operation):
                 collection="Books", tenants=["visible", "missing"], state="inactive"
             )
         else:
-            manager.delete_tenants(
-                collection="Books", tenants_list=["visible", "missing"]
-            )
+            manager.delete_tenants(collection="Books", tenants=["visible", "missing"])
     assert exc.value.code == "TENANT_NOT_FOUND"
     collection.tenants.update.assert_not_called()
     collection.tenants.remove.assert_not_called()
@@ -773,7 +385,7 @@ class TestTenantScalingAndFiltering:
 
         result = manager.create_tenants(
             collection="TestCollection",
-            tenants_list=["t-existing", "t-new", "t-new"],
+            tenants=["t-existing", "t-new", "t-new"],
             state="active",
         )
 
@@ -853,7 +465,29 @@ class TestTenantScalingAndFiltering:
         with pytest.raises(CLIError) as exc_info:
             manager.delete_tenants(
                 collection="TestCollection",
-                tenants_list=["does-not-exist"],
+                tenants=["does-not-exist"],
             )
         assert exc_info.value.code == "TENANT_NOT_FOUND"
         assert exc_info.value.exit_code == ExitCode.NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    "operation,observed,code",
+    [
+        ("create", None, "TENANT_CREATE_UNVERIFIED"),
+        ("create", TenantActivityStatus.INACTIVE, "TENANT_CREATE_UNVERIFIED"),
+        ("update", TenantActivityStatus.INACTIVE, "TENANT_UPDATE_UNVERIFIED"),
+    ],
+)
+def test_mutation_verification_error(mock_client, operation, observed, code):
+    manager, col = _make_manager_and_collection(mock_client)
+    tenant = Tenant(name="a", activity_status=TenantActivityStatus.INACTIVE)
+    with pytest.raises(CLIError) as exc:
+        if operation == "create":
+            col.tenants.get_by_name.return_value = None
+            col.tenants.get_by_names.return_value = {"a": tenant} if observed else {}
+            manager.create_tenants(collection="Books", tenants=["a"], state="active")
+        else:
+            col.tenants.get_by_name.return_value = tenant
+            manager.update_tenants(collection="Books", tenants=["a"], state="active")
+    assert (exc.value.code, exc.value.exit_code) == (code, 1)

@@ -15,71 +15,40 @@ class RoleManager:
     def __init__(self, client: WeaviateClient):
         self.client = client
 
-    def get_role(self, role_name: str) -> Role | None:
-        try:
-            return self.client.roles.get(role_name=role_name)
-        except Exception as e:
-            raise Exception(f"Error getting role '{role_name}': {e}") from e
-
     def get_roles_from_user(
         self, user_name: str, user_type: str = GetRoleDefaults.user_type
     ) -> Mapping[str, Role]:
-        try:
-            if older_than_version(self.client, "1.30.0"):
-                return self.client.users.get_assigned_roles(user_id=user_name)
-            if user_type == "db":
-                return self.client.users.db.get_assigned_roles(
-                    user_id=user_name, include_permissions=True
-                )
-            elif user_type == "oidc":
-                return self.client.users.oidc.get_assigned_roles(
-                    user_id=user_name, include_permissions=True
-                )
-            raise CLIError(
-                "INVALID_USER_TYPE",
-                f"Unsupported user type: {user_type}",
-                exit_code=ExitCode.USAGE,
+        if older_than_version(self.client, "1.30.0"):
+            return self.client.users.get_assigned_roles(user_id=user_name)
+        if user_type == "db":
+            return self.client.users.db.get_assigned_roles(
+                user_id=user_name, include_permissions=True
             )
-        except CLIError:
-            raise
-        except Exception as e:
-            raise Exception(
-                f"Error getting roles from {user_type} user '{user_name}': {e}"
-            ) from e
+        elif user_type == "oidc":
+            return self.client.users.oidc.get_assigned_roles(
+                user_id=user_name, include_permissions=True
+            )
+        raise CLIError(
+            "INVALID_USER_TYPE",
+            f"Unsupported user type: {user_type}",
+            exit_code=ExitCode.USAGE,
+        )
 
     def delete_role(self, role_name: str = DeleteRoleDefaults.role_name) -> None:
         """Delete an existing role by name."""
-        try:
-            if not self.client.roles.exists(role_name=role_name):
-                raise CLIError(
-                    code="ROLE_NOT_FOUND",
-                    message=f"Role '{role_name}' does not exist.",
-                    exit_code=ExitCode.NOT_FOUND,
-                )
-            self.client.roles.delete(role_name=role_name)
-            if self.client.roles.exists(role_name=role_name):
-                raise CLIError(
-                    "ROLE_DELETE_UNVERIFIED",
-                    f"Role '{role_name}' still exists after delete.",
-                    exit_code=ExitCode.RUNTIME,
-                )
-        except CLIError:
-            raise
-        except Exception as e:
-            raise Exception(f"Error deleting role '{role_name}': {e}") from e
-
-    def get_all_roles(self) -> dict[str, Role]:
-        try:
-            return self.client.roles.list_all()
-        except Exception as e:
-            raise Exception(f"Error getting all roles: {e}") from e
-
-    def role_of_current_user(self) -> dict[str, Role]:
-        """Get the role of the current user."""
-        try:
-            return self.client.users.get_my_user().roles
-        except Exception as e:
-            raise Exception(f"Error getting role of current user: {e}") from e
+        if not self.client.roles.exists(role_name=role_name):
+            raise CLIError(
+                code="ROLE_NOT_FOUND",
+                message=f"Role '{role_name}' does not exist.",
+                exit_code=ExitCode.NOT_FOUND,
+            )
+        self.client.roles.delete(role_name=role_name)
+        if self.client.roles.exists(role_name=role_name):
+            raise CLIError(
+                "ROLE_DELETE_UNVERIFIED",
+                f"Role '{role_name}' still exists after delete.",
+                exit_code=ExitCode.RUNTIME,
+            )
 
     @staticmethod
     def role_to_dict(role: Role) -> dict:

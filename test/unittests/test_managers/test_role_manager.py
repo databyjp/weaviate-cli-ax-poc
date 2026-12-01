@@ -170,3 +170,11 @@ def test_role_projection_and_cli_include_mcp_groups_replicate_tenant_data(
     )
     mock_client.roles.list_all.return_value = {}
     assert cli_stdout(mock_client, "role list --no-json") == "No roles found.\n"
+
+
+def test_get_roles_uses_untyped_endpoint_before_130(role_manager, mock_client):
+    mock_client.get_meta.return_value = {"version": "1.29.9"}
+    roles = role_manager.get_roles_from_user("reader")
+    assert roles is mock_client.users.get_assigned_roles.return_value
+    mock_client.users.get_assigned_roles.assert_called_once_with(user_id="reader")
+    mock_client.users.db.get_assigned_roles.assert_not_called()

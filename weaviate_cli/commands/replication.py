@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import click
+
+if TYPE_CHECKING:
+    import weaviate.outputs.replication as wvor
 
 from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.errors import CLIError, ExitCode
@@ -35,6 +38,95 @@ def _replication_to_dict(op: Any, *, include_history: bool = True) -> dict[str, 
             for s in op.status_history
         ]
     return data
+
+
+def _last_error(replication: wvor.ReplicateOperation) -> str:
+    """Get the last error from a replication operation."""
+    if len(replication.status.errors) > 0:
+        return replication.status.errors[0]
+    if replication.status_history is not None:
+        for status in replication.status_history:
+            if len(status.errors) > 0:
+                return status.errors[0]
+    return ""
+
+
+def _render_replication(replication: wvor.ReplicateOperation) -> None:
+    """Print replication in a human-readable format."""
+
+    click.echo(f"{'-' * 6} {replication.uuid} {'-' * 6}")  # uuid is 36 chars long
+    click.echo(f"Type: {replication.transfer_type.value}")
+    click.echo(f"Collection: {replication.collection}")
+    click.echo(f"Shard: {replication.shard}")
+    click.echo(f"Source Node: {replication.source_node}")
+    click.echo(f"Target Node: {replication.target_node}")
+
+    click.echo(f"Status: {replication.status.state.value}")
+    last_error = _last_error(replication)
+    if last_error != "":
+        click.echo(f"Last Error: {last_error}")
+
+    if len(replication.status.errors) > 0:
+        click.echo("Errors:")
+        for error in replication.status.errors:
+            click.echo(f"  - {error}")
+
+    click.echo("-" * 50)
+
+    if replication.status_history is not None:
+        click.echo("Status History:")
+        for status in replication.status_history:
+            click.echo(f"  - {status.state.value}")
+            if len(status.errors) > 0:
+                click.echo("    Errors:")
+                for error in status.errors:
+                    click.echo(f"      - {error}")
+                click.echo("-" * 50)
+
+
+def _render_replications(replications: wvor.ReplicateOperations) -> None:
+    """Print a list of replications in a human-readable format."""
+    from prettytable import PrettyTable
+
+    if not replications:
+        click.echo("No replications found.")
+        return
+
+    table = PrettyTable()
+    table.field_names = [
+        "UUID",
+        "Status",
+        "Collection",
+        "Shard",
+        "Source Node",
+        "Target Node",
+        "Type",
+        "History",
+        "Last Error",
+    ]
+
+    for replication in replications:
+        table.add_row(
+            [
+                replication.uuid,
+                replication.status.state.value,
+                replication.collection,
+                replication.shard,
+                replication.source_node,
+                replication.target_node,
+                replication.transfer_type.value,
+                (
+                    " | ".join(
+                        status.state.value for status in replication.status_history
+                    )
+                    if replication.status_history
+                    else ""
+                ),
+                _last_error(replication),
+            ]
+        )
+
+    click.echo(str(table))
 
 
 @click.group("replication", cls=AXGroup)
@@ -99,7 +191,7 @@ def create_replication_cli(
     timeout: float,
 ) -> None:
     """Create and start a shard replication operation."""
-    from weaviate_cli.managers.cluster_manager import ClusterManager
+    from weaviate_cli.managers.replication_manager import ReplicationManager
 
     if type_ == "MOVE":
         app.require_confirmation(
@@ -107,7 +199,7 @@ def create_replication_cli(
             message=f"Moving shard '{shard}' removes its replica on '{source_node}' and requires --yes.",
         )
     with app.sdk_client() as client:
-        manager = ClusterManager(client)
+        manager = ReplicationManager(client)
         uuid = manager.start_replication(
             collection=collection,
             shard=shard,
@@ -156,7 +248,7 @@ def list_replications_cli(
     history: bool,
 ) -> None:
     """List replication operations, optionally filtered by collection, shard, or node."""
-    from weaviate_cli.managers.cluster_manager import ClusterManager
+    from weaviate_cli.managers.replication_manager import ReplicationManager
 
     if shard and not collection:
         raise CLIError(
@@ -166,7 +258,7 @@ def list_replications_cli(
         )
 
     with app.sdk_client() as client:
-        manager = ClusterManager(client, click.echo)
+        manager = ReplicationManager(client)
         ops = manager.query_replications(
             collection=collection,
             shard=shard,
@@ -177,7 +269,7 @@ def list_replications_cli(
         reps = [_replication_to_dict(op, include_history=history) for op in (ops or [])]
     app.ok(
         {"replications": reps},
-        text_renderer=lambda: manager.print_replications(ops, json_output=False),
+        text_renderer=lambda: _render_replications(ops),
     )
 
 
@@ -190,10 +282,10 @@ def list_replications_cli(
 )
 def get_replication_cli(app: CommandContext, op_id: str, history: bool) -> None:
     """Get a replication operation by OP_ID."""
-    from weaviate_cli.managers.cluster_manager import ClusterManager
+    from weaviate_cli.managers.replication_manager import ReplicationManager
 
     with app.sdk_client() as client:
-        manager = ClusterManager(client, click.echo)
+        manager = ReplicationManager(client)
         op = manager.get_replication(op_id=op_id, include_history=history)
         if op is None:
             raise CLIError(
@@ -204,7 +296,7 @@ def get_replication_cli(app: CommandContext, op_id: str, history: bool) -> None:
             )
     app.ok(
         _replication_to_dict(op, include_history=True),
-        text_renderer=lambda: manager.print_replication(op, json_output=False),
+        text_renderer=lambda: _render_replication(op),
     )
 
 
@@ -212,10 +304,10 @@ def get_replication_cli(app: CommandContext, op_id: str, history: bool) -> None:
 @click.argument("op_id")
 def cancel_replication_cli(app: CommandContext, op_id: str) -> None:
     """Cancel a replication operation by OP_ID."""
-    from weaviate_cli.managers.cluster_manager import ClusterManager
+    from weaviate_cli.managers.replication_manager import ReplicationManager
 
     with app.sdk_client() as client:
-        manager = ClusterManager(client)
+        manager = ReplicationManager(client)
         manager.cancel_replication(op_id=op_id)
         msg = f"Replication with UUID '{op_id}' cancelled successfully."
     app.ok(
@@ -240,7 +332,7 @@ def delete_replication_cli(
     yes: bool,
 ) -> None:
     """Delete a replication operation by OP_ID, or all with --all --yes."""
-    from weaviate_cli.managers.cluster_manager import ClusterManager
+    from weaviate_cli.managers.replication_manager import ReplicationManager
 
     if delete_all and op_id:
         raise CLIError(
@@ -263,7 +355,7 @@ def delete_replication_cli(
         )
 
     with app.sdk_client() as client:
-        manager = ClusterManager(client)
+        manager = ReplicationManager(client)
         if delete_all:
             manager.delete_all_replication()
             msg = "All replications scheduled for deletion successfully."

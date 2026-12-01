@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import click
+
+if TYPE_CHECKING:
+    import weaviate.outputs.cluster as wvoc
 
 from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.defaults import GetShardsDefaults, UpdateShardsDefaults
@@ -12,6 +17,20 @@ from weaviate_cli.runtime import (
     CommandContext,
     yes_option,
 )
+
+
+def _render_sharding_state(sharding_state: wvoc.ShardingState) -> None:
+    """Print the sharding state in a human-readable format."""
+    from prettytable import PrettyTable
+
+    table = PrettyTable()
+
+    table.field_names = ["Shard", "Replicas"]
+    for shard in sharding_state.shards:
+        replicas = " | ".join(shard.replicas) if shard.replicas else "None"
+        table.add_row([shard.name, replicas])
+
+    click.echo(str(table))
 
 
 @click.group("shard", cls=AXGroup)
@@ -162,44 +181,10 @@ def shard_state_cli(
     shard: str | None,
 ) -> None:
     """Inspect sharding state for a collection."""
-    from weaviate.exceptions import UnexpectedStatusCodeError
-
-    from weaviate_cli.managers.cluster_manager import ClusterManager
+    from weaviate_cli.managers.shard_manager import get_sharding_state
 
     with app.sdk_client() as client:
-        manager = ClusterManager(client, click.echo)
-        try:
-            state = manager.query_sharding_state(collection, shard)
-        except Exception as exc:
-            status_code = getattr(exc, "status_code", None)
-            if status_code is None and isinstance(
-                exc.__cause__, UnexpectedStatusCodeError
-            ):
-                status_code = getattr(exc.__cause__, "status_code", None)
-            if status_code == 501:
-                raise CLIError(
-                    code="SHARDING_STATE_UNSUPPORTED",
-                    message=(
-                        f"Sharding state endpoint returned HTTP 501 Not Implemented for "
-                        f"collection '{collection}'."
-                    ),
-                    exit_code=ExitCode.RUNTIME,
-                    hint=(
-                        "The sharding-state endpoint requires a cluster with replication "
-                        "enabled. Use 'weaviate-cli shard list --collection "
-                        f"{collection}' or 'weaviate-cli node list --collection "
-                        f"{collection}' to inspect shard status."
-                    ),
-                    details={"status_code": 501},
-                ) from exc
-            raise
-        if not state:
-            raise CLIError(
-                code="SHARDING_STATE_NOT_FOUND",
-                message=f"No sharding state found for collection '{collection}'.",
-                exit_code=ExitCode.NOT_FOUND,
-            )
-
+        state = get_sharding_state(client, collection, shard)
         shards_data = [
             {
                 "name": s.name,
@@ -215,7 +200,7 @@ def shard_state_cli(
             )
         else:
             click.echo(f"Sharding state for collection '{collection}':")
-        manager.print_sharding_state(state, json_output=False)
+        _render_sharding_state(state)
 
     app.ok(
         {"collection": collection, "shards": shards_data}, text_renderer=_render_text

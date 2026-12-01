@@ -1,3 +1,5 @@
+from collections.abc import Sequence
+
 import semver
 from weaviate import WeaviateClient
 from weaviate.collections import Collection
@@ -5,7 +7,6 @@ from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
 from weaviate_cli.defaults import (
     CreateTenantsDefaults,
-    DeleteTenantsDefaults,
     GetTenantsDefaults,
     UpdateTenantsDefaults,
 )
@@ -60,20 +61,33 @@ def _named_tenants(
     return found
 
 
+def _mutation_names(tenants: Sequence[str]) -> list[str]:
+    if not tenants:
+        raise CLIError(
+            "MISSING_TENANTS",
+            "At least one tenant name is required.",
+            exit_code=ExitCode.USAGE,
+        )
+    return list(dict.fromkeys(tenants))
+
+
+def _read_tenants_by_names(
+    col: Collection, names: list[str], *, version: semver.Version, batch: bool = False
+) -> dict:
+    """Verify only requested names. Use a batch only when missing rows cannot imply success."""
+    if version < semver.Version(1, 25, 0):
+        all_tenants = col.tenants.get()
+        return {name: all_tenants[name] for name in names if name in all_tenants}
+    if batch:
+        return col.tenants.get_by_names(names)
+    return _named_tenants(col, names)
+
+
 class TenantManager:
     def __init__(self, client: WeaviateClient):
         self.client = client
 
-    def create_tenants(
-        self,
-        collection: str | None = CreateTenantsDefaults.collection,
-        tenant_suffix: str = CreateTenantsDefaults.tenant_suffix,
-        number_tenants: int = CreateTenantsDefaults.number_tenants,
-        tenant_batch_size: int | None = CreateTenantsDefaults.tenant_batch_size,
-        state: str = CreateTenantsDefaults.state,
-        tenants_list: list[str] | None = None,
-    ) -> dict:
-        """Create missing tenants and report how many were added."""
+    def _require_mt_collection(self, collection: str | None) -> Collection:
         if not collection:
             raise CLIError(
                 code="MISSING_COLLECTION",
@@ -89,7 +103,6 @@ class TenantManager:
                 hint="Run 'weaviate-cli collection list' to see existing collections.",
             )
 
-        version = semver.Version.parse(self.client.get_meta()["version"])
         col = self.client.collections.get(collection)
 
         if not col.config.get().multi_tenancy_config.enabled:
@@ -100,50 +113,41 @@ class TenantManager:
                 hint='Enable "multiTenancyConfig": {"enabled": true} when creating the collection.',
             )
 
+        return col
+
+    def create_tenants(
+        self,
+        collection: str | None,
+        tenants: Sequence[str],
+        *,
+        tenant_batch_size: int | None = CreateTenantsDefaults.tenant_batch_size,
+        state: str = CreateTenantsDefaults.state,
+    ) -> dict:
+        """Create missing named tenants in request order and verify their activity status."""
+        names = _mutation_names(tenants)
+        col = self._require_mt_collection(collection)
         target_status = TENANT_MUTABLE_STATE_MAP[state]
-
-        deduped_list: list[str] | None = None
-        if tenants_list is not None:
-            deduped_list = list(dict.fromkeys(tenants_list))
-            existing_tenants = _named_tenants(col, deduped_list)
-        else:
-            existing_tenants = col.tenants.get()
-
-        # Resolve tenant names to create
-        new_tenant_names = self._resolve_tenant_names_to_create(
-            existing_tenants=existing_tenants,
-            tenant_suffix=tenant_suffix,
-            number_tenants=number_tenants,
-            tenants_list=deduped_list,
-        )
-
-        # Filter out already existing tenants
-        new_tenant_names = [
-            name for name in new_tenant_names if name not in existing_tenants
-        ]
-
-        # Create the new tenants
-        tenants = [
-            Tenant(name=name, activity_status=target_status)
-            for name in new_tenant_names
-        ]
-
-        if not tenants:
+        existing = _named_tenants(col, names)
+        new_tenant_names = [name for name in names if name not in existing]
+        if not new_tenant_names:
             return {
                 "status": "success",
                 "tenants_created": 0,
                 "message": f"No new tenants to create for collection '{col.name}'",
             }
+        version = semver.Version.parse(self.client.get_meta()["version"])
+        new_tenants = [
+            Tenant(name=name, activity_status=target_status)
+            for name in new_tenant_names
+        ]
 
-        # Create tenants (in batches if specified)
         if tenant_batch_size:
-            for i in range(0, len(tenants), tenant_batch_size):
-                batch = tenants[i : i + tenant_batch_size]
+            for i in range(0, len(new_tenants), tenant_batch_size):
+                batch = new_tenants[i : i + tenant_batch_size]
                 col.tenants.create(batch)
         else:
-            col.tenants.create(tenants)
+            col.tenants.create(new_tenants)
 
-        # Verify creation
         self._verify_tenant_creation(
             collection=col,
             version=version,
@@ -158,150 +162,41 @@ class TenantManager:
             "message": f"{len(new_tenant_names)} tenants added with status '{status_label}' for collection '{col.name}'",
         }
 
-    def _resolve_tenant_names_to_create(
-        self,
-        existing_tenants: dict,
-        tenant_suffix: str,
-        number_tenants: int,
-        tenants_list: list[str] | None,
-    ) -> list[str]:
-        """
-        Determine which tenant names to create.
-
-        Cases:
-        1. Explicit tenants_list provided: use those names directly
-        2. Auto-generate with suffix: find highest existing index for this suffix, continue from there
-        """
-        # Case 1: Explicit tenant list
-        if tenants_list is not None:
-            return tenants_list
-
-        # Case 2: Auto-generate with suffix pattern
-        # Only look at existing tenants matching this suffix (ignore others)
-        highest_index = -1
-
-        for tenant_name in existing_tenants:
-            if tenant_name.startswith(f"{tenant_suffix}-"):
-                try:
-                    index = int(tenant_name[len(f"{tenant_suffix}-") :])
-                    highest_index = max(highest_index, index)
-                except ValueError:
-                    # Tenant matches prefix but doesn't follow pattern - skip it
-                    continue
-
-        start_index = highest_index + 1
-        return [
-            f"{tenant_suffix}-{i}"
-            for i in range(start_index, start_index + number_tenants)
-        ]
-
     def _verify_tenant_creation(
         self,
-        collection,
+        collection: Collection,
         version: semver.Version,
         new_tenant_names: list[str],
         expected_status: TenantActivityStatus,
     ) -> None:
         """Verify all requested tenants were created with correct status."""
-        if version.compare(semver.Version.parse("1.25.0")) < 0:
-            created_tenants = {
-                name: tenant
-                for name, tenant in collection.tenants.get().items()
-                if name in new_tenant_names
-            }
-        else:
-            created_tenants = collection.tenants.get_by_names(new_tenant_names)
-
-        if len(created_tenants) != len(new_tenant_names):
-            missing = set(new_tenant_names) - set(created_tenants.keys())
-            raise Exception(
-                f"Not all requested tenants were created. Missing: {', '.join(missing)}"
+        created_tenants = _read_tenants_by_names(
+            collection, new_tenant_names, version=version, batch=True
+        )
+        missing = [name for name in new_tenant_names if name not in created_tenants]
+        if missing:
+            raise CLIError(
+                "TENANT_CREATE_UNVERIFIED",
+                f"Not all requested tenants were created. Missing: {', '.join(missing)}",
+                exit_code=ExitCode.RUNTIME,
             )
 
         for tenant_name, tenant in created_tenants.items():
             if tenant.activity_status != expected_status:
-                raise Exception(
-                    f"Tenant '{tenant_name}' has status '{tenant.activity_status.value}', expected '{expected_status.value}'"
-                )
-
-    def delete_tenants(
-        self,
-        collection: str | None = DeleteTenantsDefaults.collection,
-        tenant_suffix: str = DeleteTenantsDefaults.tenant_suffix,
-        number_tenants: int = DeleteTenantsDefaults.number_tenants,
-        tenants_list: list | None = DeleteTenantsDefaults.tenants,
-    ) -> dict:
-        """Delete matching tenants and report the count after verifying removal."""
-        if not collection:
-            raise CLIError(
-                code="MISSING_COLLECTION",
-                message="Collection name is required.",
-                exit_code=ExitCode.USAGE,
-            )
-
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist in Weaviate.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
-
-        col = self.client.collections.get(collection)
-
-        if not col.config.get().multi_tenancy_config.enabled:
-            raise CLIError(
-                code="MULTI_TENANCY_DISABLED",
-                message=f"Collection '{col.name}' does not have multi-tenancy enabled.",
-                exit_code=ExitCode.USAGE,
-            )
-
-        try:
-            if tenants_list:
-                deleting_tenants = _named_tenants(col, tenants_list, require_all=True)
-            else:
-                if tenant_suffix == "*":
-                    tenants_list_with_suffix = col.tenants.get()
-                else:
-                    tenants_list_with_suffix = {
-                        name: tenant
-                        for name, tenant in col.tenants.get().items()
-                        if name.startswith(tenant_suffix)
-                    }
-                total_tenants = len(tenants_list_with_suffix)
-                if total_tenants == 0:
-                    raise CLIError(
-                        code="TENANT_NOT_FOUND",
-                        message=f"No tenants present in class {col.name}.",
-                        exit_code=ExitCode.NOT_FOUND,
-                    )
-
-                if number_tenants < total_tenants:
-                    deleting_tenants = dict(
-                        list(tenants_list_with_suffix.items())[:number_tenants]
-                    )
-                else:
-                    deleting_tenants = tenants_list_with_suffix
-
-            if not deleting_tenants:
                 raise CLIError(
-                    code="TENANT_NOT_FOUND",
-                    message=f"No tenants present in class {col.name}.",
-                    exit_code=ExitCode.NOT_FOUND,
+                    "TENANT_CREATE_UNVERIFIED",
+                    f"Tenant '{tenant_name}' has status '{tenant.activity_status.value}', expected '{expected_status.value}'",
+                    exit_code=ExitCode.RUNTIME,
                 )
-            col.tenants.remove(list(deleting_tenants))
 
-        except CLIError:
-            raise
-        except Exception as e:
-            raise Exception(f"Failed to delete tenants: {e}") from e
-
-        # Verify deletion
-        remaining = (
-            _named_tenants(col, list(deleting_tenants))
-            if tenants_list
-            else col.tenants.get_by_names(list(deleting_tenants))
-        )
+    def delete_tenants(self, collection: str | None, tenants: Sequence[str]) -> dict:
+        """Delete only the requested tenants, after confirming every name exists."""
+        names = _mutation_names(tenants)
+        col = self._require_mt_collection(collection)
+        _named_tenants(col, names, require_all=True)
+        version = semver.Version.parse(self.client.get_meta()["version"])
+        col.tenants.remove(names)
+        remaining = _read_tenants_by_names(col, names, version=version)
         if remaining:
             raise CLIError(
                 "TENANT_DELETE_UNVERIFIED",
@@ -310,8 +205,8 @@ class TenantManager:
 
         return {
             "status": "success",
-            "tenants_deleted": len(deleting_tenants),
-            "message": f"{len(deleting_tenants)} tenants deleted",
+            "tenants_deleted": len(names),
+            "message": f"{len(names)} tenants deleted",
         }
 
     def get_tenants(
@@ -441,62 +336,17 @@ class TenantManager:
 
     def update_tenants(
         self,
-        collection: str | None = UpdateTenantsDefaults.collection,
-        tenant_suffix: str = UpdateTenantsDefaults.tenant_suffix,
-        number_tenants: int = UpdateTenantsDefaults.number_tenants,
+        collection: str | None,
+        tenants: Sequence[str],
+        *,
         state: str = UpdateTenantsDefaults.state,
-        tenants: list[str] | None = None,
     ) -> dict:
-        """Update the requested tenants and report the count after verifying their activity status."""
-        if not collection:
-            raise CLIError(
-                code="MISSING_COLLECTION",
-                message="Collection name is required.",
-                exit_code=ExitCode.USAGE,
-            )
-
-        if not self.client.collections.exists(collection):
-            raise CLIError(
-                code="COLLECTION_NOT_FOUND",
-                message=f"Collection '{collection}' does not exist in Weaviate.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli collection list' to see existing collections.",
-            )
-
-        version = semver.Version.parse(self.client.get_meta()["version"])
-        col = self.client.collections.get(collection)
-
-        if not col.config.get().multi_tenancy_config.enabled:
-            raise CLIError(
-                code="MULTI_TENANCY_DISABLED",
-                message=f"Collection '{col.name}' does not have multi-tenancy enabled.",
-                exit_code=ExitCode.USAGE,
-            )
-
+        """Update the named tenants, reporting offload/onload transitions as pending."""
+        names = _mutation_names(tenants)
+        col = self._require_mt_collection(collection)
         target_status = TENANT_MUTABLE_STATE_MAP[state]
-
-        tenants_with_suffix: dict = {}
-        if tenants is None:
-            tenants_with_suffix = {
-                name: tenant
-                for name, tenant in col.tenants.get().items()
-                if name.startswith(tenant_suffix)
-            }
-
-        if tenants is None and len(tenants_with_suffix) < number_tenants:
-            raise CLIError(
-                code="TENANT_NOT_FOUND",
-                message=(
-                    f"Not enough tenants present in class {col.name} with suffix {tenant_suffix}. "
-                    f"Expected {number_tenants}, found {len(tenants_with_suffix)}."
-                ),
-                exit_code=ExitCode.NOT_FOUND,
-            )
-        if tenants:
-            # Update only the specified tenants passed via arguments.
-            existing_tenants = _named_tenants(col, tenants, require_all=True)
-        else:
-            existing_tenants = dict(list(tenants_with_suffix.items())[:number_tenants])
+        existing_tenants = _named_tenants(col, names, require_all=True)
+        version = semver.Version.parse(self.client.get_meta()["version"])
 
         tenants_to_update = [
             (
@@ -506,32 +356,15 @@ class TenantManager:
             )
             for name, tenant in existing_tenants.items()
         ]
-        if not tenants_to_update:
-            raise CLIError(
-                code="TENANT_NOT_FOUND",
-                message=f"No matching tenants found in collection '{col.name}' to update.",
-                exit_code=ExitCode.NOT_FOUND,
-            )
         col.tenants.update(tenants_to_update)
-
-        # get_by_names is only available after 1.25.0
-        if tenants:
-            tenants_list = _named_tenants(col, list(existing_tenants))
-        elif version.compare(semver.Version.parse("1.25.0")) < 0:
-            tenants_list = {
-                name: tenant
-                for name, tenant in col.tenants.get().items()
-                if name in existing_tenants.keys()
-            }
-        else:
-            tenants_list = col.tenants.get_by_names(list(existing_tenants.keys()))
-        if existing_tenants.keys() != tenants_list.keys():
+        observed_tenants = _read_tenants_by_names(col, names, version=version)
+        if existing_tenants.keys() != observed_tenants.keys():
             raise CLIError(
                 "TENANT_UPDATE_UNVERIFIED",
                 "Update submitted; not all requested tenants could be verified.",
             )
         pending = {}
-        for name, tenant in tenants_list.items():
+        for name, tenant in observed_tenants.items():
             observed = _normalize_activity_status(tenant.activity_status)
             if (
                 observed == TenantActivityStatus.OFFLOADING
@@ -543,20 +376,22 @@ class TenantManager:
             ):
                 pending[name] = observed.value
             elif observed != target_status:
-                raise Exception(
-                    f"Tenant '{tenant.name}' has activity status '{tenant.activity_status.value}', but expected '{target_status.value}'"
+                raise CLIError(
+                    "TENANT_UPDATE_UNVERIFIED",
+                    f"Tenant '{tenant.name}' has activity status '{tenant.activity_status.value}', but expected '{target_status.value}'",
+                    exit_code=ExitCode.RUNTIME,
                 )
         if pending:
             return {
                 "status": "pending",
                 "pending": pending,
                 "target_state": target_status.value,
-                "tenants_updated": len(tenants_list) - len(pending),
+                "tenants_updated": len(observed_tenants) - len(pending),
                 "message": f"Update submitted; {len(pending)} tenant(s) transitioning to {target_status.value}.",
             }
         status_label = target_status.value
         return {
             "status": "success",
-            "tenants_updated": len(tenants_list),
-            "message": f"{len(tenants_list)} tenants updated with tenant status '{status_label}' for class '{col.name}'.",
+            "tenants_updated": len(observed_tenants),
+            "message": f"{len(observed_tenants)} tenants updated with tenant status '{status_label}' for class '{col.name}'.",
         }

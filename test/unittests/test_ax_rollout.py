@@ -315,17 +315,13 @@ def test_shard_state_501_returns_helpful_hint(cli_runner):
     resp_501 = httpx.Response(501, json={"error": [{"message": "Not Implemented"}]})
     err_501 = UnexpectedStatusCodeError("Query sharding state", resp_501)
 
-    with (
-        patch(
-            "weaviate_cli.utils.get_client_from_context",
-            return_value=mock_client,
-        ),
-        patch("weaviate_cli.managers.cluster_manager.ClusterManager") as mock_cm_cls,
-    ):
-        mock_cm_cls.return_value.query_sharding_state.side_effect = err_501
+    mock_client.cluster.query_sharding_state.side_effect = err_501
+    with patch("weaviate_cli.utils.get_client_from_context", return_value=mock_client):
         res = cli_runner.invoke(main, ["shard", "state", "Articles"])
 
     assert res.exit_code == 1
     payload = json.loads(res.stdout)
     assert payload["error"]["code"] == "SHARDING_STATE_UNSUPPORTED"
+    assert payload["error"]["details"] == {"status_code": 501}
+    assert "node list --collection Articles" in payload["error"]["hint"]
     assert "shard list --collection Articles" in payload["error"]["hint"]

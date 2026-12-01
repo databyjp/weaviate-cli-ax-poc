@@ -99,6 +99,44 @@ def _deliver_user_key(
     app.ok(data, text_renderer=lambda: click.echo(message))
 
 
+def _render_db_user(data: dict[str, Any]) -> None:
+    """Print DB user details including lifecycle audit metadata."""
+    click.echo(f"User: {data['user_id']}")
+    click.echo(f"Active: {'Yes' if data['active'] else 'No'}")
+    click.echo(f"Type: {data['user_type']}")
+    if "api_key_first_letters" in data:
+        click.echo(f"API Key Prefix: {data['api_key_first_letters']}")
+    if "created_at" in data:
+        click.echo(f"Created At: {data['created_at']}")
+    if "last_used_time" in data:
+        click.echo(f"Last Used: {data['last_used_time']}")
+    if "user_expires_at" in data:
+        click.echo(f"Expires At: {data['user_expires_at']}")
+    click.echo("Roles:")
+    if len(data["roles"]) == 0:
+        click.echo(" - No roles assigned")
+    else:
+        for role in data["roles"]:
+            click.echo(f" - Role: {role}")
+
+
+def _render_own_user(data: dict[str, Any]) -> None:
+    """Print current user roles and groups in a human readable format."""
+    click.echo(f"User: {data['user_id']}")
+    if "user_expires_at" in data:
+        click.echo(f"Expires At: {data['user_expires_at']}")
+    click.echo("Roles:")
+    if len(data["roles"]) == 0:
+        click.echo(" - No roles assigned")
+    else:
+        for role in data["roles"]:
+            click.echo(f" - Role: {role}")
+    if data["groups"]:
+        click.echo("Groups:")
+        for group in data["groups"]:
+            click.echo(f" - Group: {group}")
+
+
 @click.group("user", cls=AXGroup)
 def user_group() -> None:
     """Manage dynamic RBAC users in Weaviate."""
@@ -187,9 +225,9 @@ def list_users_cli(
 
         def _render_all_users() -> None:
             click.echo("Users:")
-            for user in db_users:
+            for user in users_data:
                 click.echo("-" * 50)
-                user_man.print_db_user(user)
+                _render_db_user(user)
 
         app.ok({"users": users_data}, text_renderer=_render_all_users)
 
@@ -230,9 +268,7 @@ def get_user_cli(
                 )
             assert isinstance(user, UserDB)
             data = db_user_to_dict(user)
-        app.ok(
-            data, text_renderer=lambda: user_man.print_db_user(user, json_output=False)
-        )
+        app.ok(data, text_renderer=lambda: _render_db_user(data))
     else:
         with app.sdk_client() as client:
             user_man = UserManager(client)
@@ -241,7 +277,7 @@ def get_user_cli(
             data = own_user_to_dict(own_user)
         app.ok(
             data,
-            text_renderer=lambda: user_man.print_own_user(own_user, json_output=False),
+            text_renderer=lambda: _render_own_user(data),
         )
 
 

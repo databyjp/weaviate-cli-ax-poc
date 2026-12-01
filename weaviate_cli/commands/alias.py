@@ -24,11 +24,8 @@ def alias_group() -> None:
 @click.argument("collection", shell_complete=collection_name_complete)
 def create_alias_cli(app: CommandContext, alias_name: str, collection: str) -> None:
     """Create an alias pointing to a collection."""
-    from weaviate_cli.managers.alias_manager import AliasManager
-
     with app.sdk_client() as client:
-        alias_man = AliasManager(client)
-        alias_man.create_alias(alias_name=alias_name, collection=collection)
+        client.alias.create(alias_name=alias_name, target_collection=collection)
     app.ok_message(
         f"Alias '{alias_name}' to collection '{collection}' created successfully."
     )
@@ -43,15 +40,8 @@ def create_alias_cli(app: CommandContext, alias_name: str, collection: str) -> N
 )
 def list_aliases_cli(app: CommandContext, collection: str | None) -> None:
     """List all aliases, or aliases for a specific collection."""
-    from weaviate_cli.managers.alias_manager import AliasManager
-
     with app.sdk_client() as client:
-        alias_man = AliasManager(client)
-        aliases = (
-            alias_man.list_aliases(collection=collection)
-            if collection
-            else alias_man.list_aliases()
-        )
+        aliases = client.alias.list_all(collection=collection)
         aliases_data = [
             {"alias": a.alias, "collection": a.collection} for a in aliases.values()
         ]
@@ -76,7 +66,7 @@ def list_aliases_cli(app: CommandContext, collection: str | None) -> None:
                 click.echo("No aliases found.")
                 return
         for alias in aliases.values():
-            alias_man.print_alias(alias)
+            click.echo(f"Alias: {alias.alias} -> {alias.collection}")
             click.echo(f"\n{separator}")
 
     app.ok(payload, text_renderer=_render_text)
@@ -86,11 +76,8 @@ def list_aliases_cli(app: CommandContext, collection: str | None) -> None:
 @click.argument("alias_name")
 def get_alias_cli(app: CommandContext, alias_name: str) -> None:
     """Get details for a specific alias."""
-    from weaviate_cli.managers.alias_manager import AliasManager
-
     with app.sdk_client() as client:
-        alias_man = AliasManager(client)
-        alias = alias_man.get_alias(alias_name=alias_name)
+        alias = client.alias.get(alias_name=alias_name)
         if alias is None:
             raise CLIError(
                 code="ALIAS_NOT_FOUND",
@@ -103,7 +90,7 @@ def get_alias_cli(app: CommandContext, alias_name: str) -> None:
         separator = "-" * 50
         click.echo(f"Alias '{alias_name}'")
         click.echo(f"\n{separator}")
-        alias_man.print_alias(alias, json_output=False)
+        click.echo(f"Alias: {alias.alias} -> {alias.collection}")
         click.echo(f"\n{separator}")
 
     app.ok(
@@ -123,7 +110,7 @@ def update_alias_cli(
     dry_run: bool,
 ) -> None:
     """Repoint an existing alias to a collection."""
-    from weaviate_cli.managers.alias_manager import AliasManager
+    from weaviate_cli.managers.alias_manager import preview_alias_update, update_alias
 
     if dry_run:
         try:
@@ -133,21 +120,10 @@ def update_alias_cli(
             # Preview validates after parsing, so report a command error rather than a parser hint.
             raise classify_exception(exc) from exc
     with app.sdk_client() as client:
-        alias_man = AliasManager(client)
         if dry_run:
-            alias = alias_man.get_alias(alias_name)
-            if alias is None:
-                raise CLIError(
-                    "ALIAS_NOT_FOUND",
-                    f"Alias '{alias_name}' not found.",
-                    exit_code=ExitCode.NOT_FOUND,
-                )
-            from weaviate_cli.managers.collection_manager import CollectionManager
-
-            # The SDK's exists() capitalizes the namespace, not the collection.
-            CollectionManager(client).get_collection(collection)
+            alias = preview_alias_update(client, alias_name, collection)
         else:
-            alias_man.update_alias(alias_name=alias_name, collection=collection)
+            update_alias(client, alias_name, collection)
 
     if dry_run:
         app.dry_run(
@@ -167,9 +143,6 @@ def update_alias_cli(
 @click.argument("alias_name", type=ALIAS)
 def delete_alias_cli(app: CommandContext, alias_name: str) -> None:
     """Delete a collection alias."""
-    from weaviate_cli.managers.alias_manager import AliasManager
-
     with app.sdk_client() as client:
-        alias_man = AliasManager(client)
-        alias_man.delete_alias(alias_name=alias_name)
+        client.alias.delete(alias_name=alias_name)
     app.ok_message(f"Alias '{alias_name}' deleted successfully.")
