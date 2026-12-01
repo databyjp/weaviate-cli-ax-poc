@@ -221,7 +221,7 @@ def test_mcp_config_generic_local_no_auth(cli_runner, isolated_env):
         (
             "cursor",
             "mcpServers",
-            "Bearer ${WEAVIATE_API_KEY}",
+            "Bearer ${env:WEAVIATE_API_KEY}",
             ".cursor/mcp.json",
         ),
         (

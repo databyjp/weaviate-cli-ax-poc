@@ -255,12 +255,29 @@ def test_delete_only_named_collection(mock_client):
     mock_client.collections = mock_collections
     manager = CollectionManager(mock_client)
 
-    mock_collections.exists.return_value = True
+    mock_client._connection.get.return_value.json.return_value = {"class": "Articles"}
     res = manager.delete_collection("Articles")
     assert res == {"deleted": ["Articles"], "count": 1}
     mock_collections.delete.assert_called_once_with("Articles")
 
     mock_collections.list_all.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("status", "schema", "error"),
+    [
+        (404, {}, "COLLECTION_NOT_FOUND"),
+        (200, {"class": "Books"}, "COLLECTION_IS_ALIAS"),
+    ],
+)
+def test_delete_rejects_missing_or_aliased_target(mock_client, status, schema, error):
+    response = mock_client._connection.get.return_value
+    response.status_code = status
+    response.json.return_value = schema
+    with pytest.raises(CLIError) as exc_info:
+        CollectionManager(mock_client).delete_collection("Other")
+    assert exc_info.value.code == error
+    mock_client.collections.delete.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -272,7 +289,6 @@ def test_delete_only_named_collection(mock_client):
         ("delete_property_index", ("title", "searchable")),
         ("update_collection_from_spec", ({"description": "new"},)),
         ("update_collection", ()),
-        ("delete_collection", ()),
     ],
 )
 def test_mutation_rejects_missing_collection(mock_client, operation, args):

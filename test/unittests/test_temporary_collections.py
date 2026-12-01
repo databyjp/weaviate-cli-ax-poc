@@ -23,6 +23,7 @@ def test_partial_setup_does_not_claim_a_preexisting_collection():
     sdk.collections.create_from_dict.side_effect = lambda schema: existing.add(
         schema["class"]
     )
+    sdk._connection.get.return_value.json.return_value = {"class": owned}
     sdk.collections.delete.side_effect = existing.remove
     manager = CollectionManager(sdk)
     with (

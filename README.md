@@ -46,7 +46,7 @@ The two field names are deliberately wrong: the collection name goes in `class`,
 | `alias update` | | Current and proposed collection |
 | `role create`, `role add-permission`, `role revoke-permission` | Permission expressions | |
 
-For example, `weaviatectl collection delete PilotNotes --dry-run` checks whether `PilotNotes` exists. Deleting it still requires a separate `collection delete PilotNotes --yes` invocation.
+For example, `weaviatectl collection delete PilotNotes --dry-run` checks that `PilotNotes` is a collection, not an alias. Deleting it still requires a separate `collection delete PilotNotes --yes` invocation.
 
 ### Try it on a disposable cluster: create and read back
 

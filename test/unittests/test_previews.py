@@ -17,6 +17,7 @@ from weaviate_cli.main import main
     [
         ["collection", "create", "Books", "--from-json", "{}"],
         ["collection", "update", "Books", "--from-json", '{"description":"new"}'],
+        ["collection", "update", "Books", "--auto-tenant-creation", "true"],
         [
             "collection",
             "update",
@@ -175,6 +176,7 @@ def test_create_preview(reads, exists, options, expected):
 )
 def test_missing_target_is_not_a_successful_preview(reads, command):
     reads.client.collections.exists.return_value = False
+    reads.client._connection.get.return_value = httpx.Response(404)
     assert preview(*command, exit_code=4)["code"] == "COLLECTION_NOT_FOUND"
     reads.config_get.assert_not_called()
 
@@ -218,12 +220,10 @@ def test_update_patch_checks_live_module_compatibility(reads):
 
 
 @pytest.mark.parametrize("confirmation", [[], ["--yes"]])
-def test_delete_preview_checks_only_existence_even_with_confirmation(
-    reads, confirmation
-):
+def test_delete_preview_reads_only_the_target_schema(reads, confirmation):
     data = preview("collection", "delete", "Books", *confirmation)
     assert data["action"] == "delete" and data["collection"] == "Books"
-    reads.client.collections.exists.assert_called_once_with("Books")
+    assert reads.client._connection.get.call_args.kwargs["path"] == "/schema/Books"
     reads.client.collections.get.assert_not_called()
 
 

@@ -111,8 +111,6 @@ def _resolve_flag_defaults(patch: dict[str, Any], current: Any) -> dict[str, Any
             "autoTenantActivation": tenant.auto_tenant_activation,
             **patch.get("multiTenancyConfig", {}),
         }
-    else:
-        resolved.pop("multiTenancyConfig", None)
     return resolved
 
 
@@ -669,6 +667,12 @@ class CollectionManager:
             )
 
         if "multiTenancyConfig" in spec and spec["multiTenancyConfig"] is not None:
+            if not current_cfg.multi_tenancy_config.enabled:
+                raise CLIError(
+                    "MULTI_TENANCY_DISABLED",
+                    f"Collection '{collection}' must have multi-tenancy enabled to change tenant settings.",
+                    exit_code=ExitCode.USAGE,
+                )
             mt = spec["multiTenancyConfig"]
             update_kwargs["multi_tenancy_config"] = wvc.Reconfigure.multi_tenancy(
                 auto_tenant_creation=mt.get("autoTenantCreation"),
@@ -734,9 +738,20 @@ class CollectionManager:
         plan.apply()
         return {"collection": collection, "updated": True, "warnings": plan.warnings}
 
+    def require_deletion_target(self, collection: str) -> None:
+        """Require a literal collection without listing collections or reading aliases."""
+        # The schema endpoint resolves aliases; its class field names the actual target.
+        if self.get_collection(collection)["class"] != collection:
+            raise CLIError(
+                "COLLECTION_IS_ALIAS",
+                f"'{collection}' is an alias, not a collection.",
+                exit_code=ExitCode.USAGE,
+                hint="Use 'alias delete' to remove the mapping without deleting its collection.",
+            )
+
     def delete_collection(self, collection: str) -> dict[str, Any]:
-        """Delete the named collection, or raise COLLECTION_NOT_FOUND if it is absent."""
-        self.require_existing_collection(collection)
+        """Delete only a literal collection; reject aliases and missing targets."""
+        self.require_deletion_target(collection)
 
         self.client.collections.delete(collection)
         return {"deleted": [collection], "count": 1}

@@ -43,7 +43,7 @@ def build_mcp_config(
         if include_key:
             auth_header_value = f"Bearer {api_key}"
             auth_mode = "inline_key"
-        elif client == "vscode":
+        elif client in ("cursor", "vscode"):
             auth_header_value = "Bearer ${env:WEAVIATE_API_KEY}"
             auth_mode = "env_placeholder"
         else:
