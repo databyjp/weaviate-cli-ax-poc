@@ -231,6 +231,7 @@ class DockerClient:
         *,
         compose_file: str | None = None,
         stdin_yaml: str | None = None,
+        pull: bool = False,
     ) -> None:
         cmd = ["docker", "compose", "-p", self.project, "-f", compose_file or "-"]
         if compose_file is not None:
@@ -268,7 +269,10 @@ class DockerClient:
                 }
             stdin_yaml = json.dumps(overlay)
             cmd.extend(["-f", "-"])
-        res = self.run([*cmd, "up", "-d"], stdin_text=stdin_yaml)
+        up_cmd = [*cmd, "up", "-d"]
+        if pull:
+            up_cmd.extend(["--pull", "always"])
+        res = self.run(up_cmd, stdin_text=stdin_yaml)
         if res.returncode != 0:
             self._raise_compose_or_port_error(res)
 

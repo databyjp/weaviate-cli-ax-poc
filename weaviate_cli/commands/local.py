@@ -66,14 +66,19 @@ def _render_local_status_text(data: dict[str, Any]) -> None:
             f"db_users={str(cfg.get('db_users', False)).lower()}, "
             f"rbac={str(cfg.get('rbac', False)).lower()}"
         )
-        default_vec = cfg.get("default_vectorizer") or "none"
-        click.echo(
-            "Modules/MCP: "
-            f"api_modules={str(cfg.get('api_based_modules', False)).lower()}, "
-            f"default_vectorizer={default_vec}, "
+        modules_parts = [
+            f"api_modules={str(cfg.get('api_based_modules', False)).lower()}",
+        ]
+        enable_modules = cfg.get("enable_modules") or []
+        if enable_modules:
+            modules_parts.append(f"modules={','.join(enable_modules)}")
+        if cfg.get("default_vectorizer"):
+            modules_parts.append(f"default_vectorizer={cfg['default_vectorizer']}")
+        modules_parts.append(
             f"mcp={str(cfg.get('mcp_enabled', False)).lower()} "
             f"(write={str(cfg.get('mcp_write_access', False)).lower()})"
         )
+        click.echo(f"Modules/MCP: {', '.join(modules_parts)}")
 
     services = data.get("services") or []
     if services:
@@ -123,6 +128,7 @@ def local_group() -> None:
         "\b\n"
         "Examples:\n"
         "  weaviatectl local start\n"
+        "  weaviatectl local start --pull\n"
         "  weaviatectl local start --vectorizer none\n"
         "  weaviatectl local template > docker-compose.yml\n"
         "  weaviatectl local start --compose-file docker-compose.yml"
@@ -144,10 +150,17 @@ def local_group() -> None:
     default=None,
     help="Path to a custom docker-compose.yml file (run 'weaviatectl local template' to generate one).",
 )
+@click.option(
+    "--pull",
+    is_flag=True,
+    default=False,
+    help="Pull the latest container images before starting (refreshes cached :latest tags).",
+)
 def local_start(
     app: CommandContext,
     vectorizer: str | None,
     compose_file: str | None,
+    pull: bool,
 ) -> None:
     """Start the local Weaviate Docker cluster (default stack or custom --compose-file).
 
@@ -169,7 +182,7 @@ def local_start(
         (vectorizer or "transformers").lower(),
     )
     manager = LocalManager(progress_callback=_progress_to_stderr)
-    result = manager.start(vectorizer=chosen_vec, compose_file=compose_file)
+    result = manager.start(vectorizer=chosen_vec, compose_file=compose_file, pull=pull)
     app.drain_warnings(result)
     app.ok(result, text_renderer=lambda: _render_local_status_text(result))
 

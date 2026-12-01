@@ -161,10 +161,17 @@ def test_local_mutations_refuse_remote_daemon(monkeypatch, source, operation):
 def test_template_and_default_compose_yaml_contents():
     tpl = render_template_compose_yaml()
     assert f"image: {WEAVIATE_PINNED_IMAGE}" in tpl
+    assert "docs.weaviate.io/weaviate/release-notes" in tpl
     assert f"image: {TRANSFORMERS_IMAGE}" in tpl
+    assert 'AUTOSCHEMA_ENABLED: "false"' in tpl
     assert 'MCP_SERVER_ENABLED: "true"' in tpl
     assert 'MCP_SERVER_WRITE_ACCESS_ENABLED: "true"' in tpl
     assert 'ENABLE_API_BASED_MODULES: "true"' in tpl
+    assert 'DEFAULT_VECTORIZER_MODULE: "' not in tpl
+    assert '# ASYNC_INDEXING: "true"' in tpl
+    assert '# DEFAULT_QUANTIZATION: "rq-8"' in tpl
+    assert '# LIMIT_RESOURCES: "true"' in tpl
+    assert '# OBJECTS_TTL_DELETE_SCHEDULE: "@every 1h"' in tpl
     assert '# AUTHENTICATION_APIKEY_ENABLED: "true"' in tpl
     assert '# AUTHENTICATION_DB_USERS_ENABLED: "true"' in tpl
     assert '# AUTHORIZATION_RBAC_ENABLED: "true"' in tpl
@@ -173,6 +180,7 @@ def test_template_and_default_compose_yaml_contents():
     default_tf = render_default_compose_yaml(vectorizer="transformers")
     assert f"image: {WEAVIATE_LATEST_IMAGE}" in default_tf
     assert f"image: {TRANSFORMERS_IMAGE}" in default_tf
+    assert 'DEFAULT_VECTORIZER_MODULE: "' not in default_tf
     assert f'{VECTORIZER_LABEL}: "transformers"' in default_tf
     assert "depends_on:" in default_tf
 
@@ -1126,3 +1134,126 @@ def test_local_cli_status_and_logs_json_and_text(cli_runner: CliRunner):
         )
         assert lg_text.exit_code == 0
         assert "line1\nline2" in lg_text.stdout
+
+
+def test_local_start_pull_refreshes_cached_default_and_running_stack():
+    progress: list[str] = []
+    running = [
+        _container_inspect_entry(
+            name="weaviate-cli-local-weaviate-1",
+            service="weaviate",
+            image=WEAVIATE_LATEST_IMAGE,
+            running=True,
+            http_port=8080,
+            grpc_port=50051,
+            vectorizer="none",
+        )
+    ]
+
+    def handle(cmd, stdin_text):
+        if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
+            return CommandResult(0, "c1\n", "")
+        if cmd[:2] == ["docker", "inspect"]:
+            return CommandResult(0, json.dumps(running), "")
+        if cmd[:2] == ["docker", "pull"]:
+            return CommandResult(0, "pulled", "")
+        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
+            assert stdin_text is not None
+            assert WEAVIATE_LATEST_IMAGE in stdin_text
+            return CommandResult(0, "", "")
+        return None
+
+    docker = DockerHandshake(handle)
+    mgr = make_local_manager(_local_socket(docker), progress_callback=progress.append)
+    result = mgr.start(vectorizer="none", pull=True)
+
+    assert result["action"] == "updated"
+    assert any(c == ["docker", "pull", WEAVIATE_LATEST_IMAGE] for c, _ in docker.calls)
+    assert not any(c[:3] == ["docker", "image", "inspect"] for c, _ in docker.calls)
+    assert any("Pulling latest" in line for line in progress)
+
+
+def test_local_start_pull_passes_pull_always_for_compose_file(tmp_path):
+    compose_path = tmp_path / "docker-compose.yml"
+    compose_path.write_text(render_template_compose_yaml(), encoding="utf-8")
+    created = False
+
+    def handle(cmd, stdin_text):
+        nonlocal created
+        if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
+            return CommandResult(0, "c1\n" if created else "", "")
+        if cmd[:2] == ["docker", "inspect"]:
+            entries = [
+                _container_inspect_entry(
+                    name="weaviate-cli-local-weaviate-1",
+                    service="weaviate",
+                    image=WEAVIATE_PINNED_IMAGE,
+                    running=True,
+                    http_port=8080,
+                    grpc_port=50051,
+                    mode="compose",
+                    vectorizer=None,
+                    compose_file=str(compose_path.resolve()),
+                )
+            ]
+            return CommandResult(0, json.dumps(entries), "")
+        if cmd[:2] == ["docker", "compose"] and "config" in cmd:
+            return CommandResult(
+                0,
+                json.dumps(
+                    {
+                        "services": {"weaviate": {}},
+                        "volumes": {"weaviate_data": {}},
+                    }
+                ),
+                "",
+            )
+        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
+            assert "--pull" in cmd and "always" in cmd
+            created = True
+            return CommandResult(0, "", "")
+        return None
+
+    docker = DockerHandshake(handle)
+    mgr = make_local_manager(_local_socket(docker))
+    result = mgr.start(compose_file=str(compose_path), pull=True)
+    assert result["action"] == "created"
+
+
+def test_local_cli_start_pull_and_status_omits_unset_default_vectorizer(
+    cli_runner: CliRunner,
+):
+    mock_mgr = MagicMock()
+    mock_mgr.start.return_value = {
+        "project": LOCAL_PROJECT_NAME,
+        "state": "running",
+        "action": "created",
+        "mode": "default",
+        "vectorizer": "transformers",
+        "compose_file": None,
+        "url": "http://127.0.0.1:8080",
+        "grpc_url": "127.0.0.1:50051",
+        "ready": True,
+        "mcp": {"endpoint": "http://127.0.0.1:8080/v1/mcp", "available": True},
+        "config": {
+            "anonymous_access": True,
+            "apikey_auth": False,
+            "db_users": False,
+            "rbac": False,
+            "mcp_enabled": True,
+            "mcp_write_access": True,
+            "api_based_modules": True,
+            "default_vectorizer": None,
+            "enable_modules": ["text2vec-transformers"],
+        },
+        "services": [],
+        "warnings": [],
+    }
+    with patch("weaviate_cli.commands.local.LocalManager", return_value=mock_mgr):
+        res = cli_runner.invoke(main, ["--no-json", "local", "start", "--pull"])
+    assert res.exit_code == 0, res.stderr
+    mock_mgr.start.assert_called_once_with(
+        vectorizer="transformers", compose_file=None, pull=True
+    )
+    assert "modules=text2vec-transformers" in res.stdout
+    assert "default_vectorizer=" not in res.stdout

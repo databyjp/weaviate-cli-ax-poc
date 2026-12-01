@@ -37,7 +37,8 @@ def render_template_compose_yaml() -> str:
         "# Start with: weaviatectl local start --compose-file docker-compose.yml\n"
         "services:\n"
         "  weaviate:\n"
-        f"    # Pinned to {WEAVIATE_PINNED_VERSION} for reproducibility (default `local start` uses :latest)\n"
+        f"    # Pinned to {WEAVIATE_PINNED_VERSION} for reproducibility (`weaviatectl local start` without `--compose-file` uses :latest;\n"
+        "    # check https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases for newer releases)\n"
         f"    image: {WEAVIATE_PINNED_IMAGE}\n"
         "    ports:\n"
         f'      - "127.0.0.1:{DEFAULT_HTTP_PORT}:8080"\n'
@@ -51,16 +52,25 @@ def render_template_compose_yaml() -> str:
         '      QUERY_DEFAULTS_LIMIT: "25"\n'
         '      PERSISTENCE_DATA_PATH: "/var/lib/weaviate"\n'
         '      CLUSTER_HOSTNAME: "node1"\n'
+        '      AUTOSCHEMA_ENABLED: "false"\n'
         '      ENABLE_API_BASED_MODULES: "true"\n'
         '      MCP_SERVER_ENABLED: "true"\n'
         '      MCP_SERVER_WRITE_ACCESS_ENABLED: "true"\n'
         "\n"
-        "      # Local vectorizer (remove these 3 lines and the vectorizer service for --vectorizer none)\n"
+        "      # Local vectorizer (remove these 2 lines and the vectorizer service for --vectorizer none;\n"
+        "      # Weaviate 1.40+ ignores DEFAULT_VECTORIZER_MODULE — configure vectorConfig per collection)\n"
         '      ENABLE_MODULES: "text2vec-transformers"\n'
-        '      DEFAULT_VECTORIZER_MODULE: "text2vec-transformers"\n'
         '      TRANSFORMERS_INFERENCE_API: "http://vectorizer:8080"\n'
         "\n"
-        "      # Authentication & RBAC (default: anonymous local access)\n"
+        "      # Indexing, quantization, memory & Object TTL (optional):\n"
+        '      # ASYNC_INDEXING: "true"\n'
+        '      # DEFAULT_QUANTIZATION: "rq-8"  # or "rq-4" (1.40+, HNSW only); bare self-hosted Weaviate defaults to "none"\n'
+        '      # LIMIT_RESOURCES: "true"       # soft Go memory limit (can override GOMEMLIMIT)\n'
+        '      # OBJECTS_TTL_DELETE_SCHEDULE: "@every 1h"\n'
+        "\n"
+        "      # Authentication & RBAC (this weaviatectl template enables anonymous local access and MCP writes;\n"
+        "      # bare self-hosted Weaviate disables /v1/mcp by default. Before exposing beyond loopback,\n"
+        '      # disable anonymous access, enable RBAC, and set MCP_SERVER_WRITE_ACCESS_ENABLED: "false" unless writes are needed)\n'
         '      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"\n'
         '      # To enable API key auth, DB users, and RBAC, set AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "false"\n'
         "      # and uncomment the lines below:\n"
@@ -126,7 +136,6 @@ def render_default_compose_yaml(*, vectorizer: VectorizerMode = "transformers") 
         lines.extend(
             [
                 '      ENABLE_MODULES: "text2vec-transformers"',
-                '      DEFAULT_VECTORIZER_MODULE: "text2vec-transformers"',
                 '      TRANSFORMERS_INFERENCE_API: "http://vectorizer:8080"',
                 "  vectorizer:",
                 f"    image: {TRANSFORMERS_IMAGE}",

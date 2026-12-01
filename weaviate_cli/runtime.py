@@ -491,6 +491,16 @@ class AXGroup(click.Group):
         kwargs["context_settings"] = context_settings
         super().__init__(*args, **kwargs)
 
+    def format_epilog(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        super().format_epilog(ctx, formatter)
+        if ctx.parent is not None and ctx.parent.parent is None and self.name:
+            with formatter.indentation():
+                formatter.write_paragraph()
+                formatter.write_text(
+                    f"Tip: run 'weaviatectl guide {self.name}' for all subcommand "
+                    "flags and topic best practices."
+                )
+
     def command(self, *args: Any, **kwargs: Any) -> Any:
         """Apply the group's setup defaults unless the leaf overrides them."""
         if len(args) == 1 and callable(args[0]) and not kwargs:

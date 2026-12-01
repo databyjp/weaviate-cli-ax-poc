@@ -138,15 +138,30 @@ class LocalManager:
                     },
                 )
 
+    def _default_images(self, vectorizer: VectorizerMode) -> list[tuple[str, str]]:
+        images: list[tuple[str, str]] = [
+            (WEAVIATE_LATEST_IMAGE, "~150 MB"),
+        ]
+        if vectorizer == "transformers":
+            images.append((TRANSFORMERS_IMAGE, "~1.2 GB"))
+        return images
+
     def _ensure_images_pulled(
-        self, docker: DockerClient, images: Sequence[tuple[str, str]]
+        self,
+        docker: DockerClient,
+        images: Sequence[tuple[str, str]],
+        *,
+        force_pull: bool = False,
     ) -> None:
         for image, size_hint in images:
-            inspect = docker.run(["docker", "image", "inspect", image])
-            if inspect.returncode == 0:
-                continue
-            suffix = f" ({size_hint}, one-time download)" if size_hint else ""
-            self._emit_progress(f"Pulling {image}{suffix}...")
+            if not force_pull:
+                inspect = docker.run(["docker", "image", "inspect", image])
+                if inspect.returncode == 0:
+                    continue
+                suffix = f" ({size_hint}, one-time download)" if size_hint else ""
+                self._emit_progress(f"Pulling {image}{suffix}...")
+            else:
+                self._emit_progress(f"Pulling latest {image}...")
             pulled = docker.run(["docker", "pull", image])
             if pulled.returncode != 0:
                 detail = (pulled.stderr or pulled.stdout).strip()
@@ -300,6 +315,7 @@ class LocalManager:
         *,
         vectorizer: VectorizerMode = "transformers",
         compose_file: str | None = None,
+        pull: bool = False,
     ) -> dict[str, Any]:
         """Start the local Weaviate stack (default mode or custom Compose file)."""
         resolved_compose: str | None = None
@@ -317,8 +333,71 @@ class LocalManager:
         docker = self._docker.pinned_to_local_host()
         containers, _, _ = docker.owned_mutation_targets("start")
         return self._start_on_local_host(
-            docker, vectorizer, resolved_compose, containers
+            docker, vectorizer, resolved_compose, containers, pull=pull
         )
+
+    def _validate_existing_stack(
+        self,
+        existing: list[ContainerSummary],
+        vectorizer: VectorizerMode,
+        resolved_compose: str | None,
+    ) -> str:
+        meta = _extract_project_metadata(existing)
+        requested_mode = "compose" if resolved_compose is not None else "default"
+
+        if meta["mode"] != requested_mode:
+            raise CLIError(
+                code="LOCAL_CONFIG_MISMATCH",
+                message=(
+                    f"Local cluster already exists in '{meta['mode']}' mode, "
+                    f"cannot start in '{requested_mode}' mode."
+                ),
+                exit_code=ExitCode.NOT_FOUND,
+                hint="Check 'weaviatectl local status' and resume with the existing stack's vectorizer or original Compose file.",
+            )
+
+        if requested_mode == "default" and meta["vectorizer"] != vectorizer:
+            raise CLIError(
+                code="LOCAL_CONFIG_MISMATCH",
+                message=(
+                    f"Local cluster already exists with vectorizer='{meta['vectorizer']}', "
+                    f"cannot start with vectorizer='{vectorizer}'."
+                ),
+                exit_code=ExitCode.NOT_FOUND,
+                hint=f"Resume the existing stack with --vectorizer {meta['vectorizer']}.",
+            )
+
+        if (
+            requested_mode == "compose"
+            and meta["compose_file"]
+            and resolved_compose
+            and str(Path(meta["compose_file"]).resolve()) != resolved_compose
+        ):
+            raise CLIError(
+                code="LOCAL_CONFIG_MISMATCH",
+                message=(
+                    f"Local cluster was created from '{meta['compose_file']}', "
+                    f"cannot start from '{resolved_compose}'."
+                ),
+                exit_code=ExitCode.NOT_FOUND,
+                hint="Resume the existing stack with --compose-file pointing to its original Compose file.",
+            )
+
+        return requested_mode
+
+    def _start_default_stack(
+        self,
+        docker: DockerClient,
+        vectorizer: VectorizerMode,
+        *,
+        pull: bool,
+    ) -> None:
+        self._ensure_images_pulled(
+            docker, self._default_images(vectorizer), force_pull=pull
+        )
+        yaml_body = render_default_compose_yaml(vectorizer=vectorizer)
+        self._emit_progress("Starting local Weaviate cluster...")
+        docker.run_compose_up(stdin_yaml=yaml_body)
 
     def _start_on_local_host(
         self,
@@ -326,89 +405,44 @@ class LocalManager:
         vectorizer: VectorizerMode,
         resolved_compose: str | None,
         existing: list[ContainerSummary],
+        *,
+        pull: bool = False,
     ) -> dict[str, Any]:
         action = "created"
 
         if existing:
-            meta = _extract_project_metadata(existing)
-            requested_mode = "compose" if resolved_compose is not None else "default"
-
-            if meta["mode"] != requested_mode:
-                raise CLIError(
-                    code="LOCAL_CONFIG_MISMATCH",
-                    message=(
-                        f"Local cluster already exists in '{meta['mode']}' mode, "
-                        f"cannot start in '{requested_mode}' mode."
-                    ),
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint="Check 'weaviatectl local status' and resume with the existing stack's vectorizer or original Compose file.",
-                )
-
-            if requested_mode == "default" and meta["vectorizer"] != vectorizer:
-                raise CLIError(
-                    code="LOCAL_CONFIG_MISMATCH",
-                    message=(
-                        f"Local cluster already exists with vectorizer='{meta['vectorizer']}', "
-                        f"cannot start with vectorizer='{vectorizer}'."
-                    ),
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint=f"Resume the existing stack with --vectorizer {meta['vectorizer']}.",
-                )
-
-            if (
-                requested_mode == "compose"
-                and meta["compose_file"]
-                and resolved_compose
-                and str(Path(meta["compose_file"]).resolve()) != resolved_compose
-            ):
-                raise CLIError(
-                    code="LOCAL_CONFIG_MISMATCH",
-                    message=(
-                        f"Local cluster was created from '{meta['compose_file']}', "
-                        f"cannot start from '{resolved_compose}'."
-                    ),
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint="Resume the existing stack with --compose-file pointing to its original Compose file.",
-                )
-
+            requested_mode = self._validate_existing_stack(
+                existing, vectorizer, resolved_compose
+            )
             state = _aggregate_state(existing)
-            if state == "running":
-                if requested_mode == "default":
+            if requested_mode == "default" and not pull:
+                if state == "running":
                     return self._build_status_payload(
                         docker, existing, action="already_running"
                     )
-                assert resolved_compose is not None
-                docker.run_compose_up(compose_file=resolved_compose)
-                action = "updated"
-            else:
-                if requested_mode == "default":
-                    # Running siblings may already own the published ports. Docker
-                    # checks for conflicts when binding the stopped services.
-                    stopped = [c.id for c in existing if not c.running]
-                    started = docker.run(["docker", "start", *stopped])
-                    if started.returncode != 0:
-                        docker._raise_compose_or_port_error(started)
-                else:
-                    assert resolved_compose is not None
-                    docker.run_compose_up(compose_file=resolved_compose)
+                # Running siblings may already own the published ports. Docker
+                # checks for conflicts when binding the stopped services.
+                stopped = [c.id for c in existing if not c.running]
+                started = docker.run(["docker", "start", *stopped])
+                if started.returncode != 0:
+                    docker._raise_compose_or_port_error(started)
                 action = "started"
+            elif requested_mode == "default":
+                self._start_default_stack(docker, vectorizer, pull=True)
+                action = "updated" if state == "running" else "started"
+            else:
+                assert resolved_compose is not None
+                docker.run_compose_up(compose_file=resolved_compose, pull=pull)
+                action = "updated" if state == "running" else "started"
         else:
             if resolved_compose is None:
                 self._check_default_ports_available(docker)
-                images: list[tuple[str, str]] = [
-                    (WEAVIATE_LATEST_IMAGE, "~150 MB"),
-                ]
-                if vectorizer == "transformers":
-                    images.append((TRANSFORMERS_IMAGE, "~1.2 GB"))
-                self._ensure_images_pulled(docker, images)
-                yaml_body = render_default_compose_yaml(vectorizer=vectorizer)
-                self._emit_progress("Starting local Weaviate cluster...")
-                docker.run_compose_up(stdin_yaml=yaml_body)
+                self._start_default_stack(docker, vectorizer, pull=pull)
             else:
                 self._emit_progress(
                     f"Starting local Weaviate stack from '{resolved_compose}'..."
                 )
-                docker.run_compose_up(compose_file=resolved_compose)
+                docker.run_compose_up(compose_file=resolved_compose, pull=pull)
 
         containers = docker.inspect_project_containers()
         http_port, _ = _extract_primary_ports(containers)
