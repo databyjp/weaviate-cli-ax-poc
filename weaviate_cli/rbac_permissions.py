@@ -11,6 +11,7 @@ PERMISSION_HELP_STRING = (
     "Available Permissions:\n\n"
     "  Role management: create_roles, read_roles, update_roles, delete_roles\n\n"
     "  Cluster management: read_cluster\n\n"
+    "  Namespace management (Weaviate 1.40+): manage_namespaces:namespace[,...] (use * explicitly for all)\n\n"
     "  Backup management: manage_backups, read_backups\n\n"
     "  Collection management: create_collections, read_collections, update_collections, delete_collections\n\n"
     "  Tenant management: create_tenants, read_tenants, update_tenants, delete_tenants\n\n"
@@ -111,6 +112,20 @@ def parse_permission(perm: str) -> PermissionsCreateType:  # noqa: C901
         )
     action = parts[0]
     action_resource = action.split("_")[-1]
+    if action == "manage_namespaces":
+        from weaviate_cli.managers.namespace_permission import (
+            NamespaceAction,
+            NamespacePermission,
+        )
+
+        if len(parts) != 2:
+            raise ValueError(
+                "Expected manage_namespaces:namespace. Use '*' explicitly for all namespaces."
+            )
+        return [
+            NamespacePermission(actions={NamespaceAction.MANAGE}, namespace=name)
+            for name in parts[1].split(",")
+        ]
 
     if action_resource == "mcp" and len(parts) > 1:
         raise ValueError(

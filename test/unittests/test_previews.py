@@ -96,6 +96,29 @@ def test_mode_and_input_errors_precede_target_resolution(cli_runner, command):
     config.assert_not_called()
 
 
+@pytest.mark.parametrize("mode", [[], ["--dry-run"], ["--validate"]])
+@pytest.mark.parametrize(
+    "definition",
+    [
+        ["--vector-index", "hfresh", "--rq-bits", "8"],
+        [
+            "--from-json",
+            '{"vectorizer":{"none":{}},"vectorIndexType":"hfresh","vectorIndexConfig":{"rq":{"bits":8}}}',
+        ],
+    ],
+)
+def test_add_vector_rejects_hfresh_rq8_before_connecting(cli_runner, definition, mode):
+    with patch("weaviate_cli.main.ConfigManager") as config:
+        result = cli_runner.invoke(
+            main, ["collection", "add-vector", "Books", "index", *definition, *mode]
+        )
+    assert result.exit_code == 2, result.stdout
+    issue = json.loads(result.stdout)["error"]["issues"][0]
+    assert issue["path"] == "vectorConfig.index.vectorIndexConfig.rq.bits"
+    assert issue["hint"] == "HFresh requires 1-bit RQ."
+    config.return_value.get_client.assert_not_called()
+
+
 @pytest.fixture
 def reads():
     # Only read methods exist. Accidentally taking a write path fails the invocation.

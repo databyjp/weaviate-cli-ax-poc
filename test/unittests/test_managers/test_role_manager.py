@@ -148,8 +148,26 @@ def test_role_projection_and_cli_include_mcp_groups_replicate_tenant_data(
         }
     ]
 
-    mock_client.roles.get.return_value = role
-    mock_client.roles.list_all.return_value = {role.name: role}
+    raw = {
+        "name": "mcp-ops",
+        "permissions": [
+            {
+                "action": "read_data",
+                "data": {"collection": "Articles", "tenant": "tenant-a"},
+            },
+            {
+                "action": "read_replicate",
+                "replicate": {"collection": "Articles", "shard": "shard-1"},
+            },
+            *({"action": a} for a in ("create_mcp", "read_mcp", "update_mcp")),
+            *(
+                {"action": a, "groups": {"group": "engineering", "groupType": "oidc"}}
+                for a in ("assign_and_revoke_groups", "read_groups")
+            ),
+            {"action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
+        ],
+    }
+    mock_client._connection.get.return_value.json.side_effect = [raw, [raw], []]
     out = cli_stdout(mock_client, "role get mcp-ops --no-json")
     assert cli_stdout(mock_client, "role list --no-json") == out
     assert "Role: mcp-ops" in out
@@ -162,7 +180,7 @@ def test_role_projection_and_cli_include_mcp_groups_replicate_tenant_data(
         "Group: engineering (oidc), Action: assign_and_revoke_groups, read_groups"
         in out
     )
-    mock_client.roles.list_all.return_value = {}
+    assert "Namespace: sales, Action: manage_namespaces" in out
     assert cli_stdout(mock_client, "role list --no-json") == "No roles found.\n"
 
 

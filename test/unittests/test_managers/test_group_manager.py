@@ -47,6 +47,35 @@ def test_group_manager_operations():
     )
 
 
+def test_group_inventory_preserves_unrecognized_permission_and_scope():
+    client = MagicMock()
+    client._connection.get.return_value.json.return_value = [
+        {
+            "name": "reader",
+            "permissions": [
+                {"action": "read_future", "future": {"selector": "team-a"}}
+            ],
+        }
+    ]
+    data = GroupManager(client).get_group_roles("org/eng", include_permissions=True)
+    assert data["roles"] == [
+        {
+            "name": "reader",
+            "permissions": {
+                "future": [{"actions": ["read_future"], "selector": "team-a"}]
+            },
+        }
+    ]
+    assert (
+        client._connection.get.call_args.kwargs["path"]
+        == "/authz/groups/org%2Feng/roles/oidc"
+    )
+    assert client._connection.get.call_args.kwargs["params"] == {
+        "includeFullRoles": True
+    }
+    client.roles.get.assert_not_called()
+
+
 def test_group_cli_and_role_assign_group():
     runner = CliRunner(mix_stderr=False)
     client = MagicMock()

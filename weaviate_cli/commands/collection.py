@@ -652,13 +652,13 @@ def add_property_cli(
     "--rq-bits",
     type=int,
     default=None,
-    help="Bit width for RQ quantizer (1, 4, or 8).",
+    help="Bit width for RQ quantizer (1, 4, or 8, depending on the index). HFresh requires 1.",
 )
 @click.option(
     "--filter-strategy",
     type=click.Choice(FILTER_STRATEGIES),
     default=None,
-    help="HNSW filter strategy (sweeping, acorn, pathseer).",
+    help="HNSW filter strategy (PathSeer requires Weaviate 1.40.0+).",
 )
 @click.option(
     "--if-not-exists",
@@ -841,7 +841,7 @@ def delete_vector_cli(
     vector_name: str,
     yes: bool,
 ) -> None:
-    """Delete a named vector index and its vector data from a collection (requires --yes)."""
+    """Delete a named vector index and its vector data (requires Weaviate 1.40.0+ and --yes)."""
     from weaviate_cli.managers.collection_manager import CollectionManager
 
     app.require_confirmation(
@@ -1009,7 +1009,7 @@ def delete_property_index_cli(
     "--filter-strategy",
     default=None,
     type=click.Choice(FILTER_STRATEGIES),
-    help="HNSW filter strategy (sweeping, acorn, pathseer).",
+    help="HNSW filter strategy (PathSeer requires Weaviate 1.40.0+).",
 )
 @click.option(
     "--description",

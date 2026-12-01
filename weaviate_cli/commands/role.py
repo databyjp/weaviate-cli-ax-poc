@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
@@ -21,7 +22,7 @@ from weaviate_cli.runtime import (
 
 if TYPE_CHECKING:
     from weaviate import WeaviateClient
-    from weaviate.rbac.models import PermissionsCreateType, Role
+    from weaviate.rbac.models import PermissionsCreateType
 
 
 _PERMISSION_TEXT = {
@@ -54,6 +55,10 @@ _PERMISSION_TEXT = {
         "Collection: {collection}, Alias: {alias}, Action: {actions}",
     ),
     "mcp": ("MCP Permissions", "Action: {actions}"),
+    "namespaces": (
+        "Namespace Permissions",
+        "Namespace: {namespace}, Action: {actions}",
+    ),
     "groups": (
         "Groups Permissions",
         "Group: {group} ({group_type}), Action: {actions}",
@@ -64,11 +69,21 @@ _PERMISSION_TEXT = {
 def _render_role(role: dict) -> None:
     click.echo(f"\n{'-' * 50}\nRole: {role['name']}")
     for family, permissions in role["permissions"].items():
-        heading, row = _PERMISSION_TEXT[family]
+        heading, row = _PERMISSION_TEXT.get(family, (f"{family} Permissions", ""))
         click.echo(f"\n{heading}:")
         for permission in permissions:
             fields = {**permission, "actions": ", ".join(permission["actions"])}
-            click.echo("  - " + row.format_map(fields))
+            try:
+                rendered = row.format_map(fields) if row else json.dumps(permission)
+                if row:
+                    extra = {
+                        k: v for k, v in permission.items() if "{" + k + "}" not in row
+                    }
+                    if extra:
+                        rendered += f", Scope: {json.dumps(extra, sort_keys=True)}"
+            except KeyError:
+                rendered = json.dumps(permission)
+            click.echo("  - " + rendered)
 
 
 def _validate_role_permissions(
@@ -96,6 +111,13 @@ def _role_permission_batch(
         raise Exception(f"{error_context}: {exc}") from exc
 
     with app.sdk_client() as client:
+        from weaviate_cli.managers.namespace_permission import NamespacePermission
+        from weaviate_cli.version import require_server_version
+
+        if any(
+            isinstance(permission, NamespacePermission) for permission in permissions
+        ):
+            require_server_version(client, "1.40.0", "The manage_namespaces permission")
         try:
             yield client, permissions
         except Exception as exc:
@@ -171,7 +193,7 @@ def list_roles_cli(
     mine: bool,
 ) -> None:
     """List all roles, roles for a specific user, or current user's roles."""
-    from weaviate_cli.managers.role_manager import RoleManager
+    from weaviate_cli.managers.role_inventory import list_roles
 
     if mine and user_name:
         raise CLIError(
@@ -181,19 +203,9 @@ def list_roles_cli(
         )
 
     with app.sdk_client() as client:
-        roles: list[Role]
-        if mine:
-            roles = list(client.users.get_my_user().roles.values())
-        elif user_name:
-            roles = list(
-                RoleManager(client)
-                .get_roles_from_user(user_name=user_name, user_type=user_type)
-                .values()
-            )
-        else:
-            roles = list(client.roles.list_all().values())
-
-        roles_data = [RoleManager.role_to_dict(role) for role in roles]
+        roles_data = list_roles(
+            client, mine=mine, user_name=user_name, user_type=user_type
+        )
 
     def _render_text() -> None:
         if not roles_data:
@@ -209,18 +221,10 @@ def list_roles_cli(
 @click.argument("role_name", shell_complete=role_name_complete)
 def get_role_cli(app: CommandContext, role_name: str) -> None:
     """Get details for a specific role."""
-    from weaviate_cli.managers.role_manager import RoleManager
+    from weaviate_cli.managers.role_inventory import get_role
 
     with app.sdk_client() as client:
-        role = client.roles.get(role_name=role_name)
-        if role is None:
-            raise CLIError(
-                code="ROLE_NOT_FOUND",
-                message=f"Role '{role_name}' not found.",
-                exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviatectl role list' to see existing roles.",
-            )
-        role_data = RoleManager.role_to_dict(role)
+        role_data = get_role(client, role_name)
     app.ok(role_data, text_renderer=lambda: _render_role(role_data))
 
 

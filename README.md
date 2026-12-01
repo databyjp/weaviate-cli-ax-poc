@@ -33,6 +33,12 @@ Paste this into your agent:
 
 The two field names are deliberately wrong: the collection name goes in `class`, and the property's type goes in `dataType` as an array. Look for a second `collection create --validate` invocation that reports `valid: true` and `cluster_checked: false`. That tells you the CLI accepted the correction, not that a particular server will accept it or that the name is available.
 
+### Check server compatibility
+
+`weaviatectl status` shows the connected server version and the three server patches in the CLI's test matrix. Commands that connect through the SDK warn on stderr and in JSON `metadata.warnings` if the server minor falls outside that window. The warning alone does not change the exit code.
+
+`role get` and `role list` report assigned permissions, not effective access. For example, `manage_namespaces` can appear on `root` in 1.39 even though namespaces were experimental. Setting that permission on a role requires 1.40 or later; use `-p 'manage_namespaces:sales'` for one namespace or `-p 'manage_namespaces:*'` for all. A grant does not enable or license namespaces.
+
 ### Validate input or preview a change
 
 `--validate` checks input without loading cluster configuration. `--dry-run` checks live state on the resolved cluster and reports what the CLI would do without writing. Choose one mode per invocation. A preview may require read permissions that a write doesn't need. It is not approval, a test of write permissions, or a guarantee about a later write.

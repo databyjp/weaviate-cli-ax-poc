@@ -39,7 +39,7 @@ from weaviate_cli.specs.collection import (
 )
 from weaviate_cli.specs.collection.from_flags import update_patch_from_flags
 from weaviate_cli.specs.collection.patch import resolve_vector_index_type
-from weaviate_cli.version import older_than_version
+from weaviate_cli.version import older_than_version, require_server_version
 
 
 def _enum_str(value: object) -> str:
@@ -195,8 +195,18 @@ class CollectionManager:
             return None
         return sorted(str(name) for name in modules)
 
-    def check_replication_compatibility(self, spec: dict[str, Any]) -> None:
-        """Reject a legacy replication toggle that the connected server would ignore."""
+    def check_server_compatibility(self, spec: dict[str, Any]) -> None:
+        """Reject unsupported live vector or replication settings before writing."""
+        indexes = [spec.get("vectorIndexConfig") or {}]
+        for vector in (spec.get("vectorConfig") or {}).values():
+            indexes.append(vector.get("vectorIndexConfig", vector))
+        if any(
+            index.get("filterStrategy") == "pathseer"
+            or (index.get("hnsw") or {}).get("filterStrategy") == "pathseer"
+            for index in indexes
+            if isinstance(index, dict)
+        ):
+            require_server_version(self.client, "1.40.0", "PathSeer")
         replication = spec.get("replicationConfig")
         if isinstance(replication, dict) and (
             "asyncEnabled" in replication or "async_enabled" in replication
@@ -321,7 +331,7 @@ class CollectionManager:
                 exit_code=ExitCode.USAGE,
             )
 
-        self.check_replication_compatibility(spec)
+        self.check_server_compatibility(spec)
         try:
             exists = self.client.collections.exists(collection)
         except (InsufficientPermissionsError, MissingScopeError):
@@ -484,6 +494,9 @@ class CollectionManager:
                 )
             added_names.append(vec_name)
 
+        self.check_server_compatibility(
+            {"vectorConfig": {name: vectors_spec[name] for name in added_names}}
+        )
         return {
             "collection": collection,
             "would_add": added_names,
@@ -521,8 +534,9 @@ class CollectionManager:
         collection: str,
         vector_name: str,
     ) -> dict[str, Any]:
-        """Drop a named vector index (and its vectors) asynchronously."""
+        """Drop a named vector asynchronously only on servers with the GA endpoint."""
         self.require_existing_collection(collection)
+        require_server_version(self.client, "1.40.0", "Named-vector deletion")
 
         col_obj: Collection = self.client.collections.get(collection)
         col_obj.config.delete_vector_index(vector_name)
@@ -603,7 +617,7 @@ class CollectionManager:
         auto_target_single_vector: bool = False,
     ) -> PreparedUpdate:
         """Resolve a validated patch against the live schema without updating it."""
-        self.check_replication_compatibility(spec)
+        self.check_server_compatibility(spec)
         self.require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)

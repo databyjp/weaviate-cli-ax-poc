@@ -38,7 +38,7 @@ With the virtual environment active, run:
 - `make typecheck` to check the CLI and tests with Pyright in standard mode. This includes integration tests without starting a cluster. To check one file, run `pyright test/integration/test_auth_integration.py`.
 - `make test` to run the unit suite without a cluster.
 
-CI runs `make lint` and `make typecheck` before `make test` on pull requests and pushes to `main`. See [the architecture and command conventions](AGENTS.md#architecture) before adding a command or manager.
+CI runs `make lint` and `make typecheck` before `make test` on pull requests and pushes to `main`. Unit tests cover Python 3.11–3.13. Integration and RBAC jobs use Python 3.11 and the CLI's pinned SDK against every exact server patch in [`server_versions.json`](weaviate_cli/server_versions.json). When moving the target minor, include its two predecessors and rerun all three before publishing the new window. See [the architecture and command conventions](AGENTS.md#architecture) before adding a command or manager.
 
 ## Tagging Your Commit
 Please tag your commit(s) with the appropriate GH issue that your change refers to, e.g. `gh-9001 reduce memory allocations of ACME widget`. Please also include something in your PR description to indicate which issue it will close, e.g. `fixes #9001` or `closes #9001`.

@@ -1,15 +1,53 @@
+import json
 import uuid
 
 import pytest
 import weaviate
+from click.testing import CliRunner
+from semver import Version
+from weaviate.classes.rbac import Permissions
 from weaviate.users.users import UserDB
 
+from weaviate_cli.main import main
 from weaviate_cli.managers.user_manager import UserManager
 
 
 @pytest.fixture
 def user_manager(client: weaviate.WeaviateClient) -> UserManager:
     return UserManager(client)
+
+
+def test_namespace_permission_inventory_and_mutations(client):
+    runner = CliRunner()
+
+    def invoke(*args, expected=0):
+        result = runner.invoke(main, ["--json", "role", *args])
+        assert result.exit_code == expected, result.output
+        return json.loads(result.stdout)
+
+    assert invoke("get", "root")["data"]["permissions"]["namespaces"] == [
+        {"namespace": "*", "actions": ["manage_namespaces"]}
+    ]
+    name = f"compat-{uuid.uuid4().hex}"
+    client.roles.create(role_name=name, permissions=Permissions.cluster(read=True))
+    ga = Version.parse(client.get_meta()["version"]) >= Version(1, 40, 0)
+    try:
+        for action in ("add-permission", "revoke-permission"):
+            result = invoke(
+                action, name, "-p", "manage_namespaces:sales", expected=0 if ga else 2
+            )
+            if not ga:
+                assert result["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
+            scopes = invoke("get", name)["data"]["permissions"]
+            assert scopes["cluster"] == [{"actions": ["read_cluster"]}]
+            expected_scopes = (
+                [{"namespace": "sales", "actions": ["manage_namespaces"]}]
+                if ga and action == "add-permission"
+                else []
+            )
+            assert scopes.get("namespaces", []) == expected_scopes
+    finally:
+        client.roles.delete(role_name=name)
 
 
 def test_user_lifecycle(user_manager: UserManager):
