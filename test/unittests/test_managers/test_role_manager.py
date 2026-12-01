@@ -2,6 +2,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
+from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.role_manager import RoleManager
 
 
@@ -36,11 +37,30 @@ def test_delete_role_checks_existence_before_and_after(role_manager, mock_client
 def test_delete_role_not_found(role_manager, mock_client):
     mock_client.roles.exists.return_value = False
 
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         role_manager.delete_role(role_name="nonexistent-role")
 
+    assert exc_info.value.code == "ROLE_NOT_FOUND"
+    assert exc_info.value.exit_code == ExitCode.NOT_FOUND
     assert "does not exist" in str(exc_info.value)
     mock_client.roles.delete.assert_not_called()
+
+
+def test_delete_role_still_exists(role_manager, mock_client):
+    mock_client.roles.exists.return_value = True
+    with pytest.raises(CLIError) as exc:
+        role_manager.delete_role("reader")
+    mock_client.roles.delete.assert_called_once_with(role_name="reader")
+    assert exc.value.code == "ROLE_DELETE_UNVERIFIED"
+    assert exc.value.exit_code == ExitCode.RUNTIME
+
+
+def test_get_roles_rejects_unsupported_user_type(role_manager, mock_client):
+    mock_client.get_meta.return_value = {"version": "1.30.0"}
+    with pytest.raises(CLIError) as exc:
+        role_manager.get_roles_from_user("reader", "unknown")
+    assert exc.value.code == "INVALID_USER_TYPE"
+    assert exc.value.exit_code == ExitCode.USAGE
 
 
 # ---------------------------------------------------------------------------

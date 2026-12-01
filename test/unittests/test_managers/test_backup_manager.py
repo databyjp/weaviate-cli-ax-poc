@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
+from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.backup_manager import BackupManager
 
 
@@ -52,7 +53,7 @@ def test_create_backup_include_collection_not_found(
     """
     mock_client_with_backup.collections.exists.return_value = False
 
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
@@ -62,6 +63,8 @@ def test_create_backup_include_collection_not_found(
     assert "NonExistentCollection" in str(exc_info.value)
     assert "does not exist" in str(exc_info.value)
     assert "include" in str(exc_info.value)
+    assert exc_info.value.code == "COLLECTION_NOT_FOUND"
+    assert exc_info.value.exit_code == ExitCode.NOT_FOUND
 
 
 def test_create_backup_include_one_collection_missing_among_multiple(
@@ -91,7 +94,7 @@ def test_create_backup_exclude_collection_not_found(
     """
     mock_client_with_backup.collections.exists.return_value = False
 
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         backup_manager.create_backup(
             backup_id="my-backup",
             backend="s3",
@@ -101,6 +104,8 @@ def test_create_backup_exclude_collection_not_found(
     assert "NonExistentCollection" in str(exc_info.value)
     assert "does not exist" in str(exc_info.value)
     assert "exclude" in str(exc_info.value)
+    assert exc_info.value.code == "COLLECTION_NOT_FOUND"
+    assert exc_info.value.exit_code == ExitCode.NOT_FOUND
 
 
 # ---------------------------------------------------------------------------
@@ -354,20 +359,12 @@ def test_backup_get_routes_and_renders_status(
         )
 
 
-def test_get_backup_restore_false_no_backup_id_raises(
-    backup_manager: BackupManager, mock_client_with_backup: MagicMock
-) -> None:
-    """
-    get_backup with restore=False and backup_id=None raises an unsupported exception.
-    """
-    with pytest.raises(Exception) as exc_info:
-        backup_manager.get_backup(
-            backend="s3",
-            backup_id=None,
-            restore=False,
-        )
-
-    assert "not supported" in str(exc_info.value).lower()
+@pytest.mark.parametrize("restore", [False, True])
+def test_get_backup_requires_id(backup_manager: BackupManager, restore: bool) -> None:
+    with pytest.raises(CLIError) as exc_info:
+        backup_manager.get_backup(backend="s3", backup_id=None, restore=restore)
+    assert exc_info.value.code == "MISSING_BACKUP_ID"
+    assert exc_info.value.exit_code == ExitCode.USAGE
 
 
 # ---------------------------------------------------------------------------
@@ -428,7 +425,7 @@ def test_cancel_backup_returns_false_raises(
     mock_status.status = "STARTED"
     mock_client_with_backup.backup.get_create_status.return_value = mock_status
 
-    with pytest.raises(Exception) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         backup_manager.cancel_backup(
             backend="s3",
             backup_id="my-backup",
@@ -436,6 +433,8 @@ def test_cancel_backup_returns_false_raises(
 
     assert "my-backup" in str(exc_info.value)
     assert "could not be cancelled" in str(exc_info.value)
+    assert exc_info.value.code == "BACKUP_CANCEL_FAILED"
+    assert exc_info.value.exit_code == ExitCode.RUNTIME
 
 
 def test_list_backups_json_and_text(
@@ -530,8 +529,6 @@ def test_cancel_backup_restore_operation(
 
 
 def test_backup_location_validation(backup_manager: BackupManager) -> None:
-    from weaviate_cli.errors import CLIError, ExitCode
-
     with pytest.raises(CLIError) as exc_fs:
         backup_manager.create_backup(
             backup_id="bk-1", backend="filesystem", bucket="bad", path="/tmp"

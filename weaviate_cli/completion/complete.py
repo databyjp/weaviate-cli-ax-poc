@@ -5,6 +5,7 @@ from contextlib import closing
 import click
 from click.core import ParameterSource
 
+from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.sdk_warnings import prepare_sdk
 
@@ -19,32 +20,43 @@ def _completion_config(ctx: click.Context) -> ConfigManager | None:
         for name, value in options.items()
     ):
         return None
-    return ConfigManager(**options)
+    try:
+        return ConfigManager(**options)
+    except (CLIError, OSError, ValueError):
+        return None
 
 
 def role_name_complete(
     ctx: click.Context, param: click.Parameter, incomplete: str
 ) -> list[str]:
-    config = _completion_config(ctx)
-    if config is None:
-        return []
-    prepare_sdk()
-    from weaviate_cli.managers.role_manager import RoleManager
+    try:
+        config = _completion_config(ctx)
+        if config is None:
+            return []
+        prepare_sdk()
+        from weaviate_cli.managers.role_manager import RoleManager
 
-    with closing(config.get_client()) as client:
-        roles = RoleManager(client).get_all_roles().values()
-        return [role.name for role in roles if incomplete.lower() in role.name.lower()]
+        with closing(config.get_client()) as client:
+            roles = RoleManager(client).get_all_roles().values()
+            return [
+                role.name for role in roles if incomplete.lower() in role.name.lower()
+            ]
+    except Exception:
+        return []
 
 
 def collection_name_complete(
     ctx: click.Context, param: click.Parameter, incomplete: str
 ) -> list[str]:
-    config = _completion_config(ctx)
-    if config is None:
-        return []
-    prepare_sdk()
-    from weaviate_cli.managers.collection_manager import CollectionManager
+    try:
+        config = _completion_config(ctx)
+        if config is None:
+            return []
+        prepare_sdk()
+        from weaviate_cli.managers.collection_manager import CollectionManager
 
-    with closing(config.get_client()) as client:
-        names = CollectionManager(client).get_all_collections()
-        return [name for name in names if incomplete.lower() in name.lower()]
+        with closing(config.get_client()) as client:
+            names = CollectionManager(client).get_all_collections()
+            return [name for name in names if incomplete.lower() in name.lower()]
+    except Exception:
+        return []

@@ -16,6 +16,57 @@ def cli_runner():
 
 
 @pytest.mark.parametrize(
+    ("command", "manager", "method"),
+    [
+        (["local", "status"], "weaviate_cli.commands.local.LocalManager", "status"),
+        (
+            ["cloud", "list"],
+            "weaviate_cli.commands.cloud.CloudManager",
+            "list_clusters",
+        ),
+    ],
+)
+def test_lifecycle_command_skips_target_setup(
+    cli_runner, tmp_path, command, manager, method
+):
+    with (
+        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.runtime.prepare_sdk") as sdk,
+        patch(manager) as manager_cls,
+    ):
+        getattr(manager_cls.return_value, method).return_value = {"tested": True}
+        result = cli_runner.invoke(
+            main, ["--env-file", str(tmp_path / "missing.env"), *command, "--json"]
+        )
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["data"] == {"tested": True}
+    config.assert_not_called()
+    sdk.assert_not_called()
+
+
+def test_config_failure_honors_leaf_json_and_command(cli_runner, tmp_path):
+    result = cli_runner.invoke(
+        main,
+        [
+            "--no-json",
+            "--env-file",
+            str(tmp_path / "missing.env"),
+            "collection",
+            "list",
+            "--json",
+        ],
+    )
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "ENV_FILE_NOT_FOUND"
+    assert payload["metadata"] == {
+        "command": "collection list",
+        "exit_code": result.exit_code,
+    }
+    assert result.exit_code != 0
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize(
     "action", ["create", "add-permission", "revoke-permission", "check-permission"]
 )
 @pytest.mark.parametrize(

@@ -238,13 +238,19 @@ class BackupManager:
         version = semver.Version.parse(self.client.get_meta()["version"])
         for collection in include or ():
             if not self.client.collections.exists(collection):
-                raise Exception(
-                    f"Collection '{collection}' does not exist in Weaviate. Cannot include in backup."
+                raise CLIError(
+                    "COLLECTION_NOT_FOUND",
+                    f"Collection '{collection}' does not exist in Weaviate. Cannot include in backup.",
+                    exit_code=ExitCode.NOT_FOUND,
+                    hint="Run 'weaviate-cli collection list' to see existing collections.",
                 )
         for collection in exclude or ():
             if not self.client.collections.exists(collection):
-                raise Exception(
-                    f"Collection '{collection}' does not exist in Weaviate. Cannot exclude from backup."
+                raise CLIError(
+                    "COLLECTION_NOT_FOUND",
+                    f"Collection '{collection}' does not exist in Weaviate. Cannot exclude from backup.",
+                    exit_code=ExitCode.NOT_FOUND,
+                    hint="Run 'weaviate-cli collection list' to see existing collections.",
                 )
 
         resolved_compression = _resolve_compression_level(compression_level)
@@ -333,9 +339,12 @@ class BackupManager:
     ) -> dict[str, str | list[str]]:
         """Return backup or restore status, including collection names when available."""
         if backup_id is None:
-            if restore:
-                raise ValueError("A backup ID is required for restore status.")
-            raise Exception("This functionality is not supported yet.")
+            raise CLIError(
+                "MISSING_BACKUP_ID",
+                "Backup ID is required.",
+                exit_code=ExitCode.USAGE,
+                hint="Use 'weaviate-cli backup list' to list backups.",
+            )
 
         backup_location = _build_backup_location(backend, bucket, path)
         get_status = (
@@ -390,6 +399,8 @@ class BackupManager:
         backup_status = status_fn(**status_kwargs)
         status_val = str(getattr(backup_status.status, "value", backup_status.status))
         action_label = "Backup restore" if restore else "Backup"
-        raise Exception(
-            f"Error: {action_label} '{backup_id}' could not be cancelled in Weaviate. Current status: {status_val}"
+        raise CLIError(
+            "BACKUP_CANCEL_FAILED",
+            f"{action_label} '{backup_id}' could not be cancelled in Weaviate. Current status: {status_val}",
+            exit_code=ExitCode.RUNTIME,
         )

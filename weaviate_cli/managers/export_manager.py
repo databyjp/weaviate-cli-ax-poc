@@ -1,7 +1,6 @@
 import logging
 from collections.abc import Callable
 
-import click
 from weaviate.client import WeaviateAsyncClient, WeaviateClient
 from weaviate.export.export import (
     ExportCreateReturn,
@@ -15,6 +14,7 @@ from weaviate_cli.defaults import (
     CreateExportCollectionDefaults,
     GetExportCollectionDefaults,
 )
+from weaviate_cli.errors import CLIError, ExitCode
 
 BACKEND_MAP = {
     "filesystem": ExportStorage.FILESYSTEM,
@@ -31,8 +31,10 @@ FILE_FORMAT_MAP = {
 def _resolve_backend(backend: str) -> ExportStorage:
     backend_enum = BACKEND_MAP.get(backend)
     if backend_enum is None:
-        raise click.ClickException(
-            f"Unknown backend '{backend}'. Allowed: {', '.join(sorted(BACKEND_MAP))}."
+        raise CLIError(
+            "INVALID_BACKEND",
+            f"Unknown backend '{backend}'. Allowed: {', '.join(sorted(BACKEND_MAP))}.",
+            exit_code=ExitCode.USAGE,
         )
     return backend_enum
 
@@ -40,8 +42,10 @@ def _resolve_backend(backend: str) -> ExportStorage:
 def _resolve_file_format(file_format: str) -> ExportFileFormat:
     file_format_enum = FILE_FORMAT_MAP.get(file_format)
     if file_format_enum is None:
-        raise click.ClickException(
-            f"Unknown file format '{file_format}'. Allowed: {', '.join(sorted(FILE_FORMAT_MAP))}."
+        raise CLIError(
+            "INVALID_FILE_FORMAT",
+            f"Unknown file format '{file_format}'. Allowed: {', '.join(sorted(FILE_FORMAT_MAP))}.",
+            exit_code=ExitCode.USAGE,
         )
     return file_format_enum
 
@@ -72,18 +76,24 @@ class ExportManager:
         exclude: list[str] | None = None,
     ) -> dict:
         if not export_id:
-            raise click.ClickException("Export ID is required.")
+            raise CLIError(
+                "MISSING_EXPORT_ID", "Export ID is required.", exit_code=ExitCode.USAGE
+            )
         if include and exclude:
-            raise click.ClickException(
-                "Cannot specify both --include and --exclude. Use one or the other."
+            raise CLIError(
+                "CONFLICTING_OPTIONS",
+                "Cannot specify both --include and --exclude. Use one or the other.",
+                exit_code=ExitCode.USAGE,
             )
 
         backend_enum = _resolve_backend(backend)
         file_format_enum = _resolve_file_format(file_format)
 
         if include == [] or exclude == []:
-            raise click.BadParameter(
-                "An export filter must name at least one collection."
+            raise CLIError(
+                "INVALID_INPUT",
+                "An export filter must name at least one collection.",
+                exit_code=ExitCode.USAGE,
             )
 
         result = self.client.export.create(
@@ -96,13 +106,17 @@ class ExportManager:
         )
 
         if result is None:
-            raise click.ClickException(
-                f"Export '{export_id}' did not return a result from the server."
+            raise CLIError(
+                "EXPORT_FAILED",
+                f"Export '{export_id}' did not return a result from the server.",
+                exit_code=ExitCode.RUNTIME,
             )
 
         if result.status.value in {"FAILED", "CANCELED"}:
-            raise click.ClickException(
-                f"Export '{export_id}' finished with status '{result.status.value}'."
+            raise CLIError(
+                "EXPORT_FAILED",
+                f"Export '{export_id}' finished with status '{result.status.value}'.",
+                exit_code=ExitCode.RUNTIME,
             )
 
         return _export_data(result)
@@ -113,7 +127,9 @@ class ExportManager:
         backend: str = GetExportCollectionDefaults.backend,
     ) -> dict:
         if not export_id:
-            raise click.ClickException("Export ID is required.")
+            raise CLIError(
+                "MISSING_EXPORT_ID", "Export ID is required.", exit_code=ExitCode.USAGE
+            )
         backend_enum = _resolve_backend(backend)
 
         result = self.client.export.get_status(
@@ -130,11 +146,17 @@ class ExportManager:
     ) -> None:
         """Cancel an in-progress collection export."""
         if not export_id:
-            raise click.ClickException("Export ID is required.")
+            raise CLIError(
+                "MISSING_EXPORT_ID", "Export ID is required.", exit_code=ExitCode.USAGE
+            )
         if not self.client.export.cancel(
             export_id=export_id, backend=_resolve_backend(backend)
         ):
-            raise click.ClickException(f"Export '{export_id}' could not be canceled.")
+            raise CLIError(
+                "EXPORT_CANCEL_FAILED",
+                f"Export '{export_id}' could not be canceled.",
+                exit_code=ExitCode.RUNTIME,
+            )
 
 
 def _export_status_data(result: ExportStatusReturn) -> dict:

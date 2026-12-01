@@ -154,7 +154,9 @@ def _render_install_text(data: dict[str, Any]) -> None:
         )
 
 
-@click.group("cloud", cls=AXGroup)
+@click.group(
+    "cloud", cls=AXGroup, default_requires_sdk=False, default_loads_config=False
+)
 def cloud_group() -> None:
     """Manage Weaviate Cloud clusters via `wcloud` (auth, regions, create, list, get, status)."""
 

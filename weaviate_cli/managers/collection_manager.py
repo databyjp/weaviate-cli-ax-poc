@@ -348,6 +348,8 @@ def _infer_index_type(
 ) -> str:
     if explicit_type:
         return explicit_type.lower()
+    if fallback_type:
+        return fallback_type.lower()
     if any(
         k in vic
         for k in (
@@ -360,8 +362,6 @@ def _infer_index_type(
         return "hfresh"
     if "threshold" in vic or "hnsw" in vic or "flat" in vic:
         return "dynamic"
-    if fallback_type:
-        return fallback_type.lower()
     return "hnsw"
 
 

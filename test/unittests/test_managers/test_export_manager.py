@@ -1,9 +1,9 @@
 import json
 from unittest.mock import MagicMock
 
-import click
 import pytest
 
+from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.export_manager import ExportManager
 
 
@@ -52,12 +52,28 @@ def export_manager(mock_client_with_export: MagicMock) -> ExportManager:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    "method", ["create_export", "get_export_status", "cancel_export"]
+)
+def test_missing_export_id(export_manager, method):
+    with pytest.raises(CLIError) as exc:
+        getattr(export_manager, method)(export_id=None)
+    assert exc.value.code == "MISSING_EXPORT_ID"
+    assert exc.value.exit_code == ExitCode.USAGE
+
+
+def test_empty_export_filter(export_manager):
+    with pytest.raises(CLIError) as exc:
+        export_manager.create_export(export_id="test", include=[])
+    assert exc.value.code == "INVALID_INPUT"
+    assert exc.value.exit_code == ExitCode.USAGE
+
+
 def test_create_export_include_and_exclude_raises(
     export_manager: ExportManager,
     mock_client_with_export: MagicMock,
 ) -> None:
-    """create_export raises when both include and exclude are specified."""
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.create_export(
             export_id="test",
             backend="filesystem",
@@ -66,6 +82,8 @@ def test_create_export_include_and_exclude_raises(
             exclude=["Books"],
         )
 
+    assert exc_info.value.code == "CONFLICTING_OPTIONS"
+    assert exc_info.value.exit_code == ExitCode.USAGE
     assert "include" in str(exc_info.value).lower()
     assert "exclude" in str(exc_info.value).lower()
     mock_client_with_export.export.create.assert_not_called()
@@ -74,14 +92,15 @@ def test_create_export_include_and_exclude_raises(
 def test_create_export_unknown_backend_raises(
     export_manager: ExportManager,
 ) -> None:
-    """create_export raises ClickException with allowed values on unknown backend."""
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.create_export(
             export_id="test",
             backend="bogus",
             file_format="parquet",
         )
 
+    assert exc_info.value.code == "INVALID_BACKEND"
+    assert exc_info.value.exit_code == ExitCode.USAGE
     msg = str(exc_info.value)
     assert "bogus" in msg
     assert "filesystem" in msg and "s3" in msg
@@ -90,14 +109,15 @@ def test_create_export_unknown_backend_raises(
 def test_create_export_unknown_file_format_raises(
     export_manager: ExportManager,
 ) -> None:
-    """create_export raises ClickException with allowed values on unknown file format."""
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.create_export(
             export_id="test",
             backend="filesystem",
             file_format="csv",
         )
 
+    assert exc_info.value.code == "INVALID_FILE_FORMAT"
+    assert exc_info.value.exit_code == ExitCode.USAGE
     msg = str(exc_info.value)
     assert "csv" in msg
     assert "parquet" in msg
@@ -106,18 +126,18 @@ def test_create_export_unknown_file_format_raises(
 def test_get_export_status_unknown_backend_raises(
     export_manager: ExportManager,
 ) -> None:
-    """get_export_status raises ClickException on unknown backend."""
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.get_export_status(export_id="test", backend="bogus")
+    assert exc_info.value.exit_code == ExitCode.USAGE
     assert "bogus" in str(exc_info.value)
 
 
 def test_cancel_export_unknown_backend_raises(
     export_manager: ExportManager,
 ) -> None:
-    """cancel_export raises ClickException on unknown backend."""
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.cancel_export(export_id="test", backend="bogus")
+    assert exc_info.value.exit_code == ExitCode.USAGE
     assert "bogus" in str(exc_info.value)
 
 
@@ -231,6 +251,14 @@ def test_create_export_does_not_wait(
     assert call_kwargs["wait_for_completion"] is False
 
 
+def test_create_export_without_server_result(export_manager, mock_client_with_export):
+    mock_client_with_export.export.create.return_value = None
+    with pytest.raises(CLIError) as exc:
+        export_manager.create_export(export_id="my-export")
+    assert exc.value.code == "EXPORT_FAILED"
+    assert exc.value.exit_code == ExitCode.RUNTIME
+
+
 def test_create_export_reports_immediately_failed_submission(
     export_manager: ExportManager, mock_client_with_export: MagicMock
 ) -> None:
@@ -238,13 +266,15 @@ def test_create_export_reports_immediately_failed_submission(
         value="FAILED"
     )
 
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.create_export(
             export_id="my-export",
             backend="filesystem",
             file_format="parquet",
         )
 
+    assert exc_info.value.code == "EXPORT_FAILED"
+    assert exc_info.value.exit_code == ExitCode.RUNTIME
     assert "FAILED" in str(exc_info.value)
     assert "my-export" in str(exc_info.value)
 
@@ -397,7 +427,7 @@ def test_cancel_export_failure_raises(
     """cancel_export when client returns False raises an exception."""
     mock_client_with_export.export.cancel.return_value = False
 
-    with pytest.raises(click.ClickException) as exc_info:
+    with pytest.raises(CLIError) as exc_info:
         export_manager.cancel_export(
             export_id="my-export",
             backend="filesystem",
@@ -405,3 +435,5 @@ def test_cancel_export_failure_raises(
 
     assert "my-export" in str(exc_info.value)
     assert "could not be canceled" in str(exc_info.value)
+    assert exc_info.value.code == "EXPORT_CANCEL_FAILED"
+    assert exc_info.value.exit_code == ExitCode.RUNTIME
