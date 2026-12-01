@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
 
-import click
-
 
 class ExitCode(IntEnum):
     """Semantic exit codes shared across all CLI commands."""
@@ -108,6 +106,8 @@ def _classify_exception_inner(
 ) -> CLIError | None:
     if isinstance(exc, CLIError):
         return exc
+
+    import click
 
     if isinstance(exc, click.UsageError):
         return CLIError(
@@ -288,6 +288,8 @@ def classify_exception(
                 issues=classified_cause.issues,
                 details=classified_cause.details,
             )
+
+    import click
 
     if isinstance(exc, click.ClickException):
         return CLIError(

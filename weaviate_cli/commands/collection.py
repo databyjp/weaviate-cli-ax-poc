@@ -35,6 +35,34 @@ from weaviate_cli.utils import (
 FILTER_STRATEGIES = ("acorn", "pathseer", "sweeping")
 
 
+def _resolve_spec_input(
+    from_file: str | None,
+    from_json: str | None,
+    *,
+    conflicting_flags: bool = False,
+    conflict_message: str = "",
+    conflict_hint: str | None = None,
+    source_hint: str | None = None,
+) -> bool:
+    """Select JSON input or flag mode before reading a file or opening a client."""
+    if from_file is not None and from_json is not None:
+        raise CLIError(
+            "CONFLICTING_OPTIONS",
+            "Cannot specify both --from-file and --from-json.",
+            exit_code=ExitCode.USAGE,
+            hint=source_hint,
+        )
+    using_json = from_file is not None or from_json is not None
+    if using_json and conflicting_flags:
+        raise CLIError(
+            "CONFLICTING_OPTIONS",
+            conflict_message,
+            exit_code=ExitCode.USAGE,
+            hint=conflict_hint,
+        )
+    return using_json
+
+
 def _read_schema_input(
     from_file: str | None,
     from_json: str | None,
@@ -153,9 +181,12 @@ def create_collection_cli(
     """Create a collection from a Weaviate /v1/schema JSON definition."""
     from weaviate_cli.managers.collection_manager import CollectionManager
     from weaviate_cli.specs.collection import (
+        SCHEMA_MODULE_HINT,
+        extract_referenced_modules,
         get_collection_template,
         parse_collection_json,
         validate_collection_spec,
+        validate_enabled_modules,
     )
 
     # --template prints raw valid JSON directly so `... --template > schema.json`
@@ -176,17 +207,11 @@ def create_collection_cli(
         click.echo(json.dumps(starter, indent=2))
         return
 
-    if from_file is not None and from_json is not None:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot specify both --from-file and --from-json.",
-                exit_code=ExitCode.USAGE,
-                hint="Pass either --from-file <path|-> or --from-json '<json>'.",
-            )
-        )
-
-    if from_file is None and from_json is None:
+    if not _resolve_spec_input(
+        from_file,
+        from_json,
+        source_hint="Pass either --from-file <path|-> or --from-json '<json>'.",
+    ):
         app.fail(
             CLIError(
                 code="MISSING_SCHEMA_INPUT",
@@ -227,9 +252,12 @@ def create_collection_cli(
         collection_man = CollectionManager(client)
         available_modules = collection_man.get_available_modules()
         if available_modules is not None:
-            _, live_issues = validate_collection_spec(
-                prepared_spec,
-                available_modules=available_modules,
+            live_issues = []
+            validate_enabled_modules(
+                extract_referenced_modules(prepared_spec),
+                available_modules,
+                live_issues,
+                hint_suffix=SCHEMA_MODULE_HINT,
             )
             if live_issues:
                 raise CLIError(
@@ -244,15 +272,9 @@ def create_collection_cli(
                 )
 
         if dry_run:
-            collection_man.check_replication_compatibility(prepared_spec)
-            exists = bool(client.collections.exists(collection_name))
-            if exists and not if_not_exists:
-                raise CLIError(
-                    code="COLLECTION_EXISTS",
-                    message=f"Collection '{collection_name}' already exists.",
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint="Pass --if-not-exists to allow existing collections, or choose a different name.",
-                )
+            exists = collection_man.plan_create(
+                prepared_spec, if_not_exists=if_not_exists
+            )
         else:
             result = collection_man.create_collection(
                 prepared_spec,
@@ -266,7 +288,11 @@ def create_collection_cli(
             collection=collection_name,
             already_exists=exists,
             schema=prepared_spec,
-            message=f"Would {action} collection '{collection_name}'.",
+            message=(
+                f"Would attempt to create collection '{collection_name}'; read permission is required to check existence."
+                if exists is None
+                else f"Would {action} collection '{collection_name}'."
+            ),
         )
         return
 
@@ -457,17 +483,8 @@ def add_property_cli(
     """Add a property or cross-reference to an existing collection."""
     from weaviate_cli.managers.collection_manager import CollectionManager
     from weaviate_cli.specs.collection import parse_json_object, validate_property_spec
+    from weaviate_cli.specs.collection.from_flags import property_spec_from_flags
 
-    if from_file is not None and from_json is not None:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot specify both --from-file and --from-json.",
-                exit_code=ExitCode.USAGE,
-            )
-        )
-
-    using_json = from_file is not None or from_json is not None
     using_flags = any(
         val is not None
         for val in (
@@ -482,15 +499,13 @@ def add_property_cli(
         )
     ) or bool(data_types)
 
-    if using_json and using_flags:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot combine --from-file/--from-json with property flags (--name, --data-type, etc.).",
-                exit_code=ExitCode.USAGE,
-                hint="Either pass a JSON definition via --from-file/--from-json or use flag options.",
-            )
-        )
+    using_json = _resolve_spec_input(
+        from_file,
+        from_json,
+        conflicting_flags=using_flags,
+        conflict_message="Cannot combine --from-file/--from-json with property flags (--name, --data-type, etc.).",
+        conflict_hint="Either pass a JSON definition via --from-file/--from-json or use flag options.",
+    )
 
     if not using_json and not using_flags:
         app.fail(
@@ -512,31 +527,17 @@ def add_property_cli(
             hint='Pass a JSON object like {"name": "tags", "dataType": ["text[]"]}.',
         )
     else:
-        raw_spec = {}
-        if prop_name is not None:
-            raw_spec["name"] = prop_name
-        if data_types:
-            expanded_types: list[str] = []
-            for entry in data_types:
-                for part in entry.split(","):
-                    cleaned = part.strip()
-                    if cleaned:
-                        expanded_types.append(cleaned)
-            raw_spec["dataType"] = expanded_types
-        if description is not None:
-            raw_spec["description"] = description
-        if tokenization is not None:
-            raw_spec["tokenization"] = tokenization
-        if index_filterable is not None:
-            raw_spec["indexFilterable"] = index_filterable
-        if index_searchable is not None:
-            raw_spec["indexSearchable"] = index_searchable
-        if index_range_filters is not None:
-            raw_spec["indexRangeFilters"] = index_range_filters
-        if skip_vectorization is not None:
-            raw_spec["skipVectorization"] = skip_vectorization
-        if vectorize_property_name is not None:
-            raw_spec["vectorizePropertyName"] = vectorize_property_name
+        raw_spec = property_spec_from_flags(
+            prop_name=prop_name,
+            data_types=data_types,
+            description=description,
+            tokenization=tokenization,
+            index_filterable=index_filterable,
+            index_searchable=index_searchable,
+            index_range_filters=index_range_filters,
+            skip_vectorization=skip_vectorization,
+            vectorize_property_name=vectorize_property_name,
+        )
 
     prepared_spec, issues = validate_property_spec(raw_spec)
     if issues:
@@ -685,25 +686,17 @@ def add_vector_cli(
     if_not_exists: bool,
 ) -> None:
     """Add one or more named vectors to an existing collection."""
-    from weaviate_cli.managers.collection_manager import (
-        CollectionManager,
-        build_vector_configs,
-    )
+    from weaviate_cli.managers.collection_manager import CollectionManager
+    from weaviate_cli.managers.collection_sdk import build_vector_configs
     from weaviate_cli.specs.collection import (
+        VECTOR_MODULE_HINT,
+        extract_referenced_modules,
         parse_json_object,
+        validate_enabled_modules,
         validate_vector_add_spec,
     )
+    from weaviate_cli.specs.collection.from_flags import vector_add_spec_from_flags
 
-    if from_file is not None and from_json is not None:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot specify both --from-file and --from-json.",
-                exit_code=ExitCode.USAGE,
-            )
-        )
-
-    using_json = from_file is not None or from_json is not None
     using_flags = any(
         val is not None
         for val in (
@@ -716,14 +709,12 @@ def add_vector_cli(
         )
     ) or bool(source_properties)
 
-    if using_json and using_flags:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot combine --from-file/--from-json with vector flags (--vectorizer, --vector-index, etc.).",
-                exit_code=ExitCode.USAGE,
-            )
-        )
+    using_json = _resolve_spec_input(
+        from_file,
+        from_json,
+        conflicting_flags=using_flags,
+        conflict_message="Cannot combine --from-file/--from-json with vector flags (--vectorizer, --vector-index, etc.).",
+    )
 
     if not using_json and vector_name is None:
         app.fail(
@@ -750,28 +741,15 @@ def add_vector_cli(
         )
     else:
         assert vector_name is not None
-        mod_name = vectorizer or "none"
-        mod_cfg: dict[str, Any] = {}
-        if source_properties:
-            mod_cfg["properties"] = list(source_properties)
-        vic: dict[str, Any] = {}
-        if distance is not None:
-            vic["distance"] = distance
-        if filter_strategy is not None:
-            vic["filterStrategy"] = filter_strategy
-        if quantizer == "rq" or (quantizer is None and rq_bits is not None):
-            rq_obj: dict[str, Any] = {"enabled": True}
-            if rq_bits is not None:
-                rq_obj["bits"] = rq_bits
-            vic["rq"] = rq_obj
-        elif quantizer is not None:
-            vic[quantizer] = {"enabled": True}
-
-        vec_def: dict[str, Any] = {"vectorizer": {mod_name: mod_cfg}}
-        if vector_index is not None:
-            vec_def["vectorIndexType"] = vector_index
-        if vic:
-            vec_def["vectorIndexConfig"] = vic
+        vec_def = vector_add_spec_from_flags(
+            vectorizer=vectorizer,
+            source_properties=source_properties,
+            vector_index=vector_index,
+            distance=distance,
+            quantizer=quantizer,
+            rq_bits=rq_bits,
+            filter_strategy=filter_strategy,
+        )
 
         prepared_vectors, issues = validate_vector_add_spec(
             vec_def,
@@ -798,9 +776,12 @@ def add_vector_cli(
         collection_man = CollectionManager(client)
         available_modules = collection_man.get_available_modules()
         if available_modules is not None:
-            _, live_issues = validate_vector_add_spec(
-                prepared_vectors,
-                available_modules=available_modules,
+            live_issues = []
+            validate_enabled_modules(
+                extract_referenced_modules({"vectorConfig": prepared_vectors}),
+                available_modules,
+                live_issues,
+                hint_suffix=VECTOR_MODULE_HINT,
             )
             if live_issues:
                 raise CLIError(
@@ -876,7 +857,11 @@ def delete_vector_cli(
     with app.sdk_client() as client:
         collection_man = CollectionManager(client)
         result = collection_man.delete_vector(collection, vector_name)
-    app.ok(result, text_renderer=lambda: click.echo(result["note"]))
+    note = (
+        f"Vector index drop for '{vector_name}' was accepted asynchronously. "
+        f"Use the same connection options with 'collection get {collection}' to confirm removal from vectorConfig."
+    )
+    app.ok({**result, "note": note}, text_renderer=lambda: click.echo(note))
 
 
 @collection_group.command(
@@ -967,7 +952,7 @@ def delete_property_index_cli(
 @click.option(
     "--validate",
     is_flag=True,
-    help="Validate a JSON patch (--from-file or --from-json) without connecting.",
+    help="Validate update flags or a JSON patch locally without connecting. Does not check whether a named vector exists or matches its live index type.",
 )
 @dry_run_option
 @click.option(
@@ -1119,32 +1104,16 @@ def update_collection_cli(
     from weaviate_cli.managers.collection_manager import CollectionManager
     from weaviate_cli.specs.collection import (
         parse_json_object,
+        referenced_update_modules,
         validate_collection_update_spec,
+        validate_enabled_modules,
     )
+    from weaviate_cli.specs.collection.from_flags import update_patch_from_flags
 
     def confirm_ttl() -> None:
         app.require_confirmation(
             yes=yes,
             message=f"Applying an object TTL can delete existing objects in '{name}' and requires --yes.",
-        )
-
-    if from_file is not None and from_json is not None:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot specify both --from-file and --from-json.",
-                exit_code=ExitCode.USAGE,
-            )
-        )
-
-    using_json = from_file is not None or from_json is not None
-    if validate and not using_json:
-        app.fail(
-            CLIError(
-                code="INVALID_OPTIONS",
-                message="--validate requires an update patch via --from-file or --from-json.",
-                exit_code=ExitCode.USAGE,
-            )
         )
 
     flag_overrides = (
@@ -1171,16 +1140,13 @@ def update_collection_cli(
         or (training_limit != UpdateCollectionDefaults.training_limit)
     )
 
-    if using_json and flag_overrides:
-        app.fail(
-            CLIError(
-                code="CONFLICTING_OPTIONS",
-                message="Cannot combine --from-file/--from-json with individual update flags.",
-                exit_code=ExitCode.USAGE,
-                hint="Put all changes in the JSON patch or use flag options alone.",
-            )
-        )
-
+    using_json = _resolve_spec_input(
+        from_file,
+        from_json,
+        conflicting_flags=flag_overrides,
+        conflict_message="Cannot combine --from-file/--from-json with individual update flags.",
+        conflict_hint="Put all changes in the JSON patch or use flag options alone.",
+    )
     if using_json:
         raw_json, source = _read_schema_input(
             from_file, from_json, label="Collection update patch"
@@ -1192,45 +1158,6 @@ def update_collection_cli(
             label="Collection update patch",
             hint='Pass a JSON object with mutable fields such as {"description": "...", "invertedIndexConfig": {...}}.',
         )
-        prepared_spec, issues = validate_collection_update_spec(raw_spec)
-        if issues:
-            raise CLIError(
-                code="INVALID_UPDATE_SPEC",
-                message=f"Collection update patch validation failed with {len(issues)} issue(s).",
-                exit_code=ExitCode.USAGE,
-                issues=issues,
-            )
-
-        if validate:
-            app.valid_input(collection=name, patch=prepared_spec)
-            return
-
-        ttl = prepared_spec.get("objectTtlConfig")
-        if not dry_run and ttl is not None and ttl.get("enabled") is not False:
-            confirm_ttl()
-        with app.sdk_client() as client:
-            collection_man = CollectionManager(client)
-            available_modules = collection_man.get_available_modules()
-            if available_modules is not None:
-                _, live_issues = validate_collection_update_spec(
-                    prepared_spec,
-                    available_modules=available_modules,
-                )
-                if live_issues:
-                    raise CLIError(
-                        code="INVALID_UPDATE_SPEC",
-                        message=(
-                            f"Cluster compatibility validation failed with "
-                            f"{len(live_issues)} issue(s)."
-                        ),
-                        exit_code=ExitCode.USAGE,
-                        issues=live_issues,
-                    )
-
-            if dry_run:
-                plan = collection_man.prepare_update_from_spec(name, prepared_spec)
-            else:
-                result = collection_man.update_collection_from_spec(name, prepared_spec)
     else:
         try:
             parsed_async_config = parse_async_replication_config(
@@ -1243,10 +1170,7 @@ def update_collection_cli(
                 exit_code=ExitCode.USAGE,
             ) from exc
 
-        if not dry_run and object_ttl_time is not None and object_ttl_type != "disable":
-            confirm_ttl()
-        request = CollectionManager.build_flag_update(
-            collection=name,
+        raw_spec = update_patch_from_flags(
             async_enabled=async_enabled,
             replication_factor=replication_factor,
             vector_index=vector_index,
@@ -1264,15 +1188,59 @@ def update_collection_cli(
             object_ttl_property_name=object_ttl_property_name,
             async_replication_config=parsed_async_config,
         )
-        with app.sdk_client() as client:
-            plan = CollectionManager(client).prepare_flag_update(request)
-            if not dry_run:
-                plan.apply()
-                result = {
-                    "collection": name,
-                    "updated": True,
-                    "warnings": plan.warnings,
-                }
+
+    prepared_spec, issues = validate_collection_update_spec(
+        raw_spec, flag_mode=not using_json
+    )
+    if issues:
+        raise CLIError(
+            code="INVALID_UPDATE_SPEC",
+            message=f"Collection update patch validation failed with {len(issues)} issue(s).",
+            exit_code=ExitCode.USAGE,
+            issues=issues,
+        )
+
+    if validate:
+        app.valid_input(collection=name, patch=prepared_spec)
+        return
+
+    ttl = prepared_spec.get("objectTtlConfig")
+    if not dry_run and ttl is not None and ttl.get("enabled") is not False:
+        confirm_ttl()
+    with app.sdk_client() as client:
+        collection_man = CollectionManager(client)
+        available_modules = (
+            collection_man.get_available_modules() if using_json else None
+        )
+        if available_modules is not None:
+            live_issues = []
+            validate_enabled_modules(
+                referenced_update_modules(prepared_spec),
+                available_modules,
+                live_issues,
+            )
+            if live_issues:
+                raise CLIError(
+                    code="INVALID_UPDATE_SPEC",
+                    message=(
+                        f"Cluster compatibility validation failed with "
+                        f"{len(live_issues)} issue(s)."
+                    ),
+                    exit_code=ExitCode.USAGE,
+                    issues=live_issues,
+                )
+
+        plan = collection_man.prepare_update(
+            name,
+            prepared_spec,
+            flag_mode=not using_json,
+            auto_target_single_vector=not using_json and vector_name is None,
+        )
+        if not dry_run:
+            plan.apply()
+            result = {"collection": name, "updated": True, "warnings": plan.warnings}
+            if using_json:
+                result["updated_fields"] = sorted(prepared_spec)
 
     if dry_run:
         for warning in plan.warnings:
