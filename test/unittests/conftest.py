@@ -61,3 +61,11 @@ def cli_stdout(cli_runner):
         return result.stdout
 
     return invoke
+
+
+def _mock_config_with_client(client: MagicMock) -> MagicMock:
+    cfg = MagicMock()
+    cfg.target_description = "https://demo.weaviate.cloud"
+    cfg.source = "env"
+    cfg.get_client.return_value = client
+    return cfg

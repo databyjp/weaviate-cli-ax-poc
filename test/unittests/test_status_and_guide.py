@@ -375,3 +375,29 @@ def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
         "dry_run",
         "validate",
     } <= create_opts
+
+
+def test_guide_schema_forces_envelope_in_text_mode(cli_runner):
+    result = cli_runner.invoke(main, ["--no-json", "guide", "--schema", "collection"])
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["metadata"]["command"] == "guide"
+    assert envelope["data"]["topic"] == "collection"
+
+
+def test_guide_role_does_not_repeat_full_permission_help(cli_runner):
+    result = cli_runner.invoke(main, ["guide", "role"])
+    assert result.exit_code == 0
+    assert result.stdout.count("Available Permissions:") == 1
+
+
+def test_collection_count_discovery_points_to_cluster_stats(cli_runner):
+    help_result = cli_runner.invoke(main, ["collection", "count", "--help"])
+    schema = cli_runner.invoke(main, ["guide", "--schema", "collection"])
+    assert help_result.exit_code == schema.exit_code == 0
+    summary = json.loads(schema.stdout)["data"]["schema"]["subcommands"]["count"][
+        "summary"
+    ]
+    for text in (" ".join(help_result.stdout.split()), summary):
+        assert "expensive" in text
+        assert "weaviate-cli node list --collections" in text

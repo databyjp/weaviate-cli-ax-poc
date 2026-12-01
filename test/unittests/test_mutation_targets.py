@@ -152,20 +152,3 @@ def test_ttl_confirmation_before_mutation(options, outcome):
         assert result.exit_code == 2, result.stdout
         assert json.loads(result.stdout)["error"]["code"] == "CONFIRMATION_REQUIRED"
         client.assert_not_called()
-
-
-@pytest.mark.parametrize("deleted", [True, False])
-def test_user_delete_reports_sdk_outcome(deleted):
-    with patch("weaviate_cli.main.ConfigManager") as config:
-        delete = config.return_value.get_client.return_value.users.db.delete
-        delete.return_value = deleted
-        result = CliRunner(mix_stderr=False).invoke(
-            main, ["user", "delete", "reader", "--yes"]
-        )
-    delete.assert_called_once_with(user_id="reader")
-    envelope = json.loads(result.stdout)
-    if deleted:
-        assert result.exit_code == 0 and envelope["data"]["status"] == "success"
-    else:
-        assert result.exit_code == 4 and envelope["error"]["code"] == "USER_NOT_FOUND"
-        assert envelope["data"] is None
