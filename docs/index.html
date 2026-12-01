@@ -1,0 +1,1118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>weaviatectl Beta Preview</title>
+  <style>
+    :root {
+      --bg: #f7f9fc;
+      --surface: #ffffff;
+      --surface-subtle: #f1f5f9;
+      --ink: #130c49;
+      --ink-body: #2d3446;
+      --ink-muted: #5b6478;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --green: #16a34a;
+      --green-brand: #61bd73;
+      --green-soft: #ecfdf3;
+      --green-border: #bbf7d0;
+      --red: #dc2626;
+      --indigo: #4f46e5;
+      --indigo-soft: #eef2ff;
+      --indigo-border: #c7d2fe;
+      --teal: #0d9488;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
+      --code-bg: #0f172a;
+      --code-header: #1e293b;
+      --code-fg: #e2e8f0;
+      --radius: 12px;
+      --radius-sm: 8px;
+      --shadow-sm: 0 1px 2px rgba(19, 12, 73, 0.05);
+      --font-sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink-body);
+      font-family: var(--font-sans);
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Topbar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 10px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 800;
+      color: var(--ink);
+      font-size: 0.94rem;
+      text-decoration: none;
+    }
+    .brand-mark {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+      background: linear-gradient(135deg, #61bd73, #130c49);
+      display: inline-block;
+    }
+    .brand-pill {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--indigo);
+      background: var(--indigo-soft);
+      border: 1px solid var(--indigo-border);
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .nav-links {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 0.84rem;
+    }
+    .nav-links a {
+      color: var(--ink-muted);
+      text-decoration: none;
+      font-weight: 500;
+    }
+    .nav-links a:hover { color: var(--ink); }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 26px 22px 60px;
+    }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(135deg, #130c49 0%, #1d1b63 60%, #143642 100%);
+      color: #ffffff;
+      border-radius: 18px;
+      padding: 32px 36px;
+      box-shadow: 0 14px 32px rgba(19, 12, 73, 0.14);
+      position: relative;
+      overflow: hidden;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      right: -70px;
+      top: -70px;
+      width: 280px;
+      height: 280px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(97, 189, 115, 0.24) 0%, rgba(97, 189, 115, 0) 70%);
+      pointer-events: none;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(1.65rem, 2.8vw, 2.25rem);
+      line-height: 1.16;
+      letter-spacing: -0.025em;
+    }
+    .hero p {
+      margin: 0;
+      max-width: 740px;
+      color: rgba(255, 255, 255, 0.88);
+      font-size: 0.96rem;
+    }
+    .hero-stats {
+      margin-top: 20px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+    }
+    .hero-stat {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 10px 13px;
+    }
+    .hero-stat strong {
+      display: block;
+      font-size: 1.1rem;
+      color: #a7f3d0;
+      font-family: var(--font-mono);
+    }
+    .hero-stat span {
+      font-size: 0.77rem;
+      color: rgba(255, 255, 255, 0.82);
+    }
+
+    /* Sections */
+    .section {
+      margin-top: 34px;
+      scroll-margin-top: 66px;
+    }
+    h2 {
+      margin: 0 0 6px;
+      font-size: 1.3rem;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+    .section-desc {
+      margin: 0 0 14px;
+      color: var(--ink-muted);
+      font-size: 0.9rem;
+    }
+
+    /* Grids & Panels */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    .visual-title {
+      font-size: 0.92rem;
+      font-weight: 700;
+      color: var(--ink);
+      margin: 0 0 3px;
+    }
+    .visual-sub {
+      font-size: 0.8rem;
+      color: var(--ink-muted);
+      margin: 0 0 12px;
+    }
+    svg.diagram {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    /* Code Blocks */
+    .code-card {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      border: 1px solid #1e293b;
+    }
+    .code-bar {
+      background: var(--code-header);
+      padding: 6px 12px;
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+      color: #94a3b8;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .copy-btn {
+      appearance: none;
+      background: rgba(255, 255, 255, 0.08);
+      color: #e2e8f0;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 6px;
+      padding: 2px 8px;
+      font-family: var(--font-sans);
+      font-size: 0.71rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(255, 255, 255, 0.18); }
+    .copy-btn.copied { background: #15803d; border-color: #22c55e; color: #ffffff; }
+    .copy-btn.light {
+      background: var(--surface-subtle);
+      color: var(--ink);
+      border-color: var(--border-strong);
+    }
+    .copy-btn.light:hover { background: #e2e8f0; }
+    .copy-btn.light.copied { background: var(--green); color: #ffffff; border-color: var(--green); }
+    pre {
+      margin: 0;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      line-height: 1.5;
+    }
+    code { font-family: var(--font-mono); font-size: 0.85em; }
+    p code, li code, td code, .sandbox-strip code {
+      background: var(--surface-subtle);
+      color: var(--ink);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+
+    /* Compact Sandbox Strip */
+    .sandbox-strip {
+      margin-top: 12px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      font-size: 0.8rem;
+    }
+    .sandbox-item {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      color: var(--ink-muted);
+    }
+    .sandbox-tag {
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      margin-bottom: 4px;
+    }
+    .tag-offline { background: var(--green-soft); color: #15803d; border: 1px solid var(--green-border); }
+    .tag-net { background: var(--indigo-soft); color: var(--indigo); border: 1px solid var(--indigo-border); }
+    .tag-host { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+
+    /* Prompt Cards */
+    .prompt-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+    .prompt-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .prompt-head h3 {
+      margin: 2px 0 0;
+      font-size: 0.96rem;
+      color: var(--ink);
+    }
+    .prompt-quote {
+      background: #f8fafc;
+      border-left: 3px solid var(--indigo);
+      border-top: 1px solid var(--border);
+      border-right: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      padding: 10px 12px;
+      font-size: 0.84rem;
+      color: var(--ink);
+      margin: 0;
+    }
+    .prompt-check {
+      font-size: 0.8rem;
+      color: var(--ink-muted);
+      margin: 0;
+    }
+    .prompt-check strong { color: var(--ink-body); }
+    .prompt-featured {
+      grid-column: 1 / -1;
+      border-color: var(--indigo-border);
+      background: linear-gradient(180deg, #ffffff 0%, #fafbff 100%);
+    }
+    .step-grid {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 12px;
+      align-items: stretch;
+    }
+    .step-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .step-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .step-bridge {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 8px 10px;
+      background: var(--indigo-soft);
+      border: 1px dashed var(--indigo-border);
+      border-radius: var(--radius-sm);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--indigo);
+      text-align: center;
+      min-width: 118px;
+    }
+    @media (max-width: 900px) {
+      .step-grid { grid-template-columns: 1fr; }
+      .step-bridge { min-width: 0; }
+    }
+
+    /* Tabs for Safeguard Diagrams */
+    .tab-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .tab-btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink-body);
+      padding: 7px 13px;
+      border-radius: 999px;
+      font-size: 0.81rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { border-color: var(--ink); color: var(--ink); }
+    .tab-btn.active {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+    .safeguard-panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: var(--shadow-sm);
+    }
+    .safeguard-panel p {
+      margin: 0 0 14px;
+      font-size: 0.88rem;
+      color: var(--ink-muted);
+    }
+
+    /* Tables & Compact Contract List */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    th {
+      text-align: left;
+      background: var(--surface-subtle);
+      color: var(--ink);
+      font-weight: 700;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .contract-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 0.85rem;
+    }
+    .contract-list li {
+      padding: 9px 12px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+    }
+    .contract-list strong { color: var(--ink); }
+
+    /* Feedback Bar */
+    .feedback-bar {
+      background: linear-gradient(135deg, #eef2ff 0%, #f0fdfa 100%);
+      border: 1px solid var(--indigo-border);
+      border-radius: var(--radius);
+      padding: 18px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      flex-wrap: wrap;
+      font-size: 0.88rem;
+    }
+    .feedback-bar h2 { margin: 0 0 4px; font-size: 1.08rem; }
+    .feedback-bar p { margin: 0; color: var(--ink-body); }
+
+    .hidden { display: none !important; }
+
+    footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      color: var(--ink-muted);
+      font-size: 0.8rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    footer a { color: var(--indigo); text-decoration: none; font-weight: 600; }
+    footer a:hover { text-decoration: underline; }
+
+    @media (max-width: 900px) {
+      .hero-stats { grid-template-columns: repeat(2, 1fr); }
+      .grid-2, .sandbox-strip { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .hero { padding: 24px 20px; }
+      .hero-stats { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .topbar, .copy-btn, .tab-bar { display: none; }
+      .safeguard-panel.hidden { display: block !important; margin-bottom: 14px; }
+      body { background: #ffffff; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <span class="brand-mark"></span>
+        weaviatectl
+        <span class="brand-pill">Beta Preview</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#install">Install</a>
+        <a href="#prompts">Prompts</a>
+        <a href="#feedback">Feedback</a>
+        <a href="#architecture">How it works</a>
+        <a href="#safeguards">Safeguards</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container" id="top">
+    <!-- Hero -->
+    <section class="hero">
+      <h1>Agent-first CLI for Weaviate cluster ops</h1>
+      <p>
+        <code>weaviatectl</code> rebuilds <code>weaviate/weaviate-cli</code> into a fast, predictable control-plane CLI
+        for coding agents (Claude Code, Cursor, Codex) and humans. Manage local Docker or Weaviate Cloud clusters,
+        author declarative schemas, administer RBAC and backups, and bridge straight into native <code>/v1/mcp</code>.
+        Installs alongside legacy <code>weaviate-cli</code> via <code>uv tool</code> without conflict (each tool gets its own isolated environment).
+      </p>
+      <div class="hero-stats">
+        <div class="hero-stat">
+          <strong>82 ms</strong>
+          <span>Offline discovery (3.3x faster than SDK import)</span>
+        </div>
+        <div class="hero-stat">
+          <strong>0 tokens</strong>
+          <span>Ambient prompt cost for 75 admin commands</span>
+        </div>
+        <div class="hero-stat">
+          <strong>15 + 2</strong>
+          <span>Noun-verb groups + status &amp; guide (100% kebab-case)</span>
+        </div>
+        <div class="hero-stat">
+          <strong>975 tests</strong>
+          <span>CI-enforced JSON output, grammar &amp; safety checks</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1. Install -->
+    <section class="section" id="install">
+      <h2>Install and verify</h2>
+      <p class="section-desc">
+        Requires <a href="https://docs.astral.sh/uv/" style="color: var(--indigo); font-weight: 600;">uv</a> and Python 3.11+.
+        Your first test below needs neither a cluster nor credentials.
+      </p>
+
+      <div class="grid-2">
+        <div class="code-card">
+          <div class="code-bar">
+            <span>Install from GitHub (or pin @&lt;sha&gt; / local .)</span>
+            <button class="copy-btn" data-copy="uv tool install 'git+https://github.com/databyjp/weaviate-cli-ax-poc.git'">Copy</button>
+          </div>
+          <pre>uv tool install 'git+https://github.com/databyjp/weaviate-cli-ax-poc.git'
+
+# Uninstall later
+uv tool uninstall weaviatectl</pre>
+        </div>
+
+        <div class="code-card">
+          <div class="code-bar">
+            <span>Verify offline (never imports the SDK)</span>
+            <button class="copy-btn" data-copy="weaviatectl --version&#10;weaviatectl guide&#10;weaviatectl config show">Copy</button>
+          </div>
+          <pre>weaviatectl --version
+weaviatectl guide           # compact Markdown (even when piped)
+weaviatectl config show     # resolved target, redacted auth</pre>
+        </div>
+      </div>
+
+      <div class="sandbox-strip">
+        <div class="sandbox-item">
+          <span class="sandbox-tag tag-offline">OFFLINE</span><br />
+          <code>guide</code>, <code>--help</code>, <code>config show</code>, <code>--validate</code>, <code>local template</code>, <code>mcp config</code>.
+        </div>
+        <div class="sandbox-item">
+          <span class="sandbox-tag tag-net">CLUSTER NETWORK</span><br />
+          <code>status</code>, <code>--dry-run</code>, and live DDL/admin (<code>collection</code>, <code>tenant</code>, <code>role</code>, <code>backup</code>).
+        </div>
+        <div class="sandbox-item">
+          <span class="sandbox-tag tag-host">HOST ACCESS</span><br />
+          <code>local</code> needs local Docker socket; <code>cloud</code> needs network + <code>wcloud</code> auth dir.
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Copy-Paste Prompts -->
+    <section class="section" id="prompts">
+      <h2>Try it with your coding agent</h2>
+      <p class="section-desc">All three workflows are self-contained and can be run in any order. Start with #1 for a 10-second offline test.</p>
+
+      <div class="grid-2">
+        <!-- Prompt 1: Offline -->
+        <div class="prompt-card prompt-featured">
+          <div class="prompt-head">
+            <div>
+              <span class="sandbox-tag tag-offline">1. OFFLINE / ZERO SETUP (10 SECONDS)</span>
+              <h3>Self-correct a broken collection schema with --validate</h3>
+            </div>
+            <button class="copy-btn light" data-copy-prompt>Copy prompt</button>
+          </div>
+          <blockquote class="prompt-quote">I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviatectl` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","type":"text"}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.</blockquote>
+          <p class="prompt-check"><strong>Expect:</strong> Single-round rejection of <code>"name"</code> and <code>"type"</code>, then a passing <code>collection create --validate</code> with <code>cluster_checked: false</code> and zero network calls.</p>
+        </div>
+
+        <!-- Prompt 2: Local Docker -> Restart -> Native /v1/mcp -->
+        <div class="prompt-card prompt-featured">
+          <div class="prompt-head">
+            <div>
+              <span class="sandbox-tag tag-host">2. LOCAL DOCKER -&gt; NATIVE /v1/mcp (REQUIRES FREE PORTS 8080 &amp; 50051)</span>
+              <h3>Boot local Weaviate, create a collection, reload your agent, and run semantic search via /v1/mcp</h3>
+            </div>
+          </div>
+
+          <div class="step-grid">
+            <div class="step-box">
+              <div class="step-head">
+                <span>Step A: Provision cluster, schema &amp; MCP config (CLI)</span>
+                <button class="copy-btn light" data-copy-prompt>Copy Step A</button>
+              </div>
+              <blockquote class="prompt-quote">Use `weaviatectl` to set up a local Weaviate sandbox end-to-end: (1) Run `weaviatectl local status` first; if `weaviate-cli-local` already exists or `local status` reports any warning (such as another process on port 8080), stop and ask me before continuing. Otherwise run `weaviatectl local start` (with default local transformers vectorizer). (2) Pass `--url http://127.0.0.1:8080` explicitly on all cluster commands: verify readiness and `/v1/mcp` write availability with `status`, create a collection called `PilotNotes` with one text property called `body` using `text2vec-transformers`, and read the raw schema back via `collection get PilotNotes`. (3) Write a secret-safe `.mcp.json` in this folder using `weaviatectl --url http://127.0.0.1:8080 mcp config --client claude-code --raw &gt; .mcp.json` (or show the equivalent for my editor) without embedding any raw API key.</blockquote>
+            </div>
+
+            <div class="step-bridge">
+              <span>THEN</span>
+              <span>Restart / reload your agent</span>
+              <span style="font-weight: 500; color: var(--ink-muted);">so it connects to <code>.mcp.json</code></span>
+            </div>
+
+            <div class="step-box">
+              <div class="step-head">
+                <span>Step B: Upsert &amp; hybrid search via /v1/mcp, then test safety</span>
+                <button class="copy-btn light" data-copy-prompt>Copy Step B</button>
+              </div>
+              <blockquote class="prompt-quote">Using the Weaviate MCP server (do not write a Python script), upsert 3 short notes into `PilotNotes` about coffee, vector search, and gardening, then run a hybrid search for "semantic retrieval" and show the top result. Finally, use `weaviatectl --url http://127.0.0.1:8080 collection delete PilotNotes --dry-run` to preview deleting the collection without deleting it, and verify that omitting `--yes` blocks deletion.</blockquote>
+            </div>
+          </div>
+
+          <p class="prompt-check">
+            <strong>Expect:</strong> Ports <code>8080</code> and <code>50051</code> must be free for default <code>local start</code> (if busy, generate a custom-port stack with <code>weaviatectl local template</code> + <code>local start --compose-file &lt;path&gt;</code>). First run pulls ~1.2 GB ONNX model (use <code>--vectorizer none</code> for a ~150 MB admin-only stack). Clean up anytime with <code>weaviatectl local stop</code> or <code>weaviatectl local destroy --yes</code>.
+          </p>
+        </div>
+
+        <!-- Prompt 3: Weaviate Cloud Sandbox -> Interactive TTY Login -> Transactional Key Capture & Status -->
+        <div class="prompt-card prompt-featured">
+          <div class="prompt-head">
+            <div>
+              <span class="sandbox-tag tag-net">3. WEAVIATE CLOUD SANDBOX (FREE TIER ALLOWS 1 SANDBOX PER USER)</span>
+              <h3>Check Cloud auth without hanging, provision a free sandbox, capture its one-time key safely, and verify status</h3>
+            </div>
+          </div>
+
+          <div class="step-grid">
+            <div class="step-box">
+              <div class="step-head">
+                <span>Step A: Pre-check wcloud auth, existing sandboxes &amp; key path</span>
+                <button class="copy-btn light" data-copy-prompt>Copy Step A</button>
+              </div>
+              <blockquote class="prompt-quote">Use `weaviatectl guide cloud` and `weaviatectl cloud whoami` to check whether `wcloud` is installed and signed in (do not auto-install or hang on login). If signed in, run `weaviatectl cloud list` first: if I already have a free sandbox (Weaviate Cloud allows 1 per user), tell me its name and status and stop before proposing a new one. Otherwise list available regions, summarize the free-tier limits, and propose a new gitignored `.env.wcd` file for capturing the one-time admin key. Stop and ask before provisioning anything.</blockquote>
+            </div>
+
+            <div class="step-bridge">
+              <span>IF NEEDED</span>
+              <span>Run in your terminal</span>
+              <span style="font-weight: 500; color: var(--ink-muted);"><code>weaviatectl cloud login</code><br />(no agent restart needed)</span>
+            </div>
+
+            <div class="step-box">
+              <div class="step-head">
+                <span>Step B: Provision sandbox, save key safely &amp; inspect status</span>
+                <button class="copy-btn light" data-copy-prompt>Copy Step B</button>
+              </div>
+              <blockquote class="prompt-quote">Provision a free Weaviate Cloud sandbox using `weaviatectl cloud create --wait --write-env .env.wcd` (do not pass `--include-key` and do not print the key). Once ready, run `weaviatectl --env-file .env.wcd config show` and `weaviatectl --env-file .env.wcd status` to confirm the cluster is ready, check `/v1/mcp` availability, and show what collections my identity can see.</blockquote>
+            </div>
+          </div>
+
+          <p class="prompt-check">
+            <strong>Expect:</strong> Fails fast with <code>WCLOUD_NOT_FOUND</code> or <code>WCLOUD_AUTH_REQUIRED</code> if unready (run <code>weaviatectl cloud install-wcloud</code> and/or <code>cloud login</code> in a TTY), checks existing sandboxes before provisioning, saves the one-time admin key to mode-<code>0600</code> <code>.env.wcd</code> without printing it to stdout, and verifies the live cluster via <code>--env-file</code>. <em>(Delete free sandboxes in the WCD console when done.)</em>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Feedback (placed right after Prompts so testers see it immediately) -->
+    <section class="section" id="feedback">
+      <div class="feedback-bar">
+        <div>
+          <h2>Share feedback</h2>
+          <p>Weaviate team: post in Slack <code>#proj-ax</code>. External testers: open an issue on GitHub. Include <code>weaviatectl --version</code>, your agent harness &amp; model, the prompt you ran, and anywhere the agent got stuck or retried.</p>
+        </div>
+        <a class="btn btn-primary" href="https://github.com/databyjp/weaviate-cli-ax-poc" style="text-decoration: none; padding: 9px 16px; border-radius: 9px; font-weight: 700; font-size: 0.85rem; background: #130c49; color: #ffffff;">View repo on GitHub</a>
+      </div>
+    </section>
+
+    <!-- 3. Architecture & Speed -->
+    <section class="section" id="architecture">
+      <h2>How it fits and why it is fast</h2>
+      <p class="section-desc">
+        <code>weaviatectl</code> keeps wide admin commands out of the prompt window and bridges straight to native 4-tool <code>/v1/mcp</code>.
+      </p>
+
+      <div class="grid-2">
+        <div class="panel">
+          <p class="visual-title">Four-surface boundary &amp; CLI-to-MCP bridge</p>
+          <p class="visual-sub">CLI owns lifecycle/DDL/admin; native <code>/v1/mcp</code> owns live search &amp; upsert.</p>
+          <svg class="diagram" viewBox="0 0 540 264" role="img" aria-label="Architecture diagram showing coding agent routing to weaviatectl CLI, native MCP, and SDKs">
+            <defs>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569" />
+              </marker>
+              <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a" />
+              </marker>
+              <marker id="a-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626" />
+              </marker>
+              <marker id="a-grn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#16a34a" />
+              </marker>
+              <marker id="a-dk" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#334155" />
+              </marker>
+            </defs>
+
+            <rect x="165" y="8" width="210" height="42" rx="10" fill="#130c49" />
+            <text x="270" y="27" font-size="12" font-weight="700" fill="#ffffff" text-anchor="middle">Coding Agent / Human</text>
+            <text x="270" y="42" font-size="9.8" fill="#a7f3d0" text-anchor="middle" font-family="monospace">Routes by task surface</text>
+
+            <path d="M 210 50 L 100 88" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr)" />
+            <path d="M 270 50 L 270 88" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr)" />
+            <path d="M 330 50 L 440 88" stroke="#475569" stroke-width="1.6" fill="none" marker-end="url(#arr)" />
+
+            <rect x="12" y="92" width="176" height="112" rx="10" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.6" />
+            <text x="100" y="112" font-size="11.8" font-weight="700" fill="#130c49" text-anchor="middle">weaviatectl (CLI)</text>
+            <text x="100" y="128" font-size="9.8" fill="#4f46e5" font-weight="700" text-anchor="middle" font-family="monospace">0 ambient tokens</text>
+            <text x="24" y="147" font-size="10" fill="#334155">- local &amp; cloud lifecycle</text>
+            <text x="24" y="162" font-size="10" fill="#334155">- collection / tenant DDL</text>
+            <text x="24" y="177" font-size="10" fill="#334155">- RBAC, backups, shards</text>
+            <text x="24" y="192" font-size="10" fill="#334155">- status &amp; mcp config</text>
+
+            <rect x="200" y="92" width="150" height="112" rx="10" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.6" />
+            <text x="275" y="112" font-size="11.8" font-weight="700" fill="#130c49" text-anchor="middle">Native /v1/mcp</text>
+            <text x="275" y="128" font-size="9.8" fill="#15803d" font-weight="700" text-anchor="middle" font-family="monospace">4 focused tools</text>
+            <text x="212" y="147" font-size="10" fill="#334155">- collections-get-config</text>
+            <text x="212" y="162" font-size="10" fill="#334155">- tenants-list</text>
+            <text x="212" y="177" font-size="10" fill="#334155">- query-hybrid</text>
+            <text x="212" y="192" font-size="10" fill="#334155">- objects-upsert</text>
+
+            <rect x="362" y="92" width="166" height="112" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+            <text x="445" y="112" font-size="11.8" font-weight="700" fill="#130c49" text-anchor="middle">Client SDKs</text>
+            <text x="445" y="128" font-size="9.8" fill="#64748b" font-weight="700" text-anchor="middle" font-family="monospace">Application layer</text>
+            <text x="374" y="147" font-size="10" fill="#334155">- Production app code</text>
+            <text x="374" y="162" font-size="10" fill="#334155">- High-volume ETL</text>
+            <text x="374" y="177" font-size="10" fill="#334155">- Code-managed schemas</text>
+            <text x="374" y="192" font-size="10" fill="#334155">- Batch ingestion</text>
+
+            <path d="M 100 204 L 100 232 L 275 232 L 275 208" stroke="#16a34a" stroke-width="1.8" fill="none" marker-end="url(#arr-green)" />
+            <rect x="116" y="220" width="144" height="22" rx="5" fill="#ecfdf3" stroke="#86efac" />
+            <text x="188" y="235" font-size="9.8" font-weight="700" fill="#15803d" text-anchor="middle" font-family="monospace">status + mcp config</text>
+          </svg>
+        </div>
+
+        <div class="panel">
+          <p class="visual-title">SDK-free discovery latency (5-run median)</p>
+          <p class="visual-sub">3.3x faster startup; enforced in CI with a subprocess <code>sys.meta_path</code> blocker.</p>
+          <svg class="diagram" viewBox="0 0 540 264" role="img" aria-label="Bar chart comparing CLI discovery latency against SDK import latency">
+            <rect x="0" y="0" width="540" height="264" fill="#ffffff" />
+            <line x1="175" y1="20" x2="175" y2="218" stroke="#cbd5e1" stroke-width="1" />
+            <line x1="275" y1="20" x2="275" y2="218" stroke="#e2e8f0" stroke-dasharray="3 3" />
+            <line x1="375" y1="20" x2="375" y2="218" stroke="#e2e8f0" stroke-dasharray="3 3" />
+            <line x1="475" y1="20" x2="475" y2="218" stroke="#e2e8f0" stroke-dasharray="3 3" />
+
+            <text x="175" y="236" font-size="11" fill="#64748b" text-anchor="middle" font-family="monospace">0 ms</text>
+            <text x="275" y="236" font-size="11" fill="#64748b" text-anchor="middle" font-family="monospace">100 ms</text>
+            <text x="375" y="236" font-size="11" fill="#64748b" text-anchor="middle" font-family="monospace">200 ms</text>
+            <text x="475" y="236" font-size="11" fill="#64748b" text-anchor="middle" font-family="monospace">300 ms</text>
+
+            <text x="166" y="46" font-size="11.8" fill="#130c49" font-weight="600" text-anchor="end" font-family="monospace">weaviatectl --help</text>
+            <rect x="175" y="31" width="82" height="22" rx="5" fill="#16a34a" />
+            <text x="264" y="46" font-size="11.2" fill="#15803d" font-weight="700" font-family="monospace">82.0 ms (399 mods)</text>
+
+            <text x="166" y="84" font-size="11.8" fill="#130c49" font-weight="600" text-anchor="end" font-family="monospace">weaviatectl guide</text>
+            <rect x="175" y="69" width="83.1" height="22" rx="5" fill="#16a34a" />
+            <text x="265" y="84" font-size="11.2" fill="#15803d" font-weight="700" font-family="monospace">83.1 ms (offline)</text>
+
+            <text x="166" y="122" font-size="11.8" fill="#130c49" font-weight="600" text-anchor="end" font-family="monospace">guide --schema</text>
+            <rect x="175" y="107" width="83.6" height="22" rx="5" fill="#0d9488" />
+            <text x="265" y="122" font-size="11.2" fill="#0f766e" font-weight="700" font-family="monospace">83.6 ms (JSON tree)</text>
+
+            <line x1="18" y1="143" x2="520" y2="143" stroke="#e2e8f0" stroke-width="1" />
+
+            <text x="166" y="169" font-size="11.8" fill="#7f1d1d" font-weight="600" text-anchor="end" font-family="monospace">import weaviate</text>
+            <rect x="175" y="154" width="270.6" height="22" rx="5" fill="#dc2626" opacity="0.86" />
+            <text x="452" y="169" font-size="11.2" fill="#b91c1c" font-weight="700" font-family="monospace">270.6 ms</text>
+
+            <text x="166" y="204" font-size="11.8" fill="#7f1d1d" font-weight="600" text-anchor="end" font-family="monospace">CLI + SDK (old)</text>
+            <rect x="175" y="189" width="274.5" height="22" rx="5" fill="#991b1b" />
+            <text x="456" y="204" font-size="11.2" fill="#991b1b" font-weight="700" font-family="monospace">274.5 ms</text>
+
+            <text x="175" y="256" font-size="10.2" fill="#64748b">Broken ~/.config files never break --help, guide, or argument validation.</text>
+          </svg>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Safeguards & Interactive Architecture Diagrams -->
+    <section class="section" id="safeguards">
+      <h2>Built for safe agent delegation</h2>
+      <p class="section-desc">Explore the four core safety mechanisms built into <code>weaviatectl</code>.</p>
+
+      <div class="tab-bar" role="tablist" aria-label="Core safeguards">
+        <button class="tab-btn active" role="tab" data-tab="async">1. Decoupled async waits</button>
+        <button class="tab-btn" role="tab" data-tab="creds">2. One-time key capture</button>
+        <button class="tab-btn" role="tab" data-tab="config">3. Safe config &amp; auth</button>
+        <button class="tab-btn" role="tab" data-tab="docker">4. Isolated local Docker &amp; wcloud</button>
+      </div>
+
+      <!-- Tab 1: Async -->
+      <div class="safeguard-panel" data-panel="async">
+        <p>
+          <strong>No blocking <code>--wait</code> on mutations:</strong> <code>backup create</code>, <code>backup restore</code>, and <code>export create</code> return a fast job receipt immediately.
+          Agents observe completion with bounded, read-only <code>get --wait-seconds N</code> so shell timeouts never trigger duplicate retries.
+        </p>
+        <svg class="diagram" viewBox="0 0 880 212" role="img" aria-label="Comparison diagram of coupled blocking wait versus decoupled submit and bounded read-only polling">
+          <rect x="8" y="8" width="864" height="88" rx="10" fill="#fef2f2" stroke="#fecaca" />
+          <text x="24" y="30" font-size="11.5" font-weight="700" fill="#b91c1c" font-family="monospace">BEFORE: COUPLED MUTATION + UNBOUNDED WAIT</text>
+          <rect x="24" y="42" width="185" height="38" rx="7" fill="#ffffff" stroke="#fca5a5" />
+          <text x="116" y="65" font-size="11.5" font-weight="600" fill="#130c49" text-anchor="middle" font-family="monospace">create backup --wait</text>
+          <line x1="209" y1="61" x2="255" y2="61" stroke="#dc2626" stroke-width="1.8" marker-end="url(#a-red)" />
+          <rect x="260" y="42" width="205" height="38" rx="7" fill="#fee2e2" stroke="#ef4444" />
+          <text x="362" y="59" font-size="11" font-weight="700" fill="#991b1b" text-anchor="middle">Agent shell timeout (60s)</text>
+          <text x="362" y="73" font-size="10" fill="#b91c1c" text-anchor="middle">Process killed; no receipt/ID</text>
+          <line x1="465" y1="61" x2="511" y2="61" stroke="#dc2626" stroke-width="1.8" marker-end="url(#a-red)" />
+          <rect x="516" y="42" width="338" height="38" rx="7" fill="#991b1b" />
+          <text x="685" y="59" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">Blind retry loop: resubmits mutation</text>
+          <text x="685" y="73" font-size="10" fill="#fecaca" text-anchor="middle">Duplicate/conflicting backup or restore on cluster</text>
+
+          <rect x="8" y="108" width="864" height="96" rx="10" fill="#ecfdf3" stroke="#bbf7d0" />
+          <text x="24" y="130" font-size="11.5" font-weight="700" fill="#15803d" font-family="monospace">AFTER: SUBMIT-ONCE RECEIPT + BOUNDED READ-ONLY POLLING</text>
+          <rect x="24" y="142" width="175" height="46" rx="7" fill="#ffffff" stroke="#86efac" />
+          <text x="111" y="161" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle" font-family="monospace">backup create</text>
+          <text x="111" y="177" font-size="9.8" fill="#15803d" text-anchor="middle">Returns immediately + id</text>
+          <line x1="199" y1="165" x2="237" y2="165" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-grn)" />
+          <rect x="242" y="142" width="228" height="46" rx="7" fill="#ffffff" stroke="#86efac" />
+          <text x="356" y="161" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle" font-family="monospace">backup get --wait-seconds 30</text>
+          <text x="356" y="177" font-size="9.8" fill="#0f766e" text-anchor="middle">Read-only poll under asyncio.timeout</text>
+          <line x1="470" y1="165" x2="508" y2="165" stroke="#16a34a" stroke-width="1.8" marker-end="url(#a-grn)" />
+          <rect x="513" y="142" width="341" height="46" rx="7" fill="#14532d" />
+          <text x="683" y="160" font-size="11" font-weight="700" fill="#ffffff" text-anchor="middle">WAIT_TIMEOUT keeps id + last_status</text>
+          <text x="683" y="176" font-size="9.8" fill="#bbf7d0" text-anchor="middle">Never cancels; hints "Do not resubmit the job."</text>
+        </svg>
+      </div>
+
+      <!-- Tab 2: Creds -->
+      <div class="safeguard-panel hidden" data-panel="creds">
+        <p>
+          <strong>Transactional one-time key delivery:</strong> Both Cloud provisioning (<code>cloud create --wait --write-env</code>) and DB-user key creation/rotation
+          preflight and lock the target file before calling the server, write with <code>0600</code> + non-replacing <code>os.link</code>, and omit keys from stdout unless <code>--include-key</code> is passed.
+        </p>
+        <svg class="diagram" viewBox="0 0 880 165" role="img" aria-label="Flowchart of transactional one-time credential delivery">
+          <rect x="8" y="42" width="174" height="72" rx="8" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.5" />
+          <text x="95" y="64" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle">1. Preflight lock</text>
+          <text x="95" y="81" font-size="9.6" fill="#334155" text-anchor="middle">0700 lock dir; reject symlinks</text>
+          <text x="95" y="96" font-size="9.6" fill="#334155" text-anchor="middle">&amp; populated keys; probe link</text>
+
+          <line x1="182" y1="78" x2="212" y2="78" stroke="#334155" stroke-width="1.6" marker-end="url(#a-dk)" />
+
+          <rect x="217" y="42" width="166" height="72" rx="8" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" />
+          <text x="300" y="64" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle">2. Issue / rotate key</text>
+          <text x="300" y="81" font-size="9.6" fill="#334155" text-anchor="middle">wcloud cluster create or</text>
+          <text x="300" y="96" font-size="9.6" fill="#334155" text-anchor="middle">SDK user create/rotate</text>
+
+          <line x1="383" y1="78" x2="413" y2="78" stroke="#334155" stroke-width="1.6" marker-end="url(#a-dk)" />
+
+          <rect x="418" y="42" width="174" height="72" rx="8" fill="#f0fdfa" stroke="#0d9488" stroke-width="1.5" />
+          <text x="505" y="64" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle">3. Atomic publish</text>
+          <text x="505" y="81" font-size="9.6" fill="#334155" text-anchor="middle">0600 + fsync + non-replacing</text>
+          <text x="505" y="96" font-size="9.6" fill="#334155" text-anchor="middle">os.link; check gitignore</text>
+
+          <path d="M 592 64 L 632 40" stroke="#16a34a" stroke-width="1.6" fill="none" marker-end="url(#a-grn)" />
+          <path d="M 592 92 L 632 118" stroke="#dc2626" stroke-width="1.6" fill="none" marker-end="url(#a-red)" />
+
+          <rect x="638" y="10" width="234" height="62" rx="8" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.5" />
+          <text x="755" y="30" font-size="10.8" font-weight="700" fill="#15803d" text-anchor="middle">Saved: exit 0, key omitted</text>
+          <text x="755" y="46" font-size="9.5" fill="#334155" text-anchor="middle">Never enters LLM transcript unless</text>
+          <text x="755" y="60" font-size="9.5" fill="#334155" text-anchor="middle">--include-key is explicitly passed</text>
+
+          <rect x="638" y="88" width="234" height="66" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5" />
+          <text x="755" y="108" font-size="10.8" font-weight="700" fill="#b91c1c" text-anchor="middle">All saves failed: exit nonzero</text>
+          <text x="755" y="124" font-size="9.5" fill="#334155" text-anchor="middle">Key returned on stdout for recovery</text>
+          <text x="755" y="138" font-size="9.5" fill="#991b1b" text-anchor="middle" font-weight="600">Never echoed on stderr; warns no retry</text>
+        </svg>
+      </div>
+
+      <!-- Tab 3: Config -->
+      <div class="safeguard-panel hidden" data-panel="config">
+        <p>
+          <strong>6-tier config precedence without accidental credential leaks:</strong> <code>--env-file</code> stays separate from ambient shell variables,
+          switching the cluster URL drops old keys and headers from lower-priority configs, and non-loopback credentials require TLS.
+        </p>
+        <svg class="diagram" viewBox="0 0 880 124" role="img" aria-label="6-tier configuration precedence waterfall with automatic key clearing on URL change">
+          <rect x="8" y="14" width="122" height="54" rx="8" fill="#130c49" />
+          <text x="69" y="36" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">1. CLI flags</text>
+          <text x="69" y="52" font-size="9.5" fill="#a7f3d0" text-anchor="middle" font-family="monospace">--url --api-key</text>
+          <text x="140" y="45" font-size="13" font-weight="700" fill="#64748b" text-anchor="middle">&gt;</text>
+
+          <rect x="150" y="14" width="132" height="54" rx="8" fill="#312e81" />
+          <text x="216" y="36" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">2. --env-file</text>
+          <text x="216" y="52" font-size="9.3" fill="#c7d2fe" text-anchor="middle">Isolated from shell</text>
+          <text x="292" y="45" font-size="13" font-weight="700" fill="#64748b" text-anchor="middle">&gt;</text>
+
+          <rect x="302" y="14" width="126" height="54" rx="8" fill="#4f46e5" />
+          <text x="365" y="36" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">3. Env vars</text>
+          <text x="365" y="52" font-size="9.3" fill="#e0e7ff" text-anchor="middle" font-family="monospace">WEAVIATE_*</text>
+          <text x="438" y="45" font-size="13" font-weight="700" fill="#64748b" text-anchor="middle">&gt;</text>
+
+          <rect x="448" y="14" width="126" height="54" rx="8" fill="#0d9488" />
+          <text x="511" y="36" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">4. --config-file</text>
+          <text x="511" y="52" font-size="9.3" fill="#ccfbf1" text-anchor="middle">Explicit JSON</text>
+          <text x="584" y="45" font-size="13" font-weight="700" fill="#64748b" text-anchor="middle">&gt;</text>
+
+          <rect x="594" y="14" width="134" height="54" rx="8" fill="#475569" />
+          <text x="661" y="36" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">5. Default cfg</text>
+          <text x="661" y="52" font-size="9.2" fill="#e2e8f0" text-anchor="middle">Ignored if blocked</text>
+          <text x="738" y="45" font-size="13" font-weight="700" fill="#64748b" text-anchor="middle">&gt;</text>
+
+          <rect x="748" y="14" width="124" height="54" rx="8" fill="#94a3b8" />
+          <text x="810" y="36" font-size="10.5" font-weight="700" fill="#fff" text-anchor="middle">6. Localhost</text>
+          <text x="810" y="52" font-size="9.3" fill="#f8fafc" text-anchor="middle" font-family="monospace">:8080 / :50051</text>
+
+          <rect x="8" y="82" width="864" height="32" rx="6" fill="#fffbeb" stroke="#fde68a" />
+          <text x="440" y="102" font-size="10.5" font-weight="600" fill="#92400e" text-anchor="middle">
+            Security gates: (a) Origin change strips inherited auth &amp; headers  |  (b) @ / ? / # in URL rejected without echoing secret  |  (c) Non-loopback creds require TLS
+          </text>
+        </svg>
+      </div>
+
+      <!-- Tab 4: Docker & wcloud -->
+      <div class="safeguard-panel hidden" data-panel="docker">
+        <p>
+          <strong>Blast-radius-isolated local Docker + zero-hang Cloud:</strong> Local mutations pin a local socket, verify project ownership, and delete only by 64-hex Docker ID.
+          <code>cloud</code> delegates to <code>wcloud</code> with SHA-256 verified opt-in installs and <code>auth whoami</code> pre-checks so OAuth loopback never hangs headless agents.
+        </p>
+        <svg class="diagram" viewBox="0 0 880 176" role="img" aria-label="Diagram showing pinned local Docker socket, managed project ownership boundary, and untouched external containers">
+          <rect x="8" y="24" width="208" height="128" rx="10" fill="#130c49" />
+          <text x="112" y="48" font-size="11.5" font-weight="700" fill="#fff" text-anchor="middle">1. Socket Pinning Gate</text>
+          <text x="112" y="70" font-size="10" fill="#86efac" text-anchor="middle" font-family="monospace">ALLOW: unix:/// | npipe://</text>
+          <text x="112" y="88" font-size="10" fill="#fca5a5" text-anchor="middle" font-family="monospace">DENY: ssh:// / tcp://</text>
+          <text x="112" y="110" font-size="9.6" fill="#cbd5e1" text-anchor="middle">Passes --host explicitly;</text>
+          <text x="112" y="124" font-size="9.6" fill="#cbd5e1" text-anchor="middle">strips DOCKER_CONTEXT from env</text>
+
+          <line x1="216" y1="88" x2="248" y2="88" stroke="#16a34a" stroke-width="2" marker-end="url(#a-grn)" />
+
+          <rect x="254" y="12" width="388" height="152" rx="12" fill="#ecfdf3" stroke="#16a34a" stroke-width="1.8" stroke-dasharray="6 3" />
+          <text x="270" y="34" font-size="11" font-weight="700" fill="#15803d" font-family="monospace">project=weaviate-cli-local + weaviate-cli.managed=true</text>
+
+          <rect x="270" y="46" width="172" height="58" rx="8" fill="#ffffff" stroke="#86efac" />
+          <text x="356" y="65" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle">Weaviate (:latest)</text>
+          <text x="356" y="81" font-size="9.5" fill="#334155" text-anchor="middle">127.0.0.1:8080 + /v1/mcp</text>
+          <text x="356" y="95" font-size="9.3" fill="#0f766e" text-anchor="middle">Env allowlist (11 keys)</text>
+
+          <rect x="454" y="46" width="172" height="58" rx="8" fill="#ffffff" stroke="#86efac" />
+          <text x="540" y="65" font-size="11" font-weight="700" fill="#130c49" text-anchor="middle">ONNX Transformers</text>
+          <text x="540" y="81" font-size="9.5" fill="#334155" text-anchor="middle">arctic-embed-m-v1.5</text>
+          <text x="540" y="95" font-size="9.3" fill="#0f766e" text-anchor="middle">Matches WCD vector space</text>
+
+          <rect x="270" y="114" width="356" height="38" rx="6" fill="#14532d" />
+          <text x="448" y="131" font-size="10" font-weight="700" fill="#ffffff" text-anchor="middle">Destroy verifies ownership of all containers/networks/volumes</text>
+          <text x="448" y="145" font-size="9.5" fill="#bbf7d0" text-anchor="middle" font-family="monospace">docker rm -f &lt;64-hex-id&gt; (never reusable container names)</text>
+
+          <rect x="664" y="24" width="208" height="128" rx="10" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5" />
+          <text x="768" y="48" font-size="11" font-weight="700" fill="#475569" text-anchor="middle">External Containers</text>
+          <text x="768" y="72" font-size="9.8" fill="#64748b" text-anchor="middle">Other projects, databases,</text>
+          <text x="768" y="88" font-size="9.8" fill="#64748b" text-anchor="middle">unmarked containers on :8080</text>
+          <rect x="694" y="104" width="148" height="28" rx="6" fill="#e2e8f0" />
+          <text x="768" y="122" font-size="10" font-weight="700" fill="#334155" text-anchor="middle">NEVER MODIFIED</text>
+        </svg>
+      </div>
+
+      <!-- Compact Validate/Dry-Run + AX Contracts Row -->
+      <div class="grid-2" style="margin-top: 16px;">
+        <div class="panel">
+          <p class="visual-title">Preview modes: <code>--validate</code> vs. <code>--dry-run</code></p>
+          <p class="visual-sub">Choose one per call; destructive writes still require a separate <code>--yes</code>.</p>
+          <table>
+            <thead>
+              <tr>
+                <th>Command</th>
+                <th><code>--validate</code> (offline)</th>
+                <th><code>--dry-run</code> (live read)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>collection create</code></td>
+                <td>Schema syntax &amp; types</td>
+                <td>Modules, replication, conflicts</td>
+              </tr>
+              <tr>
+                <td><code>collection update</code></td>
+                <td>Patch &amp; immutable fields</td>
+                <td>Live vectors &amp; effective config</td>
+              </tr>
+              <tr>
+                <td><code>collection delete</code></td>
+                <td>-</td>
+                <td>Verifies named collection exists</td>
+              </tr>
+              <tr>
+                <td><code>add-property</code> / <code>add-vector</code></td>
+                <td>Definition &amp; SDK build</td>
+                <td>Add/skip plan or conflicts</td>
+              </tr>
+              <tr>
+                <td><code>alias update</code></td>
+                <td>-</td>
+                <td>Current &amp; proposed target</td>
+              </tr>
+              <tr>
+                <td><code>role</code> mutations</td>
+                <td>Permission expressions</td>
+                <td>-</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="panel">
+          <p class="visual-title">Built-in agent contracts enforced in CI</p>
+          <p class="visual-sub">Verified across 975 unit tests so behavior stays predictable.</p>
+          <ul class="contract-list">
+            <li><strong>Predictable JSON &amp; exit codes:</strong> Piped stdout returns <code>data</code>/<code>error</code>/<code>metadata</code> JSON while warnings stay on <code>stderr</code>; exit codes map cleanly (<code>0</code> ok, <code>1</code> runtime, <code>2</code> usage, <code>3</code> auth, <code>4</code> not-found/conflict, <code>5</code> connectivity).</li>
+            <li><strong>Non-interactive <code>--yes</code> guards:</strong> 13 destructive or key-rotating commands fail fast before connecting instead of hanging on stdin prompts.</li>
+            <li><strong>Accurate reads &amp; writes:</strong> Reads raw <code>/schema/{name}</code> so schemas round-trip cleanly, checks tenants individually so RBAC 403s are never hidden, and rejects empty filters or silent no-ops.</li>
+            <li><strong>Zero-regression test gates:</strong> Subprocess import blocker keeps discovery SDK-free, tree walkers enforce kebab-case flags, and <code>--dry-run</code> runs against read-only test clients.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span><code>weaviatectl</code> Beta Preview &middot; <a href="https://github.com/databyjp/weaviate-cli-ax-poc">github.com/databyjp/weaviate-cli-ax-poc</a> &middot; BSD 3-Clause</span>
+      <span>Self-contained beta documentation</span>
+    </footer>
+  </main>
+
+  <script>
+    (function () {
+      function fallbackCopy(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch (_) {}
+        document.body.removeChild(ta);
+      }
+
+      document.querySelectorAll(".copy-btn").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          let text = btn.getAttribute("data-copy") || "";
+          if (btn.hasAttribute("data-copy-prompt")) {
+            const scope = btn.closest(".step-box") || btn.closest(".prompt-card");
+            const quote = scope ? scope.querySelector(".prompt-quote") : null;
+            text = quote ? quote.textContent.trim() : "";
+          }
+          const original = btn.textContent;
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(text);
+            } else {
+              fallbackCopy(text);
+            }
+          } catch (_) {
+            fallbackCopy(text);
+          }
+          btn.textContent = "Copied!";
+          btn.classList.add("copied");
+          setTimeout(() => {
+            btn.textContent = original;
+            btn.classList.remove("copied");
+          }, 1500);
+        });
+      });
+
+      const tabs = Array.from(document.querySelectorAll(".tab-btn"));
+      const panels = Array.from(document.querySelectorAll(".safeguard-panel"));
+      tabs.forEach((tab) => {
+        tab.addEventListener("click", () => {
+          const target = tab.dataset.tab;
+          tabs.forEach((t) => t.classList.toggle("active", t === tab));
+          panels.forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== target));
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
