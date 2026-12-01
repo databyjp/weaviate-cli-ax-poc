@@ -10,7 +10,7 @@ import click
 
 from weaviate_cli.completion.complete import role_name_complete
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.identifiers import ROLE
+from weaviate_cli.identifiers import ROLE, nonblank_selector
 from weaviate_cli.rbac_permissions import PERMISSION_HELP_STRING, parse_permissions
 from weaviate_cli.runtime import (
     AXGroup,
@@ -150,6 +150,7 @@ def create_role_cli(
     "--user",
     "user_name",
     default=None,
+    callback=nonblank_selector,
     help="List roles assigned to a specific user.",
 )
 @click.option(

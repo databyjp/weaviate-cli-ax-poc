@@ -13,6 +13,26 @@ from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize(
+    "args",
+    [
+        ["role", "list", "--user", ""],
+        ["role", "list", "--mine", "--user", ""],
+        ["group", "list", "--role", ""],
+        ["user", "list", "--role", ""],
+        ["role", "list", "--user", "  "],
+    ],
+)
+def test_blank_list_selector_is_rejected_before_target_resolution(cli_runner, args):
+    with patch("weaviate_cli.main.ConfigManager") as config:
+        result = cli_runner.invoke(main, ["--json", *args])
+    assert result.exit_code == 2, result.stdout
+    assert (
+        "filter must name a resource" in json.loads(result.stdout)["error"]["message"]
+    )
+    config.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "action", ["create", "add-permission", "revoke-permission", "check-permission"]
 )
 @pytest.mark.parametrize(

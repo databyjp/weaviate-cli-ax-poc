@@ -1027,13 +1027,13 @@ def delete_property_index_cli(
     "--auto-tenant-creation",
     default=None,
     type=bool,
-    help="Enable or disable auto tenant creation.",
+    help="Enable or disable auto tenant creation on a multi-tenant collection.",
 )
 @click.option(
     "--auto-tenant-activation",
     default=None,
     type=bool,
-    help="Enable or disable auto tenant activation.",
+    help="Enable or disable auto tenant activation on a multi-tenant collection.",
 )
 @click.option(
     "--replication-deletion-strategy",
@@ -1275,7 +1275,7 @@ def delete_collection_cli(
     dry_run: bool,
     yes: bool,
 ) -> None:
-    """Delete one named collection. Execution requires --yes; preview does not."""
+    """Delete one named collection, not an alias. Execution requires --yes; preview does not."""
     from weaviate_cli.managers.collection_manager import CollectionManager
 
     if not dry_run:
@@ -1286,7 +1286,7 @@ def delete_collection_cli(
 
     if dry_run:
         with app.sdk_client() as client:
-            CollectionManager(client).require_existing_collection(name)
+            CollectionManager(client).require_deletion_target(name)
         app.dry_run(
             action="delete",
             collection=name,

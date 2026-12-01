@@ -8,6 +8,7 @@ from typing import Any
 import click
 
 from weaviate_cli.completion.complete import role_name_complete
+from weaviate_cli.identifiers import nonblank_selector
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
@@ -32,6 +33,7 @@ def group_group() -> None:
     "--role",
     "role_name",
     default=None,
+    callback=nonblank_selector,
     help="List groups assigned to a specific RBAC role.",
     shell_complete=role_name_complete,
 )

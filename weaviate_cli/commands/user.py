@@ -15,7 +15,7 @@ from weaviate_cli.credentials import (
     reserve_key_file,
 )
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.identifiers import DB_USER
+from weaviate_cli.identifiers import DB_USER, nonblank_selector
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
@@ -171,6 +171,7 @@ def create_user_cli(
     "--role",
     "role_name",
     default=None,
+    callback=nonblank_selector,
     help="Filter users assigned to a specific role (shows user type via get_user_assignments).",
     shell_complete=role_name_complete,
 )

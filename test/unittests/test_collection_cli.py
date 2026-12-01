@@ -213,6 +213,7 @@ def test_collection_create_text_mode_routes_errors_to_stderr(cli_runner):
 
 def test_collection_delete_requires_confirmation(cli_runner):
     mock_client = MagicMock()
+    mock_client._connection.get.return_value.json.return_value = {"class": "A"}
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 

@@ -5,6 +5,15 @@ import re
 import click
 
 
+def nonblank_selector(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> str | None:
+    """Preserve an omitted filter but reject an explicitly blank one."""
+    if value is not None and not value.strip():
+        raise click.BadParameter("The filter must name a resource.")
+    return value
+
+
 def resource_names(
     ctx: click.Context, param: click.Parameter, value: str | None
 ) -> list[str] | None:

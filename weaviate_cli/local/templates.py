@@ -57,8 +57,9 @@ def render_template_compose_yaml() -> str:
         '      MCP_SERVER_ENABLED: "true"\n'
         '      MCP_SERVER_WRITE_ACCESS_ENABLED: "true"\n'
         "\n"
-        "      # Local vectorizer (remove these 2 lines and the vectorizer service for --vectorizer none;\n"
-        "      # Weaviate 1.40+ ignores DEFAULT_VECTORIZER_MODULE — configure vectorConfig per collection)\n"
+        "      # To run without a vectorizer, remove the two settings below, the weaviate\n"
+        "      # service's depends_on block, and the vectorizer service. Weaviate 1.40+ ignores\n"
+        "      # DEFAULT_VECTORIZER_MODULE; configure vectorConfig per collection.\n"
         '      ENABLE_MODULES: "text2vec-transformers"\n'
         '      TRANSFORMERS_INFERENCE_API: "http://vectorizer:8080"\n'
         "\n"

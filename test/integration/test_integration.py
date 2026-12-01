@@ -1,8 +1,12 @@
+import json
+
 import pytest
 import weaviate.classes.config as wvc
+from click.testing import CliRunner
 
 from test.temporary_collections import temporary_name
 from weaviate_cli.errors import CLIError
+from weaviate_cli.main import main
 
 
 def test_collection_lifecycle(collection_manager, create_temp_collection):
@@ -23,6 +27,46 @@ def test_collection_lifecycle(collection_manager, create_temp_collection):
     )
     config = collection_manager.client.collections.get(name).config.get()
     assert config.description == "Updated test collection"
+
+
+def test_collection_delete_rejects_alias(client, create_temp_collection):
+    target = create_temp_collection("DeleteTarget", {"vectorizer": "none"})
+    alias = temporary_name("DeleteAlias")
+    client.alias.create(alias_name=alias, target_collection=target)
+    try:
+        for mode in ("--dry-run", "--yes"):
+            result = CliRunner().invoke(
+                main, ["--json", "collection", "delete", alias, mode]
+            )
+            assert result.exit_code == 2, result.output
+            assert json.loads(result.stdout)["error"]["code"] == "COLLECTION_IS_ALIAS"
+        assert client.alias.get(alias_name=alias).collection == target
+        assert client.collections.exists(target)
+    finally:
+        client.alias.delete(alias_name=alias)
+
+
+def test_tenant_update_flags_require_multitenancy(client, create_temp_collection):
+    name = create_temp_collection("SingleTenant", {"description": "original"})
+    args = [
+        "--json",
+        "collection",
+        "update",
+        name,
+        "--description",
+        "changed",
+        "--auto-tenant-creation",
+        "true",
+        "--auto-tenant-activation",
+        "false",
+    ]
+    for mode in (["--dry-run"], []):
+        result = CliRunner().invoke(main, [*args, *mode])
+        assert result.exit_code == 2, result.output
+        assert json.loads(result.stdout)["error"]["code"] == "MULTI_TENANCY_DISABLED"
+    config = client.collections.get(name).config.get()
+    assert config.description == "original"
+    assert not config.multi_tenancy_config.auto_tenant_creation
 
 
 def test_multiple_collections(collection_manager, create_temp_collection):
