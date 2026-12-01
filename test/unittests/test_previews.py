@@ -261,6 +261,37 @@ def test_property_preview_uses_shared_reference_namespace(
     reads.config_get.assert_called_once()
 
 
+@pytest.mark.parametrize("mode", ["--validate", "--dry-run"])
+@pytest.mark.parametrize("encoder", [{"type": "bogus"}, {"distribution": "bogus"}])
+def test_vector_preview_rejects_invalid_sdk_definition_before_connecting(mode, encoder):
+    definitions = {
+        "body": {"vectorizer": {"none": {}}},
+        "title": {
+            "vectorizer": {"none": {}},
+            "vectorIndexConfig": {"pq": {"encoder": encoder}},
+        },
+    }
+    with patch(
+        "cli.ConfigManager", side_effect=AssertionError("unexpected target")
+    ) as config:
+        result = CliRunner().invoke(
+            main,
+            [
+                "collection",
+                "add-vector",
+                "Books",
+                "--from-json",
+                json.dumps(definitions),
+                mode,
+            ],
+        )
+    assert result.exit_code == 2, result.output
+    error = json.loads(result.output)["error"]
+    assert error["code"] == "INVALID_VECTOR_SPEC"
+    assert "title" in error["message"] and "bogus" in error["message"]
+    config.assert_not_called()
+
+
 def test_vector_preview_partitions_requested_names(reads):
     reads.schema.vector_config = {"title": object()}
     definitions = {name: {"vectorizer": {"none": {}}} for name in ("title", "body")}

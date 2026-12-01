@@ -786,7 +786,10 @@ def add_vector_cli(
     json_output: bool | None,
 ) -> None:
     """Add one or more named vectors to an existing collection."""
-    from weaviate_cli.managers.collection_manager import CollectionManager
+    from weaviate_cli.managers.collection_manager import (
+        CollectionManager,
+        build_vector_configs,
+    )
     from weaviate_cli.specs.collection import (
         parse_json_object,
         validate_vector_add_spec,
@@ -894,6 +897,10 @@ def add_vector_cli(
                 issues=issues,
             )
 
+        # Check SDK constructibility before a preview reports success or opens a client.
+        # Execution builds only the additions so --if-not-exists still skips by name.
+        if validate or dry_run:
+            build_vector_configs(prepared_vectors.items())
         if validate:
             emit_valid_input(
                 runtime, command, collection=collection, vectors=prepared_vectors

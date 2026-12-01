@@ -6,6 +6,7 @@ structured Python dictionaries and raises typed CLIError or Weaviate SDK excepti
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +25,7 @@ from weaviate.exceptions import (
     InsufficientPermissionsError,
     MissingScopeError,
     UnexpectedStatusCodeError,
+    WeaviateInvalidInputError,
 )
 
 from weaviate_cli.defaults import UpdateCollectionDefaults
@@ -245,7 +247,26 @@ def _build_vector_index_create(
     )
 
 
-def _build_vector_config_create(name: str, vec_def: dict[str, Any]) -> Any:
+def build_vector_configs(
+    definitions: Iterable[tuple[str, dict[str, Any]]],
+) -> list[wvc.VectorConfigCreate]:
+    """Build named-vector SDK configs offline, identifying the vector rejected by the SDK."""
+    configs = []
+    for name, definition in definitions:
+        try:
+            configs.append(_build_vector_config_create(name, definition))
+        except (ValueError, WeaviateInvalidInputError) as exc:
+            raise CLIError(
+                code="INVALID_VECTOR_SPEC",
+                message=f"Invalid configuration for named vector '{name}': {exc}",
+                exit_code=ExitCode.USAGE,
+            ) from exc
+    return configs
+
+
+def _build_vector_config_create(
+    name: str, vec_def: dict[str, Any]
+) -> wvc.VectorConfigCreate:
     """Convert a validated named vector definition dict into a Configure.Vectors object."""
     vec_mod = vec_def["vectorizer"]
     mod_name, raw_mod_cfg = next(iter(vec_mod.items()))
@@ -785,10 +806,9 @@ class CollectionManager:
             collection, vectors_spec, if_not_exists=if_not_exists
         )
         added_names, skipped_names = plan["would_add"], plan["would_skip"]
-        to_add = [
-            _build_vector_config_create(name, vectors_spec[name])
-            for name in added_names
-        ]
+        to_add = build_vector_configs(
+            (name, vectors_spec[name]) for name in added_names
+        )
         if to_add:
             self.client.collections.get(collection).config.add_vector(
                 vector_config=to_add[0] if len(to_add) == 1 else to_add
