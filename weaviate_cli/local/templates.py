@@ -31,10 +31,10 @@ VectorizerMode = Literal["transformers", "none"]
 
 
 def render_template_compose_yaml() -> str:
-    """Return the starter docker-compose.yml printed by `weaviate-cli local template`."""
+    """Return the starter docker-compose.yml printed by `weaviatectl local template`."""
     return (
         "# Starter Docker Compose configuration for local Weaviate.\n"
-        "# Start with: weaviate-cli local start --compose-file docker-compose.yml\n"
+        "# Start with: weaviatectl local start --compose-file docker-compose.yml\n"
         "services:\n"
         "  weaviate:\n"
         f"    # Pinned to {WEAVIATE_PINNED_VERSION} for reproducibility (default `local start` uses :latest)\n"
@@ -87,7 +87,7 @@ def render_template_compose_yaml() -> str:
 
 
 def render_default_compose_yaml(*, vectorizer: VectorizerMode = "transformers") -> str:
-    """Return the in-memory Compose YAML used by `weaviate-cli local start` easy mode."""
+    """Return the in-memory Compose YAML used by `weaviatectl local start` easy mode."""
     lines: list[str] = [
         "services:",
         "  weaviate:",

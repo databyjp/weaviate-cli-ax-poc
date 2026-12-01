@@ -219,7 +219,7 @@ def _classify_exception_inner(  # noqa: C901
                     exit_code=ExitCode.RUNTIME,
                     hint=(
                         "Enable the required module on your Weaviate cluster "
-                        "(run 'weaviate-cli status' to see currently enabled modules)."
+                        "(run 'weaviatectl status' to see currently enabled modules)."
                     ),
                     details={"status_code": status_code},
                 )

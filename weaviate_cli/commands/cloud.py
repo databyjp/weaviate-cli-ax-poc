@@ -1,4 +1,4 @@
-"""Click commands for Weaviate Cloud lifecycle delegated to `wcloud` (`weaviate-cli cloud`)."""
+"""Click commands for Weaviate Cloud lifecycle delegated to `wcloud` (`weaviatectl cloud`)."""
 
 from __future__ import annotations
 
@@ -158,8 +158,8 @@ def cloud_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli cloud install-wcloud\n"
-        "  weaviate-cli cloud install-wcloud --force"
+        "  weaviatectl cloud install-wcloud\n"
+        "  weaviatectl cloud install-wcloud --force"
     ),
 )
 @click.option(
@@ -191,8 +191,8 @@ def cloud_install_wcloud(
         "\b\n"
         "Requires an interactive terminal with a local browser (127.0.0.1 OAuth loopback).\n"
         "Examples:\n"
-        "  weaviate-cli cloud login\n"
-        "  weaviate-cli cloud login --no-launch-browser"
+        "  weaviatectl cloud login\n"
+        "  weaviatectl cloud login --no-launch-browser"
     ),
 )
 @click.option(
@@ -226,7 +226,7 @@ def cloud_login(
 
 @cloud_group.command(
     "whoami",
-    epilog="\b\nExamples:\n  weaviate-cli cloud whoami",
+    epilog="\b\nExamples:\n  weaviatectl cloud whoami",
 )
 @_install_wcloud_option
 def cloud_whoami(app: CommandContext, install_wcloud: bool) -> None:
@@ -238,7 +238,7 @@ def cloud_whoami(app: CommandContext, install_wcloud: bool) -> None:
 
 @cloud_group.command(
     "logout",
-    epilog="\b\nExamples:\n  weaviate-cli cloud logout",
+    epilog="\b\nExamples:\n  weaviatectl cloud logout",
 )
 @_install_wcloud_option
 def cloud_logout(app: CommandContext, install_wcloud: bool) -> None:
@@ -250,7 +250,7 @@ def cloud_logout(app: CommandContext, install_wcloud: bool) -> None:
 
 @cloud_group.command(
     "regions",
-    epilog="\b\nExamples:\n  weaviate-cli cloud regions",
+    epilog="\b\nExamples:\n  weaviatectl cloud regions",
 )
 @_install_wcloud_option
 def cloud_regions(app: CommandContext, install_wcloud: bool) -> None:
@@ -267,15 +267,15 @@ def cloud_regions(app: CommandContext, install_wcloud: bool) -> None:
         "IMPORTANT — One-time admin API key:\n"
         "  Weaviate Cloud returns the cluster's admin API key ONCE when the cluster\n"
         "  reaches READY (via --wait, or on the first 'cloud get <id>'). Neither\n"
-        "  wcloud nor weaviate-cli stores it automatically. With --wait, choose\n"
+        "  wcloud nor weaviatectl stores it automatically. With --wait, choose\n"
         "  --write-env, --write-config, or --include-key. Use a durable, gitignored\n"
         "  destination. If all saves fail after issuance, recover the key from\n"
         "  stdout on exit 1; do not retry provisioning.\n"
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli cloud create --name demo --region eu-central-1 --wait --write-env .env\n"
-        "  weaviate-cli cloud create --name demo\n"
-        "  weaviate-cli cloud get <cluster-id> --write-env .env"
+        "  weaviatectl cloud create --name demo --region eu-central-1 --wait --write-env .env\n"
+        "  weaviatectl cloud create --name demo\n"
+        "  weaviatectl cloud get <cluster-id> --write-env .env"
     ),
 )
 @click.option(
@@ -285,7 +285,7 @@ def cloud_regions(app: CommandContext, install_wcloud: bool) -> None:
     "--region",
     type=str,
     default=None,
-    help="Region ID from 'weaviate-cli cloud regions' (default: eu-central-1).",
+    help="Region ID from 'weaviatectl cloud regions' (default: eu-central-1).",
 )
 @click.option(
     "--tier",
@@ -358,7 +358,7 @@ def cloud_create(
 
 @cloud_group.command(
     "list",
-    epilog="\b\nExamples:\n  weaviate-cli cloud list",
+    epilog="\b\nExamples:\n  weaviatectl cloud list",
 )
 @_install_wcloud_option
 def cloud_list(app: CommandContext, install_wcloud: bool) -> None:
@@ -379,8 +379,8 @@ def cloud_list(app: CommandContext, install_wcloud: bool) -> None:
         "  recover the key from stdout on exit 1.\n"
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli cloud status <cluster-id>   # poll without consuming a key\n"
-        "  weaviate-cli cloud get <cluster-id> --write-env .env"
+        "  weaviatectl cloud status <cluster-id>   # poll without consuming a key\n"
+        "  weaviatectl cloud get <cluster-id> --write-env .env"
     ),
 )
 @click.argument("cluster_id")
@@ -426,7 +426,7 @@ def cloud_get(
 
 @cloud_group.command(
     "status",
-    epilog="\b\nExamples:\n  weaviate-cli cloud status <cluster-id>",
+    epilog="\b\nExamples:\n  weaviatectl cloud status <cluster-id>",
 )
 @click.argument("cluster_id")
 @_install_wcloud_option

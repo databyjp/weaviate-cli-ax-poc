@@ -118,13 +118,13 @@ class LocalManager:
                     code="PORT_IN_USE",
                     message=(
                         f"{label} port {port} on 127.0.0.1 is already in use by {owner} "
-                        f"(not managed by 'weaviate-cli local')."
+                        f"(not managed by 'weaviatectl local')."
                     ),
                     exit_code=ExitCode.CONNECTIVITY,
                     hint=(
                         f"Stop {owner}, or generate a custom Compose file with different "
-                        "ports via 'weaviate-cli local template > docker-compose.yml' and "
-                        "start it with 'weaviate-cli local start --compose-file docker-compose.yml'."
+                        "ports via 'weaviatectl local template > docker-compose.yml' and "
+                        "start it with 'weaviatectl local start --compose-file docker-compose.yml'."
                     ),
                     details={
                         "port": port,
@@ -169,7 +169,7 @@ class LocalManager:
                     code="LOCAL_STARTUP_FAILED",
                     message="Local Weaviate container exited before becoming ready.",
                     exit_code=ExitCode.CONNECTIVITY,
-                    hint="Inspect startup errors with 'weaviate-cli local logs'.",
+                    hint="Inspect startup errors with 'weaviatectl local logs'.",
                     details={"logs": logs} if logs else None,
                 )
 
@@ -183,8 +183,8 @@ class LocalManager:
                     ),
                     exit_code=ExitCode.CONNECTIVITY,
                     hint=(
-                        "Check startup progress with 'weaviate-cli local logs' or "
-                        "'weaviate-cli local status'."
+                        "Check startup progress with 'weaviatectl local logs' or "
+                        "'weaviatectl local status'."
                     ),
                     details={"logs": logs} if logs else None,
                 )
@@ -212,7 +212,7 @@ class LocalManager:
                         else "another process"
                     )
                     warnings.append(
-                        f"No weaviate-cli-managed local cluster exists, but {owner} is "
+                        f"No weaviatectl-managed local cluster exists, but {owner} is "
                         f"listening on 127.0.0.1:{DEFAULT_HTTP_PORT}."
                     )
             payload: dict[str, Any] = {
@@ -280,7 +280,7 @@ class LocalManager:
                     code="COMPOSE_FILE_NOT_FOUND",
                     message=f"Compose file '{compose_file}' does not exist.",
                     exit_code=ExitCode.USAGE,
-                    hint="Generate a starter Compose file with 'weaviate-cli local template > docker-compose.yml'.",
+                    hint="Generate a starter Compose file with 'weaviatectl local template > docker-compose.yml'.",
                 )
             resolved_compose = str(path.resolve())
 
@@ -311,7 +311,7 @@ class LocalManager:
                         f"cannot start in '{requested_mode}' mode."
                     ),
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Check 'weaviate-cli local status' and resume with the existing stack's vectorizer or original Compose file.",
+                    hint="Check 'weaviatectl local status' and resume with the existing stack's vectorizer or original Compose file.",
                 )
 
             if requested_mode == "default" and meta["vectorizer"] != vectorizer:
@@ -408,10 +408,10 @@ class LocalManager:
         if not containers:
             raise CLIError(
                 code="LOCAL_NOT_FOUND",
-                message="No weaviate-cli-managed local cluster exists.",
+                message="No weaviatectl-managed local cluster exists.",
                 exit_code=ExitCode.NOT_FOUND,
                 hint=(
-                    "Start one with 'weaviate-cli local start'. "
+                    "Start one with 'weaviatectl local start'. "
                     "External Weaviate containers are never modified."
                 ),
             )
@@ -447,9 +447,9 @@ class LocalManager:
         if not containers:
             raise CLIError(
                 code="LOCAL_NOT_FOUND",
-                message="No weaviate-cli-managed local cluster exists.",
+                message="No weaviatectl-managed local cluster exists.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Start one with 'weaviate-cli local start'.",
+                hint="Start one with 'weaviatectl local start'.",
             )
 
         target = next((c for c in containers if c.service == service), None)
@@ -498,7 +498,7 @@ class LocalManager:
             if unmanaged:
                 warnings.append(
                     f"External container '{', '.join(unmanaged)}' on port "
-                    f"{DEFAULT_HTTP_PORT} is not managed by weaviate-cli and was not modified."
+                    f"{DEFAULT_HTTP_PORT} is not managed by weaviatectl and was not modified."
                 )
             return {
                 "project": self.project,

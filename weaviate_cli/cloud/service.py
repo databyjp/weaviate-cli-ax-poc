@@ -240,7 +240,7 @@ class CloudManager:
                 written = destination.path
                 saved_paths.append(str(written))
                 if destination.kind == "env":
-                    enriched["next_step"] = f"weaviate-cli --env-file {written} status"
+                    enriched["next_step"] = f"weaviatectl --env-file {written} status"
                 if self._git_ignored_checker(written) is False:
                     warnings.append(
                         f"'{written}' is inside a Git repository and is not ignored by "
@@ -263,7 +263,7 @@ class CloudManager:
             else:
                 notice = (
                     "IMPORTANT: This admin API key is displayed ONCE by Weaviate Cloud "
-                    "and is NOT stored by wcloud or weaviate-cli. Prompt the user to "
+                    "and is NOT stored by wcloud or weaviatectl. Prompt the user to "
                     "save WEAVIATE_URL and WEAVIATE_API_KEY immediately (for example, "
                     "in a gitignored .env file or password manager) — it cannot be "
                     "retrieved again."
@@ -274,8 +274,8 @@ class CloudManager:
         elif not waited and cluster.get("id"):
             cid = cluster["id"]
             enriched["next_step"] = (
-                f"Poll 'weaviate-cli cloud status {cid}' until READY, then run "
-                f"'weaviate-cli cloud get {cid} --write-env .env' to retrieve and "
+                f"Poll 'weaviatectl cloud status {cid}' until READY, then run "
+                f"'weaviatectl cloud get {cid} --write-env .env' to retrieve and "
                 "save the one-time admin API key."
             )
 
@@ -350,7 +350,7 @@ class CloudManager:
                 exit_code=ExitCode.USAGE,
                 hint=(
                     "Pass --wait to capture the one-time API key upon creation, or "
-                    "omit --write-env and later run 'weaviate-cli cloud get <id> --write-env .env' "
+                    "omit --write-env and later run 'weaviatectl cloud get <id> --write-env .env' "
                     "once the cluster is READY."
                 ),
             )

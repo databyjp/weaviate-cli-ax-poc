@@ -1,4 +1,4 @@
-"""Unit tests for `weaviate-cli cloud` delegation to `wcloud`."""
+"""Unit tests for `weaviatectl cloud` delegation to `wcloud`."""
 
 from __future__ import annotations
 
@@ -493,7 +493,7 @@ def test_cloud_cli_commands_and_guide_cloud(cli_runner: CliRunner, tmp_path):
     assert "--write-env" in res_guide.stdout
     assert ".gitignore" in res_guide.stdout
     assert ".venv/" in res_guide.stdout
-    assert "weaviate-cli cloud create" in res_guide.stdout
+    assert "weaviatectl cloud create" in res_guide.stdout
 
 
 def test_async_create_recovers_unexpected_key_instead_of_reporting_success(cli_runner):
@@ -754,3 +754,91 @@ def test_wcloud_quota_exceeded_includes_console_hint(fake_wcloud_bin):
     assert err.value.code == "WCLOUD_QUOTA_EXCEEDED"
     assert err.value.hint and "console.weaviate.cloud" in err.value.hint
     assert "SUSPENDED" in err.value.hint
+
+
+@pytest.mark.parametrize("os_err", ["operation not permitted", "permission denied"])
+def test_wcloud_local_credentials_permission_error_maps_to_unreadable(
+    fake_wcloud_bin, os_err
+):
+    runner = WcloudRunner(
+        {
+            ("auth", "whoami"): CommandResult(
+                1,
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "internal_error",
+                            "message": f"open /Users/dev/Library/Application Support/wcloud/credentials.json: {os_err}",
+                        }
+                    }
+                ),
+                "",
+            )
+        }
+    )
+    mgr = make_cloud_manager(fake_wcloud_bin, runner)
+    with pytest.raises(CLIError) as err:
+        mgr.whoami()
+    assert err.value.code == "WCLOUD_CREDENTIALS_UNREADABLE"
+    assert err.value.exit_code == ExitCode.CONNECTIVITY
+    assert "credentials.json" in err.value.message
+    assert err.value.hint and "Check file permissions" in err.value.hint
+
+
+def test_wcloud_remote_permission_denied_is_not_reclassified(fake_wcloud_bin):
+    runner = WcloudRunner(
+        {
+            ("cluster", "list"): CommandResult(
+                5,
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "permission_denied",
+                            "message": "permission denied for credentials endpoint",
+                        }
+                    }
+                ),
+                "",
+            )
+        }
+    )
+    mgr = make_cloud_manager(fake_wcloud_bin, runner)
+    with pytest.raises(CLIError) as err:
+        mgr.list_clusters()
+    assert err.value.code == "WCLOUD_PERMISSION_DENIED"
+    assert err.value.exit_code == ExitCode.AUTH
+
+
+def test_wcloud_exec_permission_denied_and_connectivity_hint(fake_wcloud_bin):
+    def deny_exec(_args):
+        raise PermissionError(1, "Operation not permitted")
+
+    mgr_perm = make_cloud_manager(fake_wcloud_bin, deny_exec)
+    with pytest.raises(CLIError) as err_perm:
+        mgr_perm.whoami()
+    assert err_perm.value.code == "WCLOUD_EXEC_PERMISSION_DENIED"
+    assert err_perm.value.exit_code == ExitCode.CONNECTIVITY
+    assert err_perm.value.hint and "Check execute permissions" in err_perm.value.hint
+
+    runner_net = WcloudRunner(
+        {
+            ("auth", "whoami"): CommandResult(
+                9,
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "network_error",
+                            "message": "dial tcp: lookup api.weaviate.cloud: no such host",
+                        }
+                    }
+                ),
+                "",
+            )
+        }
+    )
+    mgr_net = make_cloud_manager(fake_wcloud_bin, runner_net)
+    with pytest.raises(CLIError) as err_net:
+        mgr_net.whoami()
+    assert err_net.value.code == "WCLOUD_NETWORK_ERROR"
+    assert err_net.value.exit_code == ExitCode.CONNECTIVITY
+    assert err_net.value.hint and "Verify network access" in err_net.value.hint

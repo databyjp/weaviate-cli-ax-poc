@@ -127,9 +127,9 @@ def node_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli node list --minimal\n"
-        "  weaviate-cli node list --shards\n"
-        "  weaviate-cli node list --collection Articles --shard shard-1"
+        "  weaviatectl node list --minimal\n"
+        "  weaviatectl node list --shards\n"
+        "  weaviatectl node list --collection Articles --shard shard-1"
     ),
 )
 @click.option(
@@ -197,7 +197,7 @@ def list_nodes_cli(
 @node_group.command(
     "stats",
     epilog=(
-        "\b\nExamples:\n  weaviate-cli node stats\n  weaviate-cli node stats --no-json"
+        "\b\nExamples:\n  weaviatectl node stats\n  weaviatectl node stats --no-json"
     ),
 )
 def node_stats_cli(

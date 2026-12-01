@@ -1,4 +1,4 @@
-"""Unit tests for `weaviate-cli local` Docker lifecycle manager and commands."""
+"""Unit tests for `weaviatectl local` Docker lifecycle manager and commands."""
 
 from __future__ import annotations
 

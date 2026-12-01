@@ -213,7 +213,7 @@ def test_all_cli_options_are_kebab_case():
             for sub_name, sub_cmd in cmd.commands.items():
                 _walk(sub_cmd, f"{path} {sub_name}")
 
-    _walk(main, "weaviate-cli")
+    _walk(main, "weaviatectl")
     assert offenders == [], f"Found non-kebab-case options: {offenders}"
 
 
@@ -282,7 +282,7 @@ def test_every_command_supports_short_help_and_json_flag():
             assert option.name == "json_output" and option.default is None, path
             assert option.secondary_opts == ["--no-json"], path
 
-    _walk(main, "weaviate-cli")
+    _walk(main, "weaviatectl")
 
 
 @pytest.mark.parametrize(
@@ -335,6 +335,57 @@ def test_confirmation_preserves_original_invocation(cli_runner, argv):
     assert result.exit_code == 2
     hint = json.loads(result.stdout)["error"]["hint"]
     assert "same invocation with --yes" in hint
+    assert "weaviatectl" not in hint
     assert "weaviate-cli" not in hint
     assert "sentinel" not in result.stdout + result.stderr
     config.return_value.get_client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("argv", "option", "subcommand"),
+    [
+        (["status", "--env-file", ".env"], "--env-file", "status"),
+        (
+            ["collection", "list", "--url", "http://localhost:8080"],
+            "--url",
+            "collection list",
+        ),
+    ],
+)
+def test_root_option_after_subcommand_hints_placement(
+    cli_runner, argv, option, subcommand
+):
+    result = cli_runner.invoke(main, argv)
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "USAGE_ERROR"
+    hint = payload["error"]["hint"]
+    assert f"Global option '{option}' must be passed before the subcommand" in hint
+    assert f"weaviatectl {option} ... {subcommand}" in hint
+
+
+def test_unknown_subcommand_option_keeps_standard_help_hint(cli_runner):
+    result = cli_runner.invoke(main, ["status", "--not-a-real-flag"])
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "USAGE_ERROR"
+    assert (
+        payload["error"]["hint"]
+        == "Run 'weaviatectl status --help' for usage and options."
+    )
+
+
+def test_local_destroy_accepts_short_y_confirmation(cli_runner):
+    with patch("weaviate_cli.commands.local.LocalManager") as manager_cls:
+        manager_cls.return_value.destroy.return_value = {
+            "project": "weaviate-cli-local",
+            "destroyed": True,
+            "already_absent": False,
+            "removed_containers": ["c1"],
+            "removed_networks": [],
+            "removed_volumes": [],
+            "warnings": [],
+        }
+        result = cli_runner.invoke(main, ["local", "destroy", "-y"])
+    assert result.exit_code == 0, result.output
+    manager_cls.return_value.destroy.assert_called_once_with()

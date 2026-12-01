@@ -24,8 +24,8 @@ def group_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli group list\n"
-        "  weaviate-cli group list --role viewer"
+        "  weaviatectl group list\n"
+        "  weaviatectl group list --role viewer"
     ),
 )
 @click.option(
@@ -81,8 +81,8 @@ def list_groups_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli group get engineering\n"
-        "  weaviate-cli group get engineering --include-permissions"
+        "  weaviatectl group get engineering\n"
+        "  weaviatectl group get engineering --include-permissions"
     ),
 )
 @click.argument("group_id")
@@ -126,7 +126,7 @@ def get_group_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli group assign-role engineering --role viewer --role mcp-agent"
+        "  weaviatectl group assign-role engineering --role viewer --role mcp-agent"
     ),
 )
 @click.argument("group_id")
@@ -154,9 +154,7 @@ def assign_group_role_cli(
 
 @group_group.command(
     "revoke-role",
-    epilog=(
-        "\b\nExamples:\n  weaviate-cli group revoke-role engineering --role viewer"
-    ),
+    epilog=("\b\nExamples:\n  weaviatectl group revoke-role engineering --role viewer"),
 )
 @click.argument("group_id")
 @click.option(

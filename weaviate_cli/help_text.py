@@ -30,7 +30,7 @@ def connection_precedence(*, markdown: bool) -> list[str]:
             value += (
                 " (loads `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_GRPC_URL`)"
                 if markdown
-                else "  (e.g. weaviate-cli --env-file .env collection list)"
+                else "  (e.g. weaviatectl --env-file .env collection list)"
             )
         elif name == "Fallback":
             value += f" (gRPC {quote}50051{quote})"

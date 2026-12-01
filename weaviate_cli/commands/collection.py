@@ -124,17 +124,17 @@ def collection_group() -> None:
         "\b\n"
         "Examples:\n"
         "  # Print a valid starter /v1/schema JSON template (no cluster needed)\n"
-        "  weaviate-cli collection create --template > schema.json\n"
+        "  weaviatectl collection create --template > schema.json\n"
         "\n\b\n"
         "  # Validate a schema file locally without creating it\n"
-        "  weaviate-cli collection create --from-file schema.json --validate\n"
+        "  weaviatectl collection create --from-file schema.json --validate\n"
         "\n\b\n"
         "  # Create a collection from a JSON file (or '-' for stdin)\n"
-        "  weaviate-cli collection create --from-file schema.json\n"
+        "  weaviatectl collection create --from-file schema.json\n"
         "\n\b\n"
         "  # Override the collection name from a file or pass inline JSON\n"
-        "  weaviate-cli collection create ArticlesV2 --from-file schema.json\n"
-        '  weaviate-cli collection create --from-json \'{"class": "Articles", "vectorizer": "none"}\''
+        "  weaviatectl collection create ArticlesV2 --from-file schema.json\n"
+        '  weaviatectl collection create --from-json \'{"class": "Articles", "vectorizer": "none"}\''
     ),
 )
 @click.argument("name", required=False, default=None)
@@ -196,7 +196,7 @@ def create_collection_cli(
                     code="CONFLICTING_OPTIONS",
                     message="Cannot combine --template with --from-file, --from-json, --dry-run, or --validate.",
                     exit_code=ExitCode.USAGE,
-                    hint="Run 'weaviate-cli collection create --template' by itself.",
+                    hint="Run 'weaviatectl collection create --template' by itself.",
                 )
             )
         starter = get_collection_template()
@@ -216,7 +216,7 @@ def create_collection_cli(
                 message="A collection schema JSON is required via --from-file or --from-json.",
                 exit_code=ExitCode.USAGE,
                 hint=(
-                    "Run 'weaviate-cli collection create --template' to generate a valid "
+                    "Run 'weaviatectl collection create --template' to generate a valid "
                     "starter JSON schema, then pass it to --from-file or --from-json."
                 ),
             )
@@ -236,7 +236,7 @@ def create_collection_cli(
             message=f"Collection schema validation failed with {len(issues)} issue(s).",
             exit_code=ExitCode.USAGE,
             issues=issues,
-            hint="Run 'weaviate-cli collection create --template' for a valid /v1/schema example.",
+            hint="Run 'weaviatectl collection create --template' for a valid /v1/schema example.",
         )
 
     collection_name = str(prepared_spec["class"])
@@ -332,7 +332,7 @@ def list_collections_cli(app: CommandContext) -> None:
     help="Required for multi-tenant collections; count only this tenant.",
 )
 def count_collection_cli(app: CommandContext, name: str, tenant: str | None) -> None:
-    """Count objects in one collection or tenant. This aggregation can be expensive; for cluster-wide statistics, use 'weaviate-cli node list --collections' instead.
+    """Count objects in one collection or tenant. This aggregation can be expensive; for cluster-wide statistics, use 'weaviatectl node list --collections' instead.
 
     Node statistics sum shard counts across nodes and can include replicas. They are not a count of distinct objects.
     """
@@ -366,14 +366,14 @@ def get_collection_cli(app: CommandContext, name: str) -> None:
         "\b\n"
         "Examples:\n"
         "  # Add a primitive property using flags\n"
-        '  weaviate-cli collection add-property Articles --name tags --data-type "text[]" --description "Topic tags"\n'
+        '  weaviatectl collection add-property Articles --name tags --data-type "text[]" --description "Topic tags"\n'
         "\n\b\n"
         "  # Add a single-target or multi-target cross-reference\n"
-        "  weaviate-cli collection add-property Articles --name hasAuthor --data-type Author\n"
-        "  weaviate-cli collection add-property Articles --name related --data-type Author --data-type Publisher\n"
+        "  weaviatectl collection add-property Articles --name hasAuthor --data-type Author\n"
+        "  weaviatectl collection add-property Articles --name related --data-type Author --data-type Publisher\n"
         "\n\b\n"
         "  # Add a nested or advanced property from /v1/schema JSON\n"
-        '  weaviate-cli collection add-property Articles --from-json \'{"name": "meta", "dataType": ["object"], "nestedProperties": [{"name": "source", "dataType": ["text"]}]}\''
+        '  weaviatectl collection add-property Articles --from-json \'{"name": "meta", "dataType": ["object"], "nestedProperties": [{"name": "source", "dataType": ["text"]}]}\''
     ),
 )
 @click.argument("collection", shell_complete=collection_name_complete)
@@ -513,7 +513,7 @@ def add_property_cli(
                 code="MISSING_PROPERTY_INPUT",
                 message="Provide property flags (--name and --data-type) or JSON via --from-file/--from-json.",
                 exit_code=ExitCode.USAGE,
-                hint="Example: 'weaviate-cli collection add-property Articles --name tags --data-type text[]'.",
+                hint="Example: 'weaviatectl collection add-property Articles --name tags --data-type text[]'.",
             )
         )
 
@@ -592,13 +592,13 @@ def add_property_cli(
         "\b\n"
         "Examples:\n"
         "  # Add a self-provided (BYOV) named vector with HNSW + 8-bit RQ\n"
-        "  weaviate-cli collection add-vector Articles title_vec --quantizer rq --rq-bits 8\n"
+        "  weaviatectl collection add-vector Articles title_vec --quantizer rq --rq-bits 8\n"
         "\n\b\n"
         "  # Add a module-backed named vector targeting specific properties\n"
-        "  weaviate-cli collection add-vector Articles summary_vec --vectorizer text2vec-transformers --source-property summary\n"
+        "  weaviatectl collection add-vector Articles summary_vec --vectorizer text2vec-transformers --source-property summary\n"
         "\n\b\n"
         "  # Add one or more named vectors from /v1/schema vectorConfig JSON\n"
-        '  weaviate-cli collection add-vector Articles --from-json \'{"title_vec": {"vectorizer": {"none": {}}, "vectorIndexType": "hfresh"}}\''
+        '  weaviatectl collection add-vector Articles --from-json \'{"title_vec": {"vectorizer": {"none": {}}, "vectorIndexType": "hfresh"}}\''
     ),
 )
 @click.argument("collection", shell_complete=collection_name_complete)
@@ -722,7 +722,7 @@ def add_vector_cli(
                 code="MISSING_VECTOR_INPUT",
                 message="Specify VECTOR_NAME (flag mode) or pass vector definitions via --from-file/--from-json.",
                 exit_code=ExitCode.USAGE,
-                hint="Example: 'weaviate-cli collection add-vector Articles title_vec --vectorizer none'.",
+                hint="Example: 'weaviatectl collection add-vector Articles title_vec --vectorizer none'.",
             )
         )
 
@@ -829,9 +829,7 @@ def add_vector_cli(
 @collection_group.command(
     "delete-vector",
     epilog=(
-        "\b\n"
-        "Examples:\n"
-        "  weaviate-cli collection delete-vector Articles title_vec --yes"
+        "\b\nExamples:\n  weaviatectl collection delete-vector Articles title_vec --yes"
     ),
 )
 @click.argument("collection", type=COLLECTION, shell_complete=collection_name_complete)
@@ -869,8 +867,8 @@ def delete_vector_cli(
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli collection delete-property-index Articles body --index-type searchable --yes\n"
-        "  weaviate-cli collection delete-property-index Articles price --index-type range-filters --yes"
+        "  weaviatectl collection delete-property-index Articles body --index-type searchable --yes\n"
+        "  weaviatectl collection delete-property-index Articles price --index-type range-filters --yes"
     ),
 )
 @click.argument("collection", type=COLLECTION, shell_complete=collection_name_complete)
@@ -901,7 +899,7 @@ def delete_property_index_cli(
             f"'{collection}' is destructive and requires --yes."
         ),
         hint=(
-            f"Re-run with 'weaviate-cli collection delete-property-index {collection} "
+            f"Re-run with 'weaviatectl collection delete-property-index {collection} "
             f"{property_name} --index-type {index_type} --yes' after confirming."
         ),
     )
@@ -926,12 +924,12 @@ def delete_property_index_cli(
         "\b\n"
         "Examples:\n"
         "  # Update operational settings via flags (including named vectors, RQ, PathSeer, HFresh)\n"
-        '  weaviate-cli collection update Articles --description "Knowledge base"\n'
-        "  weaviate-cli collection update Articles --vector-name title_vec --vector-index hnsw_rq --rq-bits 8 --filter-strategy pathseer\n"
+        '  weaviatectl collection update Articles --description "Knowledge base"\n'
+        "  weaviatectl collection update Articles --vector-name title_vec --vector-index hnsw_rq --rq-bits 8 --filter-strategy pathseer\n"
         "\n\b\n"
         "  # Declarative JSON patch (supports BM25/stopwords, named vectors, propertyDescriptions, generative/reranker)\n"
-        '  weaviate-cli collection update Articles --from-json \'{"invertedIndexConfig": {"bm25": {"b": 0.7}}, "vectorConfig": {"body_vec": {"vectorIndexConfig": {"filterStrategy": "pathseer"}}}}\'\n'
-        "  weaviate-cli collection update Articles --from-file patch.json --dry-run"
+        '  weaviatectl collection update Articles --from-json \'{"invertedIndexConfig": {"bm25": {"b": 0.7}}, "vectorConfig": {"body_vec": {"vectorIndexConfig": {"filterStrategy": "pathseer"}}}}\'\n'
+        "  weaviatectl collection update Articles --from-file patch.json --dry-run"
     ),
 )
 @click.argument("name", shell_complete=collection_name_complete)

@@ -52,7 +52,7 @@ def _serialize_param(param: click.Parameter) -> dict[str, Any]:
 def introspect_command(
     cmd: click.Command,
     *,
-    path: str = "weaviate-cli",
+    path: str = "weaviatectl",
 ) -> dict[str, Any]:
     """Build a drift-free, machine-readable schema for a Click command or group."""
     arguments: list[dict[str, Any]] = []
@@ -164,13 +164,14 @@ def render_guide_markdown(
                 f"- **Free-tier limits:** {FREE_TIER_LIMITS_SUMMARY} Creating a second collection fails with HTTP 429 (`USAGE_LIMIT_EXCEEDED`), and `SUSPENDED` free clusters still count toward the 1-cluster-per-user limit across all organizations.",
                 "- **One-time admin API key:** `cloud create --wait` and `cloud get` require `--write-env`, `--write-config`, or `--include-key`. Use a durable path in `.gitignore`, not `.venv/`. Existing credentials block the call. Use `cloud status` for polling without consuming a key.",
                 "- If every file save fails after issuance, recover the key from stdout even on exit 1. Do not log the output or repeat provisioning.",
-                "- **Browser OAuth login:** `cloud login` requires an interactive terminal with a local browser (`127.0.0.1` loopback). Run `cloud whoami` first; in non-TTY shells, fail fast and ask the user to run `weaviate-cli cloud login`.",
-                "- **`wcloud` binary resolution:** `WEAVIATE_WCLOUD_PATH` > `$PATH` > `~/.cache/weaviate-cli/bin/wcloud`. No silent auto-downloads in non-TTY mode; pass `--install-wcloud` or run `weaviate-cli cloud install-wcloud` for SHA-256 verified install.",
+                "- **Browser OAuth login:** `cloud login` requires an interactive terminal with a local browser (`127.0.0.1` loopback). Run `cloud whoami` first; in non-TTY shells, fail fast and ask the user to run `weaviatectl cloud login`.",
+                "- **Credentials & network access:** `wcloud` reads its credentials from `~/Library/Application Support/wcloud` (macOS) or `~/.config/wcloud` (Linux) and requires outbound network access. In restricted shells or agent sandboxes, allow access to those or run `cloud` commands outside the sandbox.",
+                "- **`wcloud` binary resolution:** `WEAVIATE_WCLOUD_PATH` > `$PATH` > `~/.cache/weaviate-cli/bin/wcloud`. No silent auto-downloads in non-TTY mode; pass `--install-wcloud` or run `weaviatectl cloud install-wcloud` for SHA-256 verified install.",
                 "",
             ]
         elif topic in {"backup", "export"}:
             lookup = (
-                f"weaviate-cli {topic} get <id> --backend <backend> --wait-seconds 60"
+                f"weaviatectl {topic} get <id> --backend <backend> --wait-seconds 60"
             )
             extra_notes = [
                 "## Check an existing job",
@@ -189,30 +190,30 @@ def render_guide_markdown(
         elif topic == "mcp":
             extra_notes = [
                 "## Native Weaviate MCP (`/v1/mcp`)",
-                "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (enabled by default on Weaviate Cloud and by `weaviate-cli local start`).",
+                "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (enabled by default on Weaviate Cloud and by `weaviatectl local start`).",
                 "- **Exposed tools:** `weaviate-collections-get-config`, `weaviate-tenants-list`, `weaviate-query-hybrid`, and `weaviate-objects-upsert` (authenticated with your Bearer API key under standard RBAC).",
                 "- **Secret safety:** `mcp config` references `${WEAVIATE_API_KEY}` (or `${env:WEAVIATE_API_KEY}` for VS Code) by default so credentials are not printed or committed; pass `--include-key` only when explicitly embedding a key into a gitignored client config.",
-                "- **File-ready export (`--raw`):** Pass `--raw` to emit only the bare MCP config JSON snippet to `stdout` for direct redirection (e.g., `weaviate-cli --env-file .env mcp config --client claude-code --raw > .mcp.json`); warnings and client prerequisites are written to `stderr`. Mutually exclusive with explicit `--json`.",
-                '- **Claude Desktop (`--client claude-desktop`):** Bridges Streamable HTTP over stdio using `mcp-proxy` (not bundled with `weaviate-cli`). Install it separately (`uv tool install mcp-proxy`, `pipx install mcp-proxy`, or `pip install mcp-proxy`) and, if Claude Desktop\'s GUI `PATH` cannot locate it, set `"command"` to the absolute path from `which mcp-proxy` (macOS/Linux) or `where mcp-proxy` (Windows).',
+                "- **File-ready export (`--raw`):** Pass `--raw` to emit only the bare MCP config JSON snippet to `stdout` for direct redirection (e.g., `weaviatectl --env-file .env mcp config --client claude-code --raw > .mcp.json`); warnings and client prerequisites are written to `stderr`. Mutually exclusive with explicit `--json`.",
+                '- **Claude Desktop (`--client claude-desktop`):** Bridges Streamable HTTP over stdio using `mcp-proxy` (not bundled with `weaviatectl`). Install it separately (`uv tool install mcp-proxy`, `pipx install mcp-proxy`, or `pip install mcp-proxy`) and, if Claude Desktop\'s GUI `PATH` cannot locate it, set `"command"` to the absolute path from `which mcp-proxy` (macOS/Linux) or `where mcp-proxy` (Windows).',
                 "",
             ]
         lines = [
-            f"# weaviate-cli guide: {topic}",
+            f"# weaviatectl guide: {topic}",
             "",
-            *_render_command_detail_markdown(target_cmd, f"weaviate-cli {topic}"),
+            *_render_command_detail_markdown(target_cmd, f"weaviatectl {topic}"),
             *extra_notes,
-            "Run `weaviate-cli guide` for the full overview, or `weaviate-cli guide --schema "
+            "Run `weaviatectl guide` for the full overview, or `weaviatectl guide --schema "
             f"{topic}` for machine-readable JSON.",
         ]
         return "\n".join(lines).rstrip() + "\n"
 
     lines: list[str] = [
-        f"# weaviate-cli guide (v{__version__})",
+        f"# weaviatectl guide (v{__version__})",
         "",
-        "Agent-first CLI for Weaviate cluster DDL and operational administration.",
+        "Agent-first CLI for Weaviate cluster lifecycle, DDL, and operational administration.",
         "",
         "## Scope & surface boundaries",
-        "- **CLI (`weaviate-cli`)**: Local Docker (`local`) and Weaviate Cloud (`cloud`, via `wcloud`) lifecycle, cluster status, collections, tenants, aliases, nodes, shards, replication, backups, exports, roles, and users.",
+        "- **CLI (`weaviatectl`)**: Local Docker (`local`) and Weaviate Cloud (`cloud`, via `wcloud`) lifecycle, cluster status, collections, tenants, aliases, nodes, shards, replication, backups, exports, roles, users, and OIDC groups.",
         "- **Native MCP (`/v1/mcp`) or SDKs**: Querying, searching, or upserting object data.",
         "",
         f"## {CONNECTION_PRECEDENCE_TEXT}",
@@ -242,31 +243,31 @@ def render_guide_markdown(
             "## Common workflows",
             "```bash",
             "# Start a local Docker Weaviate cluster (or customize via Compose template)",
-            "weaviate-cli local start",
-            "weaviate-cli local template > docker-compose.yml",
-            "weaviate-cli local start --compose-file docker-compose.yml",
+            "weaviatectl local start",
+            "weaviatectl local template > docker-compose.yml",
+            "weaviatectl local start --compose-file docker-compose.yml",
             "",
             "# Provision a Weaviate Cloud cluster and save its one-time key to an unused destination",
-            "weaviate-cli cloud whoami                     # pre-check auth (interactive 'cloud login' requires a browser)",
-            "weaviate-cli cloud create --wait --write-env .env",
-            "weaviate-cli --env-file .env status",
+            "weaviatectl cloud whoami                     # pre-check auth (interactive 'cloud login' requires a browser)",
+            "weaviatectl cloud create --wait --write-env .env",
+            "weaviatectl --env-file .env status",
             "",
             "# Inspect resolved config (offline, redacted) or live cluster status & /v1/mcp",
-            "weaviate-cli --env-file .env config show",
-            "weaviate-cli --env-file .env status",
-            "weaviate-cli --env-file .env mcp config --client claude-code --check",
+            "weaviatectl --env-file .env config show",
+            "weaviatectl --env-file .env status",
+            "weaviatectl --env-file .env mcp config --client claude-code --check",
             "",
             "# Declarative collection creation (JSON-only /v1/schema)",
-            "weaviate-cli collection create --template > schema.json",
+            "weaviatectl collection create --template > schema.json",
             "# Validate offline, then preview against the resolved cluster. Neither command writes.",
-            "weaviate-cli collection create --from-file schema.json --validate",
-            "weaviate-cli --env-file .env collection create --from-file schema.json --dry-run",
-            "weaviate-cli --env-file .env collection create --from-file schema.json",
-            "weaviate-cli --env-file .env collection get Articles",
+            "weaviatectl collection create --from-file schema.json --validate",
+            "weaviatectl --env-file .env collection create --from-file schema.json --dry-run",
+            "weaviatectl --env-file .env collection create --from-file schema.json",
+            "weaviatectl --env-file .env collection get Articles",
             "",
-            "# Drill into one group or fetch full machine-readable command schema",
-            "weaviate-cli guide collection",
-            "weaviate-cli guide --schema",
+            "# Drill into one group (prefer a topic with --schema; full --schema is large)",
+            "weaviatectl guide collection",
+            "weaviatectl guide --schema collection",
             "```",
         ]
     )
@@ -292,10 +293,10 @@ def _resolve_root_group(ctx: click.Context) -> click.Group:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli guide\n"
-        "  weaviate-cli guide collection\n"
-        "  weaviate-cli guide --schema\n"
-        "  weaviate-cli guide --schema collection"
+        "  weaviatectl guide\n"
+        "  weaviatectl guide collection\n"
+        "  weaviatectl guide --schema collection\n"
+        "  weaviatectl guide --schema"
     ),
 )
 @click.argument("topic", required=False, default=None)
@@ -304,7 +305,7 @@ def _resolve_root_group(ctx: click.Context) -> click.Group:
     "emit_schema",
     is_flag=True,
     default=False,
-    help="Emit a machine-readable JSON schema of commands, arguments, and options.",
+    help="Emit a machine-readable JSON schema of commands, arguments, and options (pass TOPIC to scope output; full tree is large).",
 )
 @click.option(
     "--json/--no-json",
@@ -336,7 +337,7 @@ def guide_command(
     # in one shot without JSON-escaping overhead.
     if emit_schema or app.explicit_json is True:
         target_cmd: click.Command = root.commands[topic] if topic else root
-        target_path = f"weaviate-cli {topic}" if topic else "weaviate-cli"
+        target_path = f"weaviatectl {topic}" if topic else "weaviatectl"
         schema_data = {
             "version": __version__,
             "topic": topic,

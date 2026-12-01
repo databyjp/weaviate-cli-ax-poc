@@ -1,4 +1,4 @@
-# weaviate-cli
+# weaviatectl
 
 Agent-first CLI for Weaviate cluster lifecycle management (local Docker and Weaviate Cloud), DDL, and operational administration.
 
@@ -25,7 +25,7 @@ make test           # Run unit tests
 
 ## Architecture
 
-Both `weaviate-cli` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`. Click discovers the groups in `weaviate_cli/commands/` without loading the SDK. Commands use `weaviate_cli/specs/` for input validation and managers for live operations.
+Both `weaviatectl` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`. Click discovers the groups in `weaviate_cli/commands/` without loading the SDK. Commands use `weaviate_cli/specs/` for input validation and managers for live operations.
 
 - **`weaviate_cli/runtime.py`**: `ConfiguredCommand` resolves output mode and command label, prepares the SDK and target when required, and passes a `CommandContext` to each leaf callback. `AXGroup` uses `ConfiguredCommand` for its leaves.
 - **`weaviate_cli/errors.py`**: `ExitCode` (`0` ok, `1` runtime, `2` usage/validation, `3` auth/RBAC, `4` not-found/conflict, `5` connectivity/dependency), `CLIError`, and `classify_exception()`
@@ -54,7 +54,7 @@ Both `weaviate-cli` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`
 
 ## Self-Documenting CLI & Discovery
 
-The CLI is intentionally self-sufficient — local `.claude/skills/` files were removed to prevent documentation drift (cross-surface routing skills live upstream in `weaviate/agent-skills`). Discovery lives directly in the binary via `-h`/`--help`, `weaviate-cli guide [topic]`, and `weaviate-cli guide --schema [topic]`.
+The CLI is intentionally self-sufficient — local `.claude/skills/` files were removed to prevent documentation drift (cross-surface routing skills live upstream in `weaviate/agent-skills`). Discovery lives directly in the binary via `-h`/`--help`, `weaviatectl guide [topic]`, and `weaviatectl guide --schema [topic]`.
 
 Help, version, and guide introspection must not import the Weaviate SDK or resolve a cluster profile. Click parses operational command arguments before loading the profile, so an invalid argument takes precedence over a malformed profile. Keep SDK-backed imports off the Click declaration path. Collection flag choices are CLI-owned and tested against the installed SDK; declarative JSON validation still uses SDK enums.
 

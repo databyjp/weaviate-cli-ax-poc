@@ -91,14 +91,26 @@ class ConfigManager:
             self.config_path: str | Path = config_file
             explicit_values = self._load_json_config(self.config_path)
             self.config_file_loaded = True
-        else:
+
+        env_file_values = parse_env_file(env_file) if env_file is not None else None
+        if not config_file:
             home = self._env.get("HOME") or os.getenv("HOME") or str(Path.home())
             self.config_path = Path(
                 os.path.join(home, self.default_file_path, self.default_file_name)
             )
-            if self.config_path.exists():
-                default_values = self._load_json_config(self.config_path)
-                self.config_file_loaded = True
+            has_explicit_rest_target = bool(
+                (url and url.strip())
+                or (
+                    env_file_values is not None
+                    and env_file_values.get("WEAVIATE_URL", "").strip()
+                )
+                or (env_file is None and self._env.get("WEAVIATE_URL", "").strip())
+            )
+            default_values = self._load_default_config(
+                self.config_path,
+                ignore_unreadable_or_invalid=has_explicit_rest_target,
+            )
+            self.config_file_loaded = default_values is not None
 
         env_values = dict(self._env)
         if not env_values.get("SLOW_CONNECTION"):
@@ -108,7 +120,7 @@ class ConfigManager:
             default_config_values=default_values,
             env=env_values,
             env_file=env_file,
-            env_file_values=parse_env_file(env_file) if env_file is not None else None,
+            env_file_values=env_file_values,
             url=url,
             api_key=api_key,
             grpc_url=grpc_url,
@@ -116,6 +128,44 @@ class ConfigManager:
         )
         self.config = self._connection.config
         self.source = self._connection.source
+
+    def _load_default_config(
+        self, path: Path, *, ignore_unreadable_or_invalid: bool
+    ) -> dict[str, Any] | None:
+        try:
+            exists = path.exists()
+        except PermissionError:
+            if ignore_unreadable_or_invalid:
+                return None
+            raise CLIError(
+                code="CONFIG_UNREADABLE",
+                message=f"Default config file '{path}' could not be accessed (permission denied).",
+                exit_code=ExitCode.USAGE,
+                hint=(
+                    "Check file permissions on the default config file, or pass "
+                    "--url, --env-file, or WEAVIATE_URL to target a cluster explicitly."
+                ),
+            ) from None
+        if not exists:
+            return None
+        try:
+            return self._load_json_config(path)
+        except PermissionError:
+            if ignore_unreadable_or_invalid:
+                return None
+            raise CLIError(
+                code="CONFIG_UNREADABLE",
+                message=f"Default config file '{path}' could not be read (permission denied).",
+                exit_code=ExitCode.USAGE,
+                hint=(
+                    "Check file permissions on the default config file, or pass "
+                    "--url, --env-file, or WEAVIATE_URL to target a cluster explicitly."
+                ),
+            ) from None
+        except CLIError as exc:
+            if ignore_unreadable_or_invalid and exc.code == "INVALID_CONFIG":
+                return None
+            raise
 
     def _load_json_config(self, path: str | Path) -> dict[str, Any]:
         with open(path, encoding="utf-8") as config_data:

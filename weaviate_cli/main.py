@@ -38,8 +38,8 @@ ROOT_HELP = f"""Weaviate CLI for cluster lifecycle (local Docker & Weaviate Clou
 
 Scope: manages local Docker clusters, Weaviate Cloud provisioning (via wcloud),
 collections, tenants, aliases, nodes, shards, replication, backups, exports,
-roles, and users. For querying or upserting object data, use Weaviate's native
-MCP endpoint (/v1/mcp) or an SDK.
+roles, users, and OIDC groups. For querying or upserting object data, use
+Weaviate's native MCP endpoint (/v1/mcp) or an SDK.
 
 \b
 {CONNECTION_PRECEDENCE_TEXT}:
@@ -50,14 +50,14 @@ MCP endpoint (/v1/mcp) or an SDK.
   Structured JSON envelope (data/error/metadata) is enabled automatically when
   stdout is not a TTY; override with --json or --no-json.
   Exit codes: {exit_codes(markdown=False)}.
-  Tip: run 'weaviate-cli status' to inspect connectivity/modules, or 'weaviate-cli guide' for a full reference.
+  Tip: run 'weaviatectl status' to inspect connectivity/modules, or 'weaviatectl guide' for a full reference.
 """
 
 
 def print_version(ctx: click.Context, param: click.Parameter, value: bool) -> None:
     if not value or ctx.resilient_parsing:
         return
-    click.echo(f"Weaviate CLI version {__version__}")
+    click.echo(f"weaviatectl version {__version__}")
     ctx.exit()
 
 

@@ -256,7 +256,7 @@ def get_user_cli(
                     code="USER_NOT_FOUND",
                     message=f"User '{user_name}' not found.",
                     exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviate-cli user list' to see existing users.",
+                    hint="Run 'weaviatectl user list' to see existing users.",
                 )
             assert isinstance(user, UserDB)
             data = db_user_to_dict(user)
@@ -440,7 +440,7 @@ def delete_user_cli(app: CommandContext, user_name: str, yes: bool) -> None:
     app.require_confirmation(
         yes=yes,
         message=f"Deleting dynamic user '{user_name}' is destructive and requires --yes.",
-        hint=f"Re-run with 'weaviate-cli user delete {user_name} --yes' after confirming.",
+        hint=f"Re-run with 'weaviatectl user delete {user_name} --yes' after confirming.",
     )
 
     with app.sdk_client() as client:

@@ -63,6 +63,77 @@ def _parse_wcloud_envelope(stdout: str) -> dict[str, Any] | None:
         return None
 
 
+def _classify_wcloud_error(
+    result: CommandResult, envelope: dict[str, Any] | None
+) -> CLIError:
+    err_obj = (
+        envelope.get("error")
+        if isinstance(envelope, dict) and isinstance(envelope.get("error"), dict)
+        else None
+    )
+    raw_code = str(err_obj.get("code") or "") if err_obj else ""
+    message = (
+        str(err_obj.get("message") or "")
+        if err_obj
+        else (result.stderr or result.stdout).strip()
+        or f"wcloud exited with status {result.returncode}."
+    )
+    details = (
+        err_obj.get("details")
+        if err_obj and isinstance(err_obj.get("details"), dict)
+        else None
+    )
+    exit_code = _map_wcloud_exit_code(result.returncode, raw_code)
+    normalized_code = (
+        "WCLOUD_AUTH_REQUIRED"
+        if raw_code.lower() == "auth_required" or result.returncode == 3
+        else f"WCLOUD_{raw_code.upper()}"
+        if raw_code
+        else "WCLOUD_ERROR"
+    )
+    lower_msg = message.lower()
+    is_local_creds_perm_error = (
+        normalized_code in {"WCLOUD_INTERNAL_ERROR", "WCLOUD_ERROR"}
+        and "credentials" in lower_msg
+        and ("operation not permitted" in lower_msg or "permission denied" in lower_msg)
+    )
+    if is_local_creds_perm_error:
+        normalized_code = "WCLOUD_CREDENTIALS_UNREADABLE"
+        exit_code = ExitCode.CONNECTIVITY
+        hint: str | None = (
+            "wcloud could not access its local credentials file. Check file "
+            "permissions, or if running inside a restricted shell or agent "
+            "sandbox, allow access to wcloud's config directory or run this "
+            "command outside the sandbox."
+        )
+    elif normalized_code == "WCLOUD_AUTH_REQUIRED":
+        hint = (
+            "Run 'weaviatectl cloud login' (or 'wcloud auth login') in an "
+            "interactive terminal with a browser."
+        )
+    elif normalized_code == "WCLOUD_QUOTA_EXCEEDED":
+        hint = (
+            "Weaviate Cloud allows 1 free cluster per user across all "
+            "organizations (including SUSPENDED clusters). Manage or delete "
+            "existing clusters at https://console.weaviate.cloud."
+        )
+    elif exit_code == ExitCode.CONNECTIVITY:
+        hint = (
+            "Verify network access to Weaviate Cloud (check connectivity, "
+            "proxy/firewall settings, or whether a restricted shell or sandbox "
+            "is blocking outbound requests)."
+        )
+    else:
+        hint = None
+    return CLIError(
+        code=normalized_code,
+        message=message,
+        exit_code=exit_code,
+        hint=hint,
+        details=details,
+    )
+
+
 class WcloudClient:
     def __init__(
         self,
@@ -87,55 +158,21 @@ class WcloudClient:
                 exit_code=ExitCode.CONNECTIVITY,
                 hint=WCLOUD_INSTALL_HINT,
             ) from exc
+        except PermissionError as exc:
+            raise CLIError(
+                code="WCLOUD_EXEC_PERMISSION_DENIED",
+                message=f"Could not execute wcloud at '{wcloud_bin}': permission denied.",
+                exit_code=ExitCode.CONNECTIVITY,
+                hint=(
+                    "Check execute permissions on the wcloud binary, or if running "
+                    "in a restricted shell or agent sandbox, allow execution or run "
+                    "outside the sandbox."
+                ),
+            ) from exc
 
         envelope = _parse_wcloud_envelope(result.stdout)
         if result.returncode != 0:
-            err_obj = (
-                envelope.get("error")
-                if isinstance(envelope, dict)
-                and isinstance(envelope.get("error"), dict)
-                else None
-            )
-            raw_code = str(err_obj.get("code") or "") if err_obj else ""
-            message = (
-                str(err_obj.get("message") or "")
-                if err_obj
-                else (result.stderr or result.stdout).strip()
-                or f"wcloud exited with status {result.returncode}."
-            )
-            details = (
-                err_obj.get("details")
-                if err_obj and isinstance(err_obj.get("details"), dict)
-                else None
-            )
-            exit_code = _map_wcloud_exit_code(result.returncode, raw_code)
-            normalized_code = (
-                "WCLOUD_AUTH_REQUIRED"
-                if raw_code.lower() == "auth_required" or result.returncode == 3
-                else f"WCLOUD_{raw_code.upper()}"
-                if raw_code
-                else "WCLOUD_ERROR"
-            )
-            if normalized_code == "WCLOUD_AUTH_REQUIRED":
-                hint: str | None = (
-                    "Run 'weaviate-cli cloud login' (or 'wcloud auth login') in an "
-                    "interactive terminal with a browser."
-                )
-            elif normalized_code == "WCLOUD_QUOTA_EXCEEDED":
-                hint = (
-                    "Weaviate Cloud allows 1 free cluster per user across all "
-                    "organizations (including SUSPENDED clusters). Manage or delete "
-                    "existing clusters at https://console.weaviate.cloud."
-                )
-            else:
-                hint = None
-            raise CLIError(
-                code=normalized_code,
-                message=message,
-                exit_code=exit_code,
-                hint=hint,
-                details=details,
-            )
+            raise _classify_wcloud_error(result, envelope)
 
         if envelope is None:
             return {"data": result.stdout.strip(), "metadata": {}}
@@ -172,7 +209,7 @@ class WcloudClient:
                 ),
                 exit_code=ExitCode.AUTH,
                 hint=(
-                    "Ask the user to run 'weaviate-cli cloud login' (or 'wcloud auth login') "
+                    "Ask the user to run 'weaviatectl cloud login' (or 'wcloud auth login') "
                     "in an interactive terminal with a local browser."
                 ),
             )
@@ -181,11 +218,23 @@ class WcloudClient:
             cmd.append("--no-launch-browser")
         if timeout:
             cmd.extend(["--timeout", timeout])
-        rc = self._interactive_runner(cmd)
+        try:
+            rc = self._interactive_runner(cmd)
+        except PermissionError as exc:
+            raise CLIError(
+                code="WCLOUD_EXEC_PERMISSION_DENIED",
+                message=f"Could not execute wcloud at '{wcloud_bin}': permission denied.",
+                exit_code=ExitCode.CONNECTIVITY,
+                hint=(
+                    "Check execute permissions on the wcloud binary, or if running "
+                    "in a restricted shell or agent sandbox, allow execution or run "
+                    "outside the sandbox."
+                ),
+            ) from exc
         if rc != 0:
             raise CLIError(
                 code="WCLOUD_AUTH_FAILED",
                 message=f"wcloud auth login exited with status {rc}.",
                 exit_code=ExitCode.AUTH,
-                hint="Retry 'weaviate-cli cloud login' and complete sign-in in your browser.",
+                hint="Retry 'weaviatectl cloud login' and complete sign-in in your browser.",
             )

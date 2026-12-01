@@ -298,7 +298,7 @@ def _infer_json_from_argv(args: Sequence[str] | None) -> bool:
 
 def _command_label_from_ctx(ctx: click.Context | None) -> str:
     if ctx is None:
-        return "weaviate-cli"
+        return "weaviatectl"
     parts: list[str] = []
     cur: click.Context | None = ctx
     while cur is not None:
@@ -308,7 +308,36 @@ def _command_label_from_ctx(ctx: click.Context | None) -> str:
     parts.reverse()
     if len(parts) > 1:
         return " ".join(parts[1:])
-    return parts[0] if parts else "weaviate-cli"
+    return parts[0] if parts else "weaviatectl"
+
+
+def _root_option_names(ctx: click.Context | None) -> set[str]:
+    if ctx is None:
+        return set()
+    root = ctx.find_root()
+    if root is ctx:
+        return set()
+    names: set[str] = set()
+    for param in root.command.params:
+        if isinstance(param, click.Option):
+            names.update(param.opts)
+            names.update(param.secondary_opts)
+    return names
+
+
+def _usage_error_hint(exc: click.UsageError, *, cmd_label: str, help_cmd: str) -> str:
+    if isinstance(exc, click.NoSuchOption):
+        root_opts = _root_option_names(exc.ctx)
+        if exc.option_name in root_opts:
+            example_cmd = (
+                cmd_label if cmd_label and cmd_label != "weaviatectl" else "<command>"
+            )
+            return (
+                f"Global option '{exc.option_name}' must be passed before the subcommand "
+                f"(e.g. 'weaviatectl {exc.option_name} ... {example_cmd}'). "
+                f"Run 'weaviatectl --help' for global options or '{help_cmd}' for command options."
+            )
+    return f"Run '{help_cmd}' for usage and options."
 
 
 @dataclass
@@ -512,15 +541,15 @@ class AXGroup(click.Group):
                     message="Operation aborted.",
                     exit_code=ExitCode.RUNTIME,
                 ),
-                command="weaviate-cli",
+                command="weaviatectl",
             )
         except click.UsageError as exc:
             runtime = RuntimeContext(json_output=_infer_json_from_argv(raw_args))
             cmd_label = _command_label_from_ctx(exc.ctx)
             help_cmd = (
-                f"weaviate-cli {cmd_label} --help"
-                if cmd_label and cmd_label != "weaviate-cli"
-                else "weaviate-cli --help"
+                f"weaviatectl {cmd_label} --help"
+                if cmd_label and cmd_label != "weaviatectl"
+                else "weaviatectl --help"
             )
             emit_error(
                 runtime,
@@ -528,7 +557,7 @@ class AXGroup(click.Group):
                     code="USAGE_ERROR",
                     message=exc.format_message(),
                     exit_code=ExitCode.USAGE,
-                    hint=f"Run '{help_cmd}' for usage and options.",
+                    hint=_usage_error_hint(exc, cmd_label=cmd_label, help_cmd=help_cmd),
                 ),
                 command=cmd_label,
             )
@@ -541,8 +570,8 @@ class AXGroup(click.Group):
                     message=exc.format_message(),
                     exit_code=ExitCode.RUNTIME,
                 ),
-                command="weaviate-cli",
+                command="weaviatectl",
             )
         except CLIError as exc:
             runtime = RuntimeContext(json_output=_infer_json_from_argv(raw_args))
-            emit_error(runtime, exc, command="weaviate-cli")
+            emit_error(runtime, exc, command="weaviatectl")

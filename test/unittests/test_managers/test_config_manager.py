@@ -734,3 +734,55 @@ def test_env_file_invalid_syntax_raises_invalid_env_file(tmp_path):
     assert exc_info.value.code == "INVALID_ENV_FILE"
     assert exc_info.value.exit_code == ExitCode.USAGE
     assert "line 1" in exc_info.value.message
+
+
+@pytest.mark.parametrize("target_kind", ["url", "env", "env_file"])
+def test_explicit_rest_target_ignores_unreadable_or_malformed_default_config(
+    tmp_path, target_kind
+):
+    default_cfg = tmp_path / ".config" / "weaviate" / "config.json"
+    default_cfg.parent.mkdir(parents=True)
+    default_cfg.write_text("{broken json", encoding="utf-8")
+
+    env_file = tmp_path / ".env"
+    env_file.write_text("WEAVIATE_URL=http://127.0.0.1:8080\n", encoding="utf-8")
+
+    kwargs: dict = {"env": {"HOME": str(tmp_path)}}
+    if target_kind == "url":
+        kwargs["url"] = "http://127.0.0.1:8080"
+    elif target_kind == "env":
+        kwargs["env"]["WEAVIATE_URL"] = "http://127.0.0.1:8080"
+    else:
+        kwargs["env_file"] = str(env_file)
+
+    # Malformed implicit default config is skipped when an explicit target is given.
+    cfg_bad_json = ConfigManager(**kwargs)
+    assert cfg_bad_json.rest_base_url == "http://127.0.0.1:8080"
+    assert cfg_bad_json.config_file_loaded is False
+
+    # PermissionError on implicit default config is also skipped when explicit target is given.
+    with patch(
+        "weaviate_cli.config.manager.ConfigManager._load_json_config",
+        side_effect=PermissionError(1, "Operation not permitted"),
+    ):
+        cfg_perm = ConfigManager(**kwargs)
+    assert cfg_perm.rest_base_url == "http://127.0.0.1:8080"
+    assert cfg_perm.config_file_loaded is False
+
+
+def test_unreadable_default_config_without_explicit_target_gives_clear_error(tmp_path):
+    default_cfg = tmp_path / ".config" / "weaviate" / "config.json"
+    default_cfg.parent.mkdir(parents=True)
+    default_cfg.write_text("{}", encoding="utf-8")
+
+    with (
+        patch(
+            "weaviate_cli.config.manager.ConfigManager._load_json_config",
+            side_effect=PermissionError(1, "Operation not permitted"),
+        ),
+        pytest.raises(CLIError) as exc_info,
+    ):
+        ConfigManager(env={"HOME": str(tmp_path)})
+    assert exc_info.value.code == "CONFIG_UNREADABLE"
+    assert exc_info.value.exit_code == 2
+    assert exc_info.value.hint and "WEAVIATE_URL" in exc_info.value.hint

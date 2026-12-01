@@ -25,8 +25,8 @@ def get_sharding_state(
                 exit_code=ExitCode.RUNTIME,
                 hint=(
                     "The sharding-state endpoint requires a cluster with replication "
-                    "enabled. Use 'weaviate-cli shard list --collection "
-                    f"{collection}' or 'weaviate-cli node list --collection "
+                    "enabled. Use 'weaviatectl shard list --collection "
+                    f"{collection}' or 'weaviatectl node list --collection "
                     f"{collection}' to inspect shard status."
                 ),
                 details={"status_code": 501},

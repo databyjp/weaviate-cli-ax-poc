@@ -56,7 +56,7 @@ def _render_mcp_config_text(data: dict[str, Any]) -> None:
     help=(
         "Configure coding-agent clients for Weaviate's native /v1/mcp server.\n\n"
         "Weaviate v1.37.1+ serves Streamable HTTP MCP directly at <WEAVIATE_URL>/v1/mcp "
-        "(enabled by default on Weaviate Cloud and via 'weaviate-cli local start')."
+        "(enabled by default on Weaviate Cloud and via 'weaviatectl local start')."
     ),
 )
 def mcp_group() -> None:
@@ -69,12 +69,12 @@ def mcp_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli mcp config\n"
-        "  weaviate-cli --env-file .env mcp config --client claude-code\n"
-        "  weaviate-cli --env-file .env mcp config --client claude-code --raw > .mcp.json\n"
-        "  weaviate-cli --env-file .env mcp config --client cursor --check\n"
-        "  weaviate-cli --env-file .env mcp config --client claude-desktop\n"
-        "  weaviate-cli --env-file .env mcp config --client vscode --include-key\n"
+        "  weaviatectl mcp config\n"
+        "  weaviatectl --env-file .env mcp config --client claude-code\n"
+        "  weaviatectl --env-file .env mcp config --client claude-code --raw > .mcp.json\n"
+        "  weaviatectl --env-file .env mcp config --client cursor --check\n"
+        "  weaviatectl --env-file .env mcp config --client claude-desktop\n"
+        "  weaviatectl --env-file .env mcp config --client vscode --include-key\n"
         "\n\b\n"
         "Note: --client claude-desktop bridges Streamable HTTP via 'mcp-proxy' "
         "(install separately, e.g. 'uv tool install mcp-proxy' or 'pipx install mcp-proxy', "
@@ -175,7 +175,7 @@ def mcp_config(
                 exit_code=ExitCode.CONNECTIVITY,
                 hint=(
                     "Ensure Weaviate v1.37.1+ is running with MCP_SERVER_ENABLED=true "
-                    "(enabled automatically by 'weaviate-cli local start' and on Weaviate Cloud)."
+                    "(enabled automatically by 'weaviatectl local start' and on Weaviate Cloud)."
                 ),
             )
         if probe.get("auth_required"):

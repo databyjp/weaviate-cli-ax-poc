@@ -293,7 +293,7 @@ def get_replication_cli(app: CommandContext, op_id: str, history: bool) -> None:
                 code="REPLICATION_NOT_FOUND",
                 message=f"No replication operation found with UUID '{op_id}'.",
                 exit_code=ExitCode.NOT_FOUND,
-                hint="Run 'weaviate-cli replication list' to see existing replication operations.",
+                hint="Run 'weaviatectl replication list' to see existing replication operations.",
             )
     app.ok(
         _replication_to_dict(op, include_history=True),
@@ -346,13 +346,13 @@ def delete_replication_cli(
             code="MISSING_OP_ID",
             message="Either OP_ID or --all must be specified.",
             exit_code=ExitCode.USAGE,
-            hint="Example: 'weaviate-cli replication delete <op-id>' or 'weaviate-cli replication delete --all --yes'.",
+            hint="Example: 'weaviatectl replication delete <op-id>' or 'weaviatectl replication delete --all --yes'.",
         )
     if delete_all:
         app.require_confirmation(
             yes=yes,
             message="Deleting all replication operations is destructive and requires --yes.",
-            hint="Re-run with 'weaviate-cli replication delete --all --yes' after confirming.",
+            hint="Re-run with 'weaviatectl replication delete --all --yes' after confirming.",
         )
 
     with app.sdk_client() as client:

@@ -39,10 +39,10 @@ KNOWN_UPDATE_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
 )
 
 _IMMUTABLE_UPDATE_KEY_HINTS: dict[str, str] = {
-    "class": "Collection names cannot be changed; use 'weaviate-cli alias' for zero-downtime renames.",
+    "class": "Collection names cannot be changed; use 'weaviatectl alias' for zero-downtime renames.",
     "name": "Collection names cannot be changed; remove 'name' from the update patch.",
-    "properties": "Use 'weaviate-cli collection add-property <COLLECTION> ...' to add new properties, or 'propertyDescriptions' to update descriptions.",
-    "vectorizer": "The vectorizer of an existing collection is immutable; use 'weaviate-cli collection add-vector <COLLECTION> ...' to add a new named vector.",
+    "properties": "Use 'weaviatectl collection add-property <COLLECTION> ...' to add new properties, or 'propertyDescriptions' to update descriptions.",
+    "vectorizer": "The vectorizer of an existing collection is immutable; use 'weaviatectl collection add-vector <COLLECTION> ...' to add a new named vector.",
     "vectorIndexType": "The vector index type of an existing vector is immutable.",
     "shardingConfig": "Sharding configuration is immutable after collection creation.",
     "moduleConfig": "Use 'generativeConfig' or 'rerankerConfig' in the update patch instead of raw 'moduleConfig'.",
@@ -1024,7 +1024,7 @@ def _validate_named_vectors_patch(
                             path=f"{vec_path}.vectorizer",
                             code="IMMUTABLE_FIELD",
                             message=f"Field '{vec_path}.vectorizer' cannot be modified via 'collection update'.",
-                            hint="The vectorizer of an existing named vector is immutable; use 'weaviate-cli collection add-vector' to add a new named vector.",
+                            hint="The vectorizer of an existing named vector is immutable; use 'weaviatectl collection add-vector' to add a new named vector.",
                         )
                     )
                 vit = vec_patch.get("vectorIndexType")

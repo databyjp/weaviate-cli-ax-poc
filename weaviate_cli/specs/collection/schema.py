@@ -99,7 +99,7 @@ def parse_collection_json(raw: str, *, source: str = "input") -> dict[str, Any]:
         error_code="INVALID_COLLECTION_SPEC",
         label="Collection schema",
         hint=(
-            "Fix the JSON syntax or run 'weaviate-cli collection create --template' "
+            "Fix the JSON syntax or run 'weaviatectl collection create --template' "
             "for a valid starter schema."
         ),
     )

@@ -1,4 +1,4 @@
-"""Click commands for inspecting resolved CLI target configuration (`weaviate-cli config`)."""
+"""Click commands for inspecting resolved CLI target configuration (`weaviatectl config`)."""
 
 from __future__ import annotations
 
@@ -47,9 +47,7 @@ def _render_config_show_text(data: dict[str, Any]) -> None:
     if data.get("slow_connection"):
         click.echo("Slow connection: enabled (2x timeouts)")
 
-    click.echo(
-        "Tip: run 'weaviate-cli status' to verify live connectivity and modules."
-    )
+    click.echo("Tip: run 'weaviatectl status' to verify live connectivity and modules.")
 
 
 @click.group(
@@ -58,7 +56,7 @@ def _render_config_show_text(data: dict[str, Any]) -> None:
     help=(
         "Inspect resolved Weaviate connection configuration.\n\n"
         "Switch targets with --url/--api-key, --env-file <path>, WEAVIATE_URL/WEAVIATE_API_KEY, "
-        "or --config-file <path>. Run 'weaviate-cli status' to verify live connectivity."
+        "or --config-file <path>. Run 'weaviatectl status' to verify live connectivity."
     ),
 )
 def config_group() -> None:
@@ -71,9 +69,9 @@ def config_group() -> None:
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviate-cli config show\n"
-        "  weaviate-cli --env-file .env config show\n"
-        "  weaviate-cli --url https://demo.weaviate.cloud --api-key $KEY config show"
+        "  weaviatectl config show\n"
+        "  weaviatectl --env-file .env config show\n"
+        "  weaviatectl --url https://demo.weaviate.cloud --api-key $KEY config show"
     ),
 )
 def config_show(app: CommandContext) -> None:
