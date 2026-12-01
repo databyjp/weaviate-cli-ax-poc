@@ -95,7 +95,8 @@ For scripts, use `--json` for structured command results (`data`, `error`, `meta
 
 ## Reporting feedback
 
-If you are trying this out internally, the most useful feedback includes:
+Share feedback in internal Slack **`#proj-ax`**. The most useful reports include:
+- The CLI version (`weaviatectl --version`).
 - Which agent harness and model you used (e.g. Claude Code, Cursor, Codex, etc.).
 - What task or prompt you gave it.
 - Anywhere the agent got stuck, retried flags, hit unclear error messages, or needed extra nudging.

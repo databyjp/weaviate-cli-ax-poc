@@ -315,6 +315,9 @@ def get_user_cli(
     is_flag=True,
     help="Include the rotated plaintext API key in stdout.",
 )
+@yes_option(
+    "Confirm invalidating an existing API key (required with --rotate-api-key or --revoke-key)."
+)
 def update_user_cli(
     app: CommandContext,
     user_name: str,
@@ -326,10 +329,12 @@ def update_user_cli(
     revoke_key: bool,
     store: bool,
     include_key: bool,
+    yes: bool,
 ) -> None:
     """Set or clear expiry, rotate a key, activate a user, or deactivate a user. Choose one action.
 
-    Rotation requires --store or --include-key. If storage fails after rotation,
+    Rotation and --deactivate --revoke-key invalidate existing credentials and require --yes.
+    Rotation also requires --store or --include-key. If storage fails after rotation,
     recover the replacement key from stdout even on exit 1.
     """
     from weaviate_cli.managers.user_manager import UserManager
@@ -377,6 +382,23 @@ def update_user_cli(
             text_renderer=lambda: click.echo(msg),
         )
         return
+
+    if rotate_api_key:
+        app.require_confirmation(
+            yes=yes,
+            message=(
+                f"Rotating the API key for user '{user_name}' immediately invalidates "
+                "the previous key and requires --yes."
+            ),
+        )
+    elif revoke_key:
+        app.require_confirmation(
+            yes=yes,
+            message=(
+                f"Revoking the API key for user '{user_name}' permanently invalidates "
+                "it and requires --yes."
+            ),
+        )
 
     destination = (
         _reserve_user_destination(app, user_name, store, include_key)

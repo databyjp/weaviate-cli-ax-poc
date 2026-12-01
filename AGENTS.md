@@ -1,12 +1,12 @@
-# weaviate-cli AX PoC
+# weaviatectl (weaviate-cli AX PoC)
 
-This repo is a PoC fork of `weaviate/weaviate-cli` (originally a Weaviate QA tool) being reshaped into an agent-first CLI for Weaviate cluster lifecycle management, DDL, and operational administration.
+This repo is a PoC fork of `weaviate/weaviate-cli` (originally a Weaviate QA tool) being rebuilt as `weaviatectl`, an agent-first CLI for Weaviate cluster lifecycle management, DDL, and operational administration.
 
 See `TODO.md` for active PoC tasks, detailed command specs, and the chronological progress log. See `CLAUDE.md` for local dev/test commands (`make format`, `make lint`, `make test`).
 
 ## Surface boundaries
 
-- **CLI (`weaviate-cli` + `wcloud`)**: Cluster lifecycle (local Docker and Weaviate Cloud), DDL, and operational administration for shell, CI, and terminal coding agents (zero upfront prompt token cost).
+- **CLI (`weaviatectl` + `wcloud`)**: Cluster lifecycle (local Docker and Weaviate Cloud), DDL, and operational administration for shell, CI, and terminal coding agents (zero upfront prompt token cost).
 - **Native Weaviate MCP (`/v1/mcp`)**: Focused live schema/tenant read, hybrid search, and RBAC-scoped object upsert for coding agents and web/non-shell agents.
 - **SDKs**: Persistent user-facing applications, robust data ingestion/ETL pipelines, and code-managed schemas.
 - **Agent Skills (`weaviate/agent-skills`)**: Progressive-disclosure playbooks and the routing contract between CLI, MCP, and SDK (removing helper scripts that duplicate CLI or MCP).
@@ -14,8 +14,8 @@ See `TODO.md` for active PoC tasks, detailed command specs, and the chronologica
 ## Standing design rules for this fork
 
 - **Grammar and flags:** Use `noun-verb` commands (`<resource> <action>`) and `kebab-case` flags to align with `wcloud` and improve agent `--help` discovery. Do not keep `verb-noun` aliases.
-- **AX contracts:** Route all errors, warnings, and progress notices strictly to `stderr`; keep `stdout` strictly for command output. Provide global `--json` (auto-enabled when `!isatty()`) with a `data`/`error`/`metadata` envelope matching `wcloud`. Support `WEAVIATE_URL`, `WEAVIATE_API_KEY`, and `WEAVIATE_GRPC_URL` (precedence: CLI flags > env vars > `--config-file` > default config > `localhost`). Use semantic exit codes (`0` ok, `1` runtime/server, `2` usage/validation, `3` auth/RBAC, `4` not found/conflict, `5` connectivity/missing dependency) and require `--yes` on destructive/bulk operations.
-- **DDL scope:** Keep `collection` and `tenant` commands without QA fixtures (`collection create` uses declarative JSON via `--from-file`/`--from-json` backed by `weaviate-client` v4 `create_from_dict(...)`, plus lightweight `--property` flags; `tenant` commands require explicit names). Defer demo datasets (`demo load movies`) to post-PoC.
+- **AX contracts:** Route all errors, warnings, and progress notices strictly to `stderr`; keep `stdout` strictly for command output. Provide global `--json` (auto-enabled when `!isatty()`) with a `data`/`error`/`metadata` envelope matching `wcloud`. Support `WEAVIATE_URL`, `WEAVIATE_API_KEY`, and `WEAVIATE_GRPC_URL` (precedence: CLI flags > `--env-file` > env vars > `--config-file` > default config > `localhost`). Use semantic exit codes (`0` ok, `1` runtime/server, `2` usage/validation, `3` auth/RBAC, `4` not found/conflict, `5` connectivity/missing dependency) and require `--yes` on destructive/bulk/credential-invalidating operations.
+- **DDL scope:** Keep `collection` and `tenant` commands without QA fixtures (`collection create` uses declarative JSON-only `/v1/schema` via `--from-file`/`--from-json` backed by `weaviate-client` v4 `create_from_dict(...)`, plus `--template`, `--validate`, `--dry-run`, and `--if-not-exists`; schema evolution uses `collection add-property`, `add-vector`, `delete-vector`, `delete-property-index`, and `update`; `tenant` commands require explicit names). Defer demo datasets (`demo load movies`) to post-PoC.
 - **Cloud delegation (`wcloud`):** Resolve `wcloud` user-first (`WEAVIATE_WCLOUD_PATH` > `$PATH` > managed cache). Never silently auto-download or hang in non-TTY / `--json` mode: prompt only in a TTY, otherwise require explicit `--install-wcloud` or `cloud install-wcloud` (with SHA-256 verification) or fail fast with `WCLOUD_NOT_FOUND`. Pre-check `wcloud auth whoami` and capture `wcloud`'s one-time admin API key into CLI profile / `.env`.
 - **Local Docker lifecycle:** Keep `local` minimal and opinionated (`start`, `template`, `stop`, `status`, `logs`, `destroy`) wrapping Docker + Docker Compose v2 under a single dedicated project (`weaviate-cli-local`) so external containers are never touched. Easy mode (`local start [--vectorizer transformers|none]`) pulls `cr.weaviate.io/semitechnologies/weaviate:latest` + `/v1/mcp` enabled + `ENABLE_API_BASED_MODULES=true` + multi-arch `cr.weaviate.io/semitechnologies/transformers-inference:snowflake-snowflake-arctic-embed-m-v1.5-onnx` sidecar. Advanced mode (`local template` -> edit -> `local start --compose-file <path>`) pins a concrete Weaviate release version and includes commented-out RBAC/API-key settings.
 

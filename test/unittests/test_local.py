@@ -643,6 +643,53 @@ def test_local_status_warns_about_unmanaged_container_without_touching_it():
     assert any("sandpit-weaviate-1" in w for w in res["warnings"])
 
 
+def test_local_status_warns_and_start_fails_fast_when_ready_probe_hits_eperm():
+    def handle(cmd, stdin_text):
+        if cmd[:2] == ["docker", "ps"]:
+            return CommandResult(0, "c1\n", "")
+        if cmd[:2] == ["docker", "inspect"]:
+            return CommandResult(
+                0,
+                json.dumps(
+                    [
+                        _container_inspect_entry(
+                            name="weaviate-cli-local-weaviate-1",
+                            service="weaviate",
+                            image=WEAVIATE_LATEST_IMAGE,
+                            http_port=8080,
+                            grpc_port=50051,
+                            vectorizer="none",
+                        )
+                    ]
+                ),
+                "",
+            )
+        if cmd[:2] == ["docker", "start"]:
+            return CommandResult(0, "weaviate-cli-local-weaviate-1\n", "")
+
+    def deny_probe(_url: str) -> int | None:
+        raise PermissionError(1, "Operation not permitted")
+
+    status_mgr = make_local_manager(
+        DockerHandshake(handle, compose_version=None),
+        http_ready_checker=deny_probe,
+    )
+    status = status_mgr.status()
+    assert status["state"] == "running"
+    assert status["ready"] is False
+    assert any("Operation not permitted" in w for w in status["warnings"])
+
+    start_mgr = make_local_manager(
+        _local_socket(DockerHandshake(handle)),
+        http_ready_checker=deny_probe,
+    )
+    with pytest.raises(CLIError) as err:
+        start_mgr._wait_for_ready(start_mgr._docker, 8080)
+    assert err.value.code == "LOCAL_READY_PROBE_BLOCKED"
+    assert err.value.exit_code == ExitCode.CONNECTIVITY
+    assert err.value.hint and "sandbox" in err.value.hint
+
+
 def test_local_stop_logs_and_destroy_only_target_managed_project():
     removed_calls: list[list[str]] = []
 

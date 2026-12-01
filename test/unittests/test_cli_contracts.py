@@ -301,6 +301,8 @@ def test_every_command_supports_short_help_and_json_flag():
         ["tenant", "delete", "tenant-a", "--collection", "Articles"],
         ["role", "delete", "viewer"],
         ["user", "delete", "temp-user"],
+        ["user", "update", "temp-user", "--deactivate", "--revoke-key"],
+        ["user", "update", "temp-user", "--rotate-api-key", "--include-key"],
         ["backup", "restore", "bk-1", "--backend", "s3"],
         ["replication", "delete", "--all"],
         ["shard", "update", "--all", "--status", "READONLY"],

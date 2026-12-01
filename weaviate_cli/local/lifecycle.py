@@ -8,7 +8,11 @@ from typing import Any
 
 import httpx
 
-from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.errors import (
+    CLIError,
+    ExitCode,
+    is_permission_denied_socket_error,
+)
 from weaviate_cli.managers.status_manager import McpProbeFn, probe_mcp_endpoint
 from weaviate_cli.subprocess_runner import CommandRunner
 
@@ -56,7 +60,9 @@ def _default_http_ready_checker(url: str) -> int | None:
     try:
         response = httpx.get(url, timeout=2.0)
         return response.status_code
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        if is_permission_denied_socket_error(exc):
+            raise PermissionError(str(exc)) from exc
         return None
 
 
@@ -155,7 +161,23 @@ class LocalManager:
         ready_url = f"http://127.0.0.1:{http_port}/v1/.well-known/ready"
         deadline = self._monotonic() + self.ready_timeout
         while True:
-            status_code = self._http_ready_checker(ready_url)
+            try:
+                status_code = self._http_ready_checker(ready_url)
+            except PermissionError as exc:
+                raise CLIError(
+                    code="LOCAL_READY_PROBE_BLOCKED",
+                    message=(
+                        f"Local Weaviate containers started, but probing {ready_url} "
+                        "failed with Operation not permitted."
+                    ),
+                    exit_code=ExitCode.CONNECTIVITY,
+                    hint=(
+                        "The OS denied opening a local network connection. Check "
+                        "firewall settings, or if running inside a restricted shell "
+                        "or agent sandbox, allow localhost network access or verify "
+                        "readiness outside the sandbox."
+                    ),
+                ) from exc
             if status_code == 200:
                 return
 
@@ -241,7 +263,15 @@ class LocalManager:
         ready = False
         mcp_info: dict[str, Any] | None = None
         if state == "running" and url is not None:
-            ready = self._http_ready_checker(f"{url}/v1/.well-known/ready") == 200
+            try:
+                ready = self._http_ready_checker(f"{url}/v1/.well-known/ready") == 200
+            except PermissionError:
+                ready = False
+                warnings.append(
+                    f"Could not probe {url}/v1/.well-known/ready (Operation not permitted). "
+                    "The container is running, but this process was not allowed to open a "
+                    "local network connection; check firewall or sandbox network permissions."
+                )
             if ready:
                 mcp_info = self._mcp_probe(url, None)
 
