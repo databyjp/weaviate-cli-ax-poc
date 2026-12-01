@@ -73,11 +73,6 @@ def _container_inspect_entry(
     }
 
 
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
-
-
 @pytest.fixture(autouse=True)
 def isolate_docker_context(monkeypatch):
     monkeypatch.delenv("DOCKER_CONTEXT", raising=False)

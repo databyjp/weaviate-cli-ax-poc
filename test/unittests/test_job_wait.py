@@ -24,18 +24,20 @@ from weaviate_cli.managers import job_wait
         ("export", "create", "--exclude Books,ns1:Articles"),
     ],
 )
-def test_invalid_job_options_do_not_connect(group, action, option):
+def test_invalid_job_options_do_not_connect(cli_runner, group, action, option):
     with patch("weaviate_cli.main.ConfigManager") as factory:
-        result = CliRunner().invoke(
+        result = cli_runner.invoke(
             main, ["--json", group, action, "job", *option.split()]
         )
+    assert result.stderr == ""
+    assert json.loads(result.stdout)["error"]
     assert result.exit_code == 2
     factory.return_value.get_client.assert_not_called()
     factory.return_value.get_async_client.assert_not_called()
 
 
 @pytest.mark.parametrize("restore", [False, True])
-def test_wait_for_existing_backup_at_selected_location(restore):
+def test_wait_for_existing_backup_at_selected_location(cli_runner, restore):
     client = MagicMock(connect=AsyncMock(), close=AsyncMock())
     lookup = AsyncMock(
         side_effect=[
@@ -64,9 +66,10 @@ def test_wait_for_existing_backup_at_selected_location(restore):
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         factory.return_value.get_async_client.return_value = client
-        result = CliRunner().invoke(main, args)
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.output)["data"]["status"] == "SUCCESS"
+        result = cli_runner.invoke(main, args)
+    assert result.stderr == ""
+    assert result.exit_code == 0, result.stdout
+    assert json.loads(result.stdout)["data"]["status"] == "SUCCESS"
     assert lookup.await_count == 2
     for call in lookup.await_args_list:
         assert call.kwargs["backup_id"] == "job"

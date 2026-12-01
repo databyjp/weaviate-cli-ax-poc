@@ -6,14 +6,8 @@ import json
 from unittest.mock import patch
 
 import pytest
-from click.testing import CliRunner
 
 from weaviate_cli.main import main
-
-
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])

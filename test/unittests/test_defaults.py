@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from click.testing import CliRunner
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
 from weaviate_cli.main import main
@@ -22,9 +21,10 @@ from weaviate_cli.main import main
         ("shard update", "MISSING_TARGET"),
     ],
 )
-def test_missing_required_input_never_connects(command, code):
+def test_missing_required_input_never_connects(cli_runner, command, code):
     with patch("weaviate_cli.main.ConfigManager") as config:
-        result = CliRunner().invoke(main, command)
+        result = cli_runner.invoke(main, command)
+    assert result.stderr == ""
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["code"] == code
     config.return_value.get_client.assert_not_called()
@@ -134,9 +134,10 @@ def test_shard_list_defaults_to_all_collections(cli_stdout):
         ('--shards "" --yes', "INVALID_INPUT"),
     ],
 )
-def test_shard_update_refuses_unconfirmed_or_empty_selection(options, code):
+def test_shard_update_refuses_unconfirmed_or_empty_selection(cli_runner, options, code):
     with patch("weaviate_cli.main.ConfigManager") as config:
-        result = CliRunner().invoke(main, f"shard update --collection Books {options}")
+        result = cli_runner.invoke(main, f"shard update --collection Books {options}")
+    assert result.stderr == ""
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["code"] == code
     config.return_value.get_client.assert_not_called()

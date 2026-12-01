@@ -19,6 +19,11 @@ ignore = ["E501"]  # Ruff formats code; CLI help and error messages can be longe
 [tool.ruff.lint.mccabe]
 max-complexity = 15
 
+[tool.pytest.ini_options]
+filterwarnings = [
+    "ignore:The httpx module is deprecated:authlib.deprecate.AuthlibDeprecationWarning",
+]
+
 [tool.pyright]
 include = ["weaviate_cli", "test"]
 pythonVersion = "3.11"

@@ -46,6 +46,7 @@ def test_description_only_inputs_share_patch_but_not_live_defaults(live_config):
     )
 
 
+@pytest.mark.filterwarnings("ignore:Dep030:DeprecationWarning")
 def test_explicit_fields_have_equivalent_sdk_models(live_config):
     manager, config = live_config
     manager.update_collection("Books", async_enabled=True, auto_tenant_creation=True)

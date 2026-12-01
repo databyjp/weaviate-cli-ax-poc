@@ -21,11 +21,6 @@ from weaviate.users.users import OwnUser
 from weaviate_cli.main import main
 
 
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
-
-
 def _mock_config_with_client(client: MagicMock) -> MagicMock:
     cfg = MagicMock()
     cfg.target_description = "https://demo.weaviate.cloud"

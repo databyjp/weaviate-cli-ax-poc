@@ -1,22 +1,8 @@
 import pytest
-import weaviate
 import weaviate.classes.config as wvc
 
 from test.temporary_collections import temporary_name
 from weaviate_cli.errors import CLIError
-from weaviate_cli.managers.collection_manager import CollectionManager
-from weaviate_cli.managers.config_manager import ConfigManager
-
-
-@pytest.fixture
-def client() -> weaviate.WeaviateClient:
-    config = ConfigManager()
-    return config.get_client()
-
-
-@pytest.fixture
-def collection_manager(client: weaviate.WeaviateClient) -> CollectionManager:
-    return CollectionManager(client)
 
 
 def test_collection_lifecycle(collection_manager, create_temp_collection):
@@ -73,7 +59,7 @@ def test_shard_operations(collection_manager, create_temp_collection):
 
 
 def test_error_handling(collection_manager, create_temp_collection):
-    schema = {"vectorizer": "text2vec-transformers", "replicationConfig": {"factor": 1}}
+    schema = {"vectorizer": "none", "replicationConfig": {"factor": 1}}
     name = create_temp_collection("Duplicate", schema)
     with pytest.raises(CLIError) as duplicate:
         collection_manager.create_collection({**schema, "class": name})

@@ -44,11 +44,6 @@ def _make_zip_bytes(binary_name: str, payload: bytes) -> bytes:
     return buf.getvalue()
 
 
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
-
-
 def test_resolve_wcloud_precedence_env_over_path_over_cache(tmp_path):
     env_bin = tmp_path / "env-wcloud"
     env_bin.write_text("#!/bin/sh\n", encoding="utf-8")

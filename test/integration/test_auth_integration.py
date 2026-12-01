@@ -1,21 +1,10 @@
+import uuid
+
 import pytest
 import weaviate
 from weaviate.users.users import UserDB
 
-from weaviate_cli.managers.collection_manager import CollectionManager
-from weaviate_cli.managers.config_manager import ConfigManager
 from weaviate_cli.managers.user_manager import UserManager
-
-
-@pytest.fixture
-def client() -> weaviate.WeaviateClient:
-    config = ConfigManager()
-    return config.get_client()
-
-
-@pytest.fixture
-def collection_manager(client: weaviate.WeaviateClient) -> CollectionManager:
-    return CollectionManager(client)
 
 
 @pytest.fixture
@@ -24,10 +13,12 @@ def user_manager(client: weaviate.WeaviateClient) -> UserManager:
 
 
 def test_user_lifecycle(user_manager: UserManager):
-    user_name = "test_user"
+    user_name = f"tmp_weaviate_cli_user_{uuid.uuid4().hex}"
+    created = False
     try:
         # Create user
         api_key = user_manager.create_user(user_name=user_name)
+        created = True
         assert user_name in [user.user_id for user in user_manager.get_all_users()]
         assert api_key is not None
 
@@ -49,6 +40,8 @@ def test_user_lifecycle(user_manager: UserManager):
         assert user.active
 
     finally:
-        # Delete user
-        user_manager.delete_user(user_name=user_name)
-        assert user_name not in [user.user_id for user in user_manager.get_all_users()]
+        if created:
+            user_manager.delete_user(user_name=user_name)
+            assert user_name not in [
+                user.user_id for user in user_manager.get_all_users()
+            ]

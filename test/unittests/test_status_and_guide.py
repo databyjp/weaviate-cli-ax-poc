@@ -19,11 +19,6 @@ from weaviate_cli.main import main
 from weaviate_cli.managers.status_manager import StatusManager, probe_mcp_endpoint
 
 
-@pytest.fixture
-def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
-
-
 def _mock_client(
     *,
     live: bool = True,

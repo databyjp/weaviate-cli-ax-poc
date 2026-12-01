@@ -3,16 +3,10 @@ from unittest.mock import MagicMock, patch
 
 import click
 import pytest
-from click.testing import CliRunner
 from weaviate.exceptions import WeaviateConnectionError
 
 from weaviate_cli.main import main
 from weaviate_cli.runtime import AXGroup
-
-
-@pytest.fixture
-def cli_runner():
-    return CliRunner(mix_stderr=False)
 
 
 @pytest.mark.parametrize(

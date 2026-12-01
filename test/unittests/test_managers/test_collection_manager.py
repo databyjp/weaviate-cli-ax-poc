@@ -295,6 +295,9 @@ def test_mutation_rejects_missing_collection(mock_client, operation, args):
     mock_client.collections.delete.assert_not_called()
 
 
+@pytest.mark.filterwarnings(
+    "ignore:Dep029:DeprecationWarning", "ignore:Dep030:DeprecationWarning"
+)
 def test_update_collection_with_ttl_and_warnings(mock_client):
     mock_collections = MagicMock()
     mock_client.collections = mock_collections

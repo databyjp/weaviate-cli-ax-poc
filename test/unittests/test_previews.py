@@ -42,16 +42,17 @@ from weaviate_cli.main import main
         ),
     ],
 )
-def test_validate_never_loads_target(command):
+def test_validate_never_loads_target(cli_runner, command):
     with patch(
         "weaviate_cli.main.ConfigManager", side_effect=AssertionError("offline")
     ) as config:
-        result = CliRunner().invoke(main, [*command, "--validate"])
-        text = CliRunner().invoke(main, [*command, "--validate", "--no-json"])
-    assert result.exit_code == text.exit_code == 0, result.output
-    data = json.loads(result.output)["data"]
+        result = cli_runner.invoke(main, [*command, "--validate"])
+        text = cli_runner.invoke(main, [*command, "--validate", "--no-json"])
+    assert result.exit_code == text.exit_code == 0, result.stdout
+    assert result.stderr == text.stderr == ""
+    data = json.loads(result.stdout)["data"]
     assert data["valid"] and not data["cluster_checked"]
-    assert text.output.strip() == data["message"] == "Input valid; cluster not checked"
+    assert text.stdout.strip() == data["message"] == "Input valid; cluster not checked"
     config.assert_not_called()
 
 
@@ -82,14 +83,15 @@ def test_validate_never_loads_target(command):
         ["role", "create", "reader", "-p", "read_mcp", "-p", "invalid", "--validate"],
     ],
 )
-def test_mode_and_input_errors_precede_target_resolution(command):
+def test_mode_and_input_errors_precede_target_resolution(cli_runner, command):
     with patch(
         "weaviate_cli.main.ConfigManager",
         side_effect=AssertionError("unexpected config load"),
     ) as config:
-        result = CliRunner().invoke(main, command)
-    assert result.exit_code == 2, result.output
-    assert json.loads(result.output)["error"]
+        result = cli_runner.invoke(main, command)
+    assert result.stderr == ""
+    assert result.exit_code == 2, result.stdout
+    assert json.loads(result.stdout)["error"]
     config.assert_not_called()
 
 
@@ -128,9 +130,10 @@ def reads():
 
 
 def preview(*command, exit_code=0):
-    result = CliRunner().invoke(main, [*command, "--dry-run"])
-    assert result.exit_code == exit_code, result.output
-    envelope = json.loads(result.output)
+    result = CliRunner(mix_stderr=False).invoke(main, [*command, "--dry-run"])
+    assert result.stderr == ""
+    assert result.exit_code == exit_code, result.stdout
+    envelope = json.loads(result.stdout)
     if exit_code:
         return envelope["error"]
     data = envelope["data"]
@@ -268,7 +271,9 @@ def test_property_preview_uses_shared_reference_namespace(
 
 @pytest.mark.parametrize("mode", ["--validate", "--dry-run"])
 @pytest.mark.parametrize("encoder", [{"type": "bogus"}, {"distribution": "bogus"}])
-def test_vector_preview_rejects_invalid_sdk_definition_before_connecting(mode, encoder):
+def test_vector_preview_rejects_invalid_sdk_definition_before_connecting(
+    cli_runner, mode, encoder
+):
     definitions = {
         "body": {"vectorizer": {"none": {}}},
         "title": {
@@ -280,7 +285,7 @@ def test_vector_preview_rejects_invalid_sdk_definition_before_connecting(mode, e
         "weaviate_cli.main.ConfigManager",
         side_effect=AssertionError("unexpected target"),
     ) as config:
-        result = CliRunner().invoke(
+        result = cli_runner.invoke(
             main,
             [
                 "collection",
@@ -291,8 +296,9 @@ def test_vector_preview_rejects_invalid_sdk_definition_before_connecting(mode, e
                 mode,
             ],
         )
-    assert result.exit_code == 2, result.output
-    error = json.loads(result.output)["error"]
+    assert result.stderr == ""
+    assert result.exit_code == 2, result.stdout
+    error = json.loads(result.stdout)["error"]
     assert error["code"] == "INVALID_VECTOR_SPEC"
     assert "title" in error["message"] and "bogus" in error["message"]
     config.assert_not_called()
