@@ -628,9 +628,12 @@ def test_cloud_save_failure_retains_cluster_result(
     fake_bin = tmp_path / "wcloud"
     fake_bin.touch(mode=0o700)
 
+    key_requests = []
+
     def runner(args):
         if list(args[1:3]) == ["auth", "whoami"]:
             return CommandResult(0, '{"data":{}}', "")
+        key_requests.append(list(args[1:3]))
         assert list(args[1:3]) == ["cluster", command[0]]
         for path, race in destinations:
             if race:
@@ -657,6 +660,7 @@ def test_cloud_save_failure_retains_cluster_result(
                 str(config_file),
             ],
         )
+    assert key_requests == [["cluster", command[0]]]
     assert result.exit_code == 1
     assert "do not retry provisioning" in result.stderr
     assert "one-time-key" not in result.stderr

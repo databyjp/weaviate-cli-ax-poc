@@ -625,7 +625,7 @@ def test_prepare_update_rejects_fields_incompatible_with_live_index(
         config.vector_index_type = index_type
 
     with pytest.raises(CLIError) as exc:
-        CollectionManager(mock_client).prepare_update_from_spec("Articles", spec)
+        CollectionManager(mock_client).prepare_update("Articles", spec)
     assert exc.value.code == "INVALID_UPDATE_SPEC"
     assert exc.value.exit_code == ExitCode.USAGE
 

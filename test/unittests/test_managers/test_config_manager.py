@@ -29,7 +29,10 @@ def test_explicit_blank_option_never_selects_fallback(tmp_path, option):
         ("grpcs://other.test:7443", "fresh", "fresh"),
     ],
 )
-def test_credentials_bound_to_resolved_grpc_peer(tmp_path, layer, peer, key, expected):
+@pytest.mark.parametrize("async_client", [False, True])
+def test_credentials_bound_to_resolved_grpc_peer(
+    tmp_path, layer, peer, key, expected, async_client
+):
     profile = tmp_path / "profile.json"
     profile.write_text(
         json.dumps(
@@ -47,8 +50,9 @@ def test_credentials_bound_to_resolved_grpc_peer(tmp_path, layer, peer, key, exp
         )
     else:
         config = ConfigManager(str(profile), grpc_url=peer, api_key=key, env={})
-    with patch("weaviate.connect_to_custom") as connect:
-        config.get_client()
+    connector = "use_async_with_custom" if async_client else "connect_to_custom"
+    with patch.object(weaviate, connector) as connect:
+        (config.get_async_client if async_client else config.get_client)()
     args = connect.call_args.kwargs
     assert getattr(args["auth_credentials"], "api_key", None) == expected
     assert args["headers"] == ({"X-Key": "private"} if expected == "saved" else None)
@@ -495,8 +499,9 @@ def test_rest_override_inherits_grpc_only_for_same_target(
         ("https://b.test", "new-key", "new-key", False),
     ],
 )
+@pytest.mark.parametrize("async_client", [False, True])
 def test_sdk_credentials_bound_to_profile_origin(
-    tmp_path, url, key, expected_key, keep_headers
+    tmp_path, url, key, expected_key, keep_headers, async_client
 ):
     profile = tmp_path / "profile.json"
     headers = {"X-Provider-Key": "profile-header"}
@@ -513,8 +518,9 @@ def test_sdk_credentials_bound_to_profile_origin(
     config = ConfigManager(
         config_file=str(profile), user="operator", url=url, api_key=key, env={}
     )
-    with patch("weaviate.connect_to_custom") as connect:
-        config.get_client()
+    connector = "use_async_with_custom" if async_client else "connect_to_custom"
+    with patch.object(weaviate, connector) as connect:
+        (config.get_async_client if async_client else config.get_client)()
     kwargs = connect.call_args.kwargs
     assert getattr(kwargs["auth_credentials"], "api_key", None) == expected_key
     assert kwargs["headers"] == (headers if keep_headers else None)

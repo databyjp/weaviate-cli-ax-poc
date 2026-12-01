@@ -3,136 +3,18 @@
 from __future__ import annotations
 
 import json
-import shlex
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import click
 
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.config_manager import ConfigManager
+from weaviate_cli.managers.mcp_config import McpClientFormat, build_mcp_config
 from weaviate_cli.managers.status_manager import McpProbeFn, probe_mcp_endpoint
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
 )
-
-McpClientFormat = Literal[
-    "generic", "claude-code", "claude-desktop", "cursor", "vscode"
-]
-
-_CONFIG_FILE_HINTS: dict[McpClientFormat, str] = {
-    "generic": "mcp.json",
-    "claude-code": ".mcp.json",
-    "claude-desktop": "claude_desktop_config.json",
-    "cursor": ".cursor/mcp.json",
-    "vscode": ".vscode/mcp.json",
-}
-
-
-def build_mcp_config(
-    *,
-    rest_base_url: str,
-    api_key: str | None = None,
-    client: McpClientFormat = "generic",
-    server_name: str = "weaviate",
-    include_key: bool = False,
-) -> dict[str, Any]:
-    """Build a ready-to-use Streamable HTTP MCP client config snippet for /v1/mcp."""
-    cleaned_name = server_name.strip()
-    if not cleaned_name:
-        raise CLIError(
-            code="INVALID_SERVER_NAME",
-            message="--server-name must be a non-empty string.",
-            exit_code=ExitCode.USAGE,
-        )
-
-    endpoint = f"{rest_base_url.rstrip('/')}/v1/mcp"
-
-    auth_header_value: str | None = None
-    auth_mode: str = "none"
-    if api_key:
-        if include_key:
-            auth_header_value = f"Bearer {api_key}"
-            auth_mode = "inline_key"
-        elif client == "vscode":
-            auth_header_value = "Bearer ${env:WEAVIATE_API_KEY}"
-            auth_mode = "env_placeholder"
-        else:
-            auth_header_value = "Bearer ${WEAVIATE_API_KEY}"
-            auth_mode = "env_placeholder"
-
-    transport = "streamable-http"
-    prerequisites: list[str] = []
-    if client == "claude-desktop":
-        args = ["--transport", "streamablehttp"]
-        if auth_header_value is not None:
-            args.extend(["-H", "Authorization", auth_header_value])
-        args.append(endpoint)
-        server_entry: dict[str, Any] = {"command": "mcp-proxy", "args": args}
-        transport = "stdio-proxy"
-        prerequisites.append(
-            "Install 'mcp-proxy' (not bundled with weaviate-cli): "
-            "e.g. 'uv tool install mcp-proxy', 'pipx install mcp-proxy', or 'pip install mcp-proxy'."
-        )
-        prerequisites.append(
-            "Claude Desktop runs with a minimal GUI PATH: run 'which mcp-proxy' (macOS/Linux) "
-            "or 'where mcp-proxy' (Windows) and replace '\"command\": \"mcp-proxy\"' with the "
-            "absolute executable path if Claude Desktop cannot find it."
-        )
-        if auth_mode == "env_placeholder":
-            prerequisites.append(
-                "Claude Desktop does not inherit shell env vars or expand '${WEAVIATE_API_KEY}' "
-                "in args: replace the placeholder with your API key or re-run with '--include-key' "
-                "when writing to your local claude_desktop_config.json."
-            )
-    elif client == "cursor":
-        server_entry = {"type": "streamable-http", "url": endpoint}
-        if auth_header_value is not None:
-            server_entry["headers"] = {"Authorization": auth_header_value}
-    else:
-        server_entry = {"type": "http", "url": endpoint}
-        if auth_header_value is not None:
-            server_entry["headers"] = {"Authorization": auth_header_value}
-
-    if client == "vscode":
-        config_snippet: dict[str, Any] = {"servers": {cleaned_name: server_entry}}
-    else:
-        config_snippet = {"mcpServers": {cleaned_name: server_entry}}
-
-    cli_command: str | None = None
-    if client == "claude-code":
-        parts = [
-            "claude",
-            "mcp",
-            "add",
-            "--transport",
-            "http",
-            shlex.quote(cleaned_name),
-            shlex.quote(endpoint),
-        ]
-        if auth_header_value is not None:
-            if include_key:
-                parts.extend(
-                    ["--header", shlex.quote(f"Authorization: {auth_header_value}")]
-                )
-            else:
-                # Double-quoted so the user's shell expands ${WEAVIATE_API_KEY}.
-                parts.extend(
-                    ["--header", '"Authorization: Bearer ${WEAVIATE_API_KEY}"']
-                )
-        cli_command = " ".join(parts)
-
-    return {
-        "client": client,
-        "server_name": cleaned_name,
-        "endpoint": endpoint,
-        "transport": transport,
-        "config_file_hint": _CONFIG_FILE_HINTS[client],
-        "auth_mode": auth_mode,
-        "config": config_snippet,
-        "cli_command": cli_command,
-        "prerequisites": prerequisites,
-    }
 
 
 def _render_mcp_config_text(data: dict[str, Any]) -> None:

@@ -29,7 +29,9 @@ make test           # Run unit tests
 
 - **`weaviate_cli/runtime.py`**: `ConfiguredCommand` resolves output mode and command label, prepares the SDK and target when required, and passes a `CommandContext` to each leaf callback. `AXGroup` uses `ConfiguredCommand` for its leaves.
 - **`weaviate_cli/errors.py`**: `ExitCode` (`0` ok, `1` runtime, `2` usage/validation, `3` auth/RBAC, `4` not-found/conflict, `5` connectivity/dependency), `CLIError`, and `classify_exception()`
-- **`weaviate_cli/managers/config_manager.py`**: `ConfigManager` (created on operational command invocation, stored in `ctx.obj["config"]`), handling precedence: CLI flags (`--url`, `--api-key`, `--grpc-url`) > `--env-file` > `WEAVIATE_*` env vars > `--config-file` > `~/.config/weaviate/config.json` > `localhost:8080`
+- **`weaviate_cli/config/`**: `ConfigManager` (created on operational command invocation, stored in `ctx.obj["config"]`), handling precedence: CLI flags (`--url`, `--api-key`, `--grpc-url`) > `--env-file` > `WEAVIATE_*` env vars > `--config-file` > `~/.config/weaviate/config.json` > `localhost:8080`
+- **`weaviate_cli/local/`**: `LocalManager` pins a `DockerClient` to one local daemon before verifying ownership and mutating the Compose project.
+- **`weaviate_cli/cloud/`**: `CloudManager` delegates binary installation and invocation to `WcloudInstaller` and `WcloudClient`. Cloud and user operations share one-time key file delivery in `weaviate_cli/credentials.py`.
 - **`weaviate_cli/commands/`**: `local`, `cloud`, `config`, `mcp`, `status`, `guide`, `collection`, `tenant`, `alias`, `node`, `shard`, `replication`, `backup`, `export`, `role`, `user`, `group`
 - **`weaviate_cli/defaults.py`**: Dataclass defaults for admin/DDL commands (no QA fixture defaults)
 - **`weaviate_cli/utils.py`**: `get_client_from_context()`, `parse_permission()`, and shared helpers

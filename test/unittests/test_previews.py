@@ -19,6 +19,15 @@ from cli import main
         ["collection", "update", "Books", "--from-json", '{"description":"new"}'],
         [
             "collection",
+            "update",
+            "Books",
+            "--vector-index",
+            "hnsw",
+            "--vector-name",
+            "unknown",
+        ],
+        [
+            "collection",
             "add-property",
             "Books",
             "--name",
@@ -66,7 +75,6 @@ def test_validate_never_loads_target(command):
         ],
         ["collection", "update", "Books", "--vector-name", "x", "--dry-run"],
         ["collection", "update", "Books", "--rq-bits", "3", "--dry-run"],
-        ["collection", "update", "Books", "--description", "new", "--validate"],
         ["collection", "add-vector", "Books", "title", "--rq-bits", "3", "--dry-run"],
         ["collection", "add-property", "Books", "--from-json", "{}", "--validate"],
         ["role", "create", "reader", "-p", "read_mcp", "-p", "invalid", "--validate"],
@@ -217,18 +225,12 @@ def test_forbidden_create_preview_does_not_fall_through_to_create(reads):
     reads.client.collections.exists.side_effect = InsufficientPermissionsError(
         httpx.Response(403, json={"error": [{"message": "forbidden"}]})
     )
-    assert (
-        preview(
-            "collection",
-            "create",
-            "Books",
-            "--from-json",
-            "{}",
-            "--if-not-exists",
-            exit_code=3,
-        )["code"]
-        == "FORBIDDEN"
+    data = preview(
+        "collection", "create", "Books", "--from-json", "{}", "--if-not-exists"
     )
+    assert data["action"] == "create"
+    assert data["already_exists"] is None
+    reads.client.collections.exists.assert_called_once_with("Books")
 
 
 @pytest.mark.parametrize(

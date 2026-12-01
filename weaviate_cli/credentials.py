@@ -6,16 +6,17 @@ import json
 import os
 import re
 import stat
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
+from weaviate_cli.config.dotenv import ENV_ENTRY
 from weaviate_cli.errors import CLIError, ExitCode
 
 Kind = Literal["env", "config", "user"]
-_ENV_ENTRY = re.compile(r"^\s*(export\s+)?(\w+)\s*=(.*)$")
 
 
 def require_key_destination(selected: bool, options: str) -> None:
@@ -62,7 +63,7 @@ class KeyDestination:
             for line in (self._original or b"").decode().splitlines():
                 if not line.strip() or line.lstrip().startswith("#"):
                     continue
-                entry = _ENV_ENTRY.fullmatch(line)
+                entry = ENV_ENTRY.fullmatch(line)
                 if not entry:
                     raise ValueError("expected dotenv KEY=VALUE entries")
                 if entry[2] == "WEAVIATE_API_KEY" and not re.fullmatch(
@@ -112,7 +113,7 @@ class KeyDestination:
             lines = []
             seen = set()
             for line in (self._original or b"").decode().splitlines():
-                entry = _ENV_ENTRY.match(line)
+                entry = ENV_ENTRY.match(line)
                 if entry and entry[2] in updates:
                     name = entry[2]
                     if name not in seen:
@@ -223,3 +224,47 @@ def reserve_key_file(
             (work / "probe").unlink(missing_ok=True)
             (work / "pending").unlink(missing_ok=True)
             work.rmdir()
+
+
+def is_git_ignored(path: Path) -> bool | None:
+    """Return True if git ignores `path`, False if inside a git repo and unignored, None otherwise."""
+    resolved = path.resolve()
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(resolved.parent), "check-ignore", "-q", str(resolved)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        return None
+    if completed.returncode == 0:
+        return True
+    if completed.returncode == 1:
+        return False
+    return None
+
+
+@dataclass(frozen=True, repr=False)
+class KeyDelivery:
+    saved: tuple[KeyDestination, ...]
+    failed: tuple[KeyDestination, ...]
+
+
+def deliver_one_time_key(
+    key: str,
+    destinations: list[KeyDestination],
+    *,
+    url: str | None = None,
+    grpc_url: str | None = None,
+) -> KeyDelivery:
+    """Attempt each reserved destination once. Never include writer errors or key material in diagnostics."""
+    saved, failed = [], []
+    for destination in destinations:
+        try:
+            destination.save(key, url=url, grpc_url=grpc_url)
+        except Exception:
+            failed.append(destination)
+        else:
+            saved.append(destination)
+    return KeyDelivery(tuple(saved), tuple(failed))

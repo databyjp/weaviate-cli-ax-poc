@@ -31,7 +31,7 @@ The two field names are deliberately wrong: the collection name goes in `class`,
 | Command | `--validate` | `--dry-run` |
 |---|---|---|
 | `collection create` | Collection schema | Create, skip an existing name, or report a conflict |
-| `collection update` | JSON patch | Effective settings for a JSON patch or flag-based update |
+| `collection update` | Flags or JSON patch; does not check live vector names or index types | Effective settings for a JSON patch or flag-based update |
 | `collection delete` | | Named collection to delete; no object scan |
 | `collection add-property`, `collection add-vector` | JSON or flag-based definition | Names to add or skip, or a conflict |
 | `alias update` | | Current and proposed collection |

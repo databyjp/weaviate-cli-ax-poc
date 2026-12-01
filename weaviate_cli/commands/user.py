@@ -10,6 +10,7 @@ import click
 from weaviate_cli.completion.complete import role_name_complete
 from weaviate_cli.credentials import (
     KeyDestination,
+    deliver_one_time_key,
     require_key_destination,
     reserve_key_file,
 )
@@ -69,28 +70,20 @@ def _deliver_user_key(
         "message": message,
     }
     if destination:
-        try:
-            destination.save(key)
-        except Exception:
-            # Never lose an issued key because a local writer failed unexpectedly.
+        delivery = deliver_one_time_key(key, [destination])
+        if destination.retained_original:
+            app.warn(f"Previous config retained at '{destination.retained_original}'.")
+        if delivery.failed:
             data.update(api_key=key, credential_save_failures=[str(destination.path)])
             error = CLIError(
                 "CREDENTIAL_SAVE_FAILED",
                 f"{message} Could not save to '{destination.path}'. Save the key from stdout; do not repeat the operation.",
             )
-            if destination.retained_original:
-                app.warn(
-                    f"Previous config retained at '{destination.retained_original}'.",
-                )
             if app.json_output:
                 click.echo(error.message, err=True)
             else:
                 click.echo(f"{message}\n{key}")
             app.fail(error, data=data)
-        if destination.retained_original:
-            app.warn(
-                f"Previous config retained at '{destination.retained_original}'.",
-            )
         data["stored_at"] = str(destination.path)
         message += f" Saved to: {destination.path}"
     if include_key:

@@ -23,22 +23,22 @@ def _sdk_ttl_update(
     )
 
 
-def ttl_from_flags(
+def ttl_patch_from_flags(
     mode: str,
     *,
     seconds: int | None,
     property_name: str | None,
     filter_expired: bool | None,
-) -> ObjectTTLConfigUpdate | None:
+) -> dict[str, Any] | None:
     """Without a duration, leave TTL unchanged unless the mode is 'disable'."""
     if mode not in ("property", "disable") and property_name is not None:
         raise CLIError(
             code="INVALID_TTL_CONFIG",
-            message="object_ttl_property_name is only valid when object_ttl_type is 'property'.",
+            message="--object-ttl-property-name is only valid when --object-ttl-type is 'property'.",
             exit_code=ExitCode.USAGE,
         )
     if mode == "disable":
-        return _sdk_ttl_update(None)
+        return {"enabled": False}
     if seconds is None:
         return None
 
@@ -46,7 +46,7 @@ def ttl_from_flags(
         if not property_name:
             raise CLIError(
                 code="INVALID_TTL_CONFIG",
-                message="object_ttl_property_name is required when object_ttl_type is 'property'.",
+                message="--object-ttl-property-name is required when --object-ttl-type is 'property'.",
                 exit_code=ExitCode.USAGE,
             )
         delete_on = property_name
@@ -56,14 +56,21 @@ def ttl_from_flags(
         delete_on = "_lastUpdateTimeUnix"
     else:
         return None
-    return _sdk_ttl_update(delete_on, seconds=seconds, filter_expired=filter_expired)
+    patch: dict[str, Any] = {
+        "enabled": True,
+        "deleteOn": delete_on,
+        "defaultTtl": seconds,
+    }
+    if filter_expired is not None:
+        patch["filterExpiredObjects"] = filter_expired
+    return patch
 
 
 def ttl_from_patch(patch: dict[str, Any]) -> ObjectTTLConfigUpdate:
     """Preserve the patch's deleteOn verbatim: even 'create' can be a date property name."""
     if patch.get("enabled") is False:
         return _sdk_ttl_update(None)
-    delete_on = patch.get("deleteOn", patch.get("delete_on"))
+    delete_on = patch.get("deleteOn")
     if not isinstance(delete_on, str) or not delete_on:
         raise CLIError(
             code="INVALID_TTL_CONFIG",
@@ -72,8 +79,6 @@ def ttl_from_patch(patch: dict[str, Any]) -> ObjectTTLConfigUpdate:
         )
     return _sdk_ttl_update(
         delete_on,
-        seconds=patch.get("defaultTtl", patch.get("default_ttl")),
-        filter_expired=patch.get(
-            "filterExpiredObjects", patch.get("filter_expired_objects")
-        ),
+        seconds=patch.get("defaultTtl"),
+        filter_expired=patch.get("filterExpiredObjects"),
     )

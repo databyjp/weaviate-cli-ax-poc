@@ -7,7 +7,7 @@ from typing import Any, Literal, cast
 import click
 
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.managers.local_manager import (
+from weaviate_cli.local import (
     WEAVIATE_PINNED_VERSION,
     LocalManager,
     render_template_compose_yaml,

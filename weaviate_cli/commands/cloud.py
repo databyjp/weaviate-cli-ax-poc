@@ -7,13 +7,13 @@ from typing import Any
 
 import click
 
-from weaviate_cli.errors import CLIError
-from weaviate_cli.managers.cloud_manager import (
+from weaviate_cli.cloud import (
     FREE_TIER_LIMITS_SUMMARY,
     WCLOUD_VERSION,
     CloudManager,
     extract_cluster_credentials,
 )
+from weaviate_cli.errors import CLIError
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
