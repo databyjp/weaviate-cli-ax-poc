@@ -9,7 +9,7 @@ import pytest
 from click.testing import CliRunner
 from weaviate.exceptions import InsufficientPermissionsError
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize(
@@ -43,7 +43,9 @@ from cli import main
     ],
 )
 def test_validate_never_loads_target(command):
-    with patch("cli.ConfigManager", side_effect=AssertionError("offline")) as config:
+    with patch(
+        "weaviate_cli.main.ConfigManager", side_effect=AssertionError("offline")
+    ) as config:
         result = CliRunner().invoke(main, [*command, "--validate"])
         text = CliRunner().invoke(main, [*command, "--validate", "--no-json"])
     assert result.exit_code == text.exit_code == 0, result.output
@@ -82,7 +84,8 @@ def test_validate_never_loads_target(command):
 )
 def test_mode_and_input_errors_precede_target_resolution(command):
     with patch(
-        "cli.ConfigManager", side_effect=AssertionError("unexpected config load")
+        "weaviate_cli.main.ConfigManager",
+        side_effect=AssertionError("unexpected config load"),
     ) as config:
         result = CliRunner().invoke(main, command)
     assert result.exit_code == 2, result.output
@@ -117,7 +120,7 @@ def reads():
             get=Mock(return_value=httpx.Response(200, json={"class": "Books"}))
         ),
     )
-    with patch("cli.ConfigManager") as target:
+    with patch("weaviate_cli.main.ConfigManager") as target:
         target.return_value.rest_base_url = "https://review.example:8443"
         target.return_value.get_client.return_value = client
         yield SimpleNamespace(client=client, schema=schema, config_get=config_get)
@@ -274,7 +277,8 @@ def test_vector_preview_rejects_invalid_sdk_definition_before_connecting(mode, e
         },
     }
     with patch(
-        "cli.ConfigManager", side_effect=AssertionError("unexpected target")
+        "weaviate_cli.main.ConfigManager",
+        side_effect=AssertionError("unexpected target"),
     ) as config:
         result = CliRunner().invoke(
             main,

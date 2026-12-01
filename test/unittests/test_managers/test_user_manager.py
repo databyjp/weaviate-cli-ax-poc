@@ -1,3 +1,4 @@
+from datetime import UTC
 from unittest.mock import Mock
 
 import pytest
@@ -243,7 +244,7 @@ def test_revoke_role_rejects_affected_sdk(user_manager, monkeypatch):
     monkeypatch.setattr(
         "weaviate_cli.managers.user_manager.version", lambda _: "4.24.1"
     )
-    with pytest.raises(Exception, match="4.25.0"):
+    with pytest.raises(Exception, match=r"4\.25\.0"):
         user_manager.revoke_role(("reader",), "alex")
     assert not user_manager.client.method_calls
 
@@ -255,7 +256,7 @@ def test_revoke_role_rejects_pre_130(user_manager):
     user_manager.client.get_meta.return_value = {"version": "1.29.0"}
 
     # Act
-    with pytest.raises(Exception, match="1.30.0"):
+    with pytest.raises(Exception, match=r"1\.30\.0"):
         user_manager.revoke_role(role_name, user_name, "db")
     user_manager.client.users.revoke_roles.assert_not_called()
 
@@ -300,7 +301,7 @@ def test_update_user_deactivate_with_revoke_key(user_manager):
 
 
 def test_db_user_audit_metadata_and_own_user_groups(capsys):
-    from datetime import datetime, timezone
+    from datetime import datetime
     from types import SimpleNamespace
 
     from weaviate.rbac.models import UserTypes
@@ -314,8 +315,8 @@ def test_db_user_audit_metadata_and_own_user_groups(capsys):
         active=True,
         user_type=UserTypes.DB_DYNAMIC,
         role_names=["reader"],
-        created_at=datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc),
-        last_used_time=datetime(2026, 11, 27, 8, 30, tzinfo=timezone.utc),
+        created_at=datetime(2026, 11, 1, 12, 0, tzinfo=UTC),
+        last_used_time=datetime(2026, 11, 27, 8, 30, tzinfo=UTC),
         api_key_first_letters="wv_abc",
     )
     serialized = db_user_to_dict(db_user)  # type: ignore[arg-type]

@@ -176,9 +176,7 @@ class StatusManager:
         hostname = meta.get("hostname") if isinstance(meta, dict) else None
         raw_modules = meta.get("modules") if isinstance(meta, dict) else None
         modules = (
-            sorted(str(k) for k in raw_modules.keys())
-            if isinstance(raw_modules, dict)
-            else []
+            sorted(str(k) for k in raw_modules) if isinstance(raw_modules, dict) else []
         )
         vectorizers = [mod for mod in modules if mod.startswith(_VECTORIZER_PREFIXES)]
 
@@ -216,7 +214,7 @@ class StatusManager:
         user_id = getattr(own_user, "user_id", None)
         roles_obj = getattr(own_user, "roles", None)
         if isinstance(roles_obj, dict):
-            roles = sorted(str(k) for k in roles_obj.keys())
+            roles = sorted(str(k) for k in roles_obj)
         elif isinstance(roles_obj, (list, set, tuple)):
             roles = sorted(str(r) for r in roles_obj)
         else:
@@ -233,7 +231,7 @@ class StatusManager:
                 return {"accessible": False, "error": msg}
             raise
 
-        names = sorted(str(name) for name in collections.keys())
+        names = sorted(str(name) for name in collections)
         return {
             "accessible": True,
             "count": len(names),

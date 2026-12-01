@@ -138,6 +138,29 @@ class ResolvedConnection:
         return None
 
 
+def _missing_env_file_values(
+    file_env: Mapping[str, str], env_file: str | None
+) -> CLIError:
+    lookalikes = sorted(k for k in file_env if k in _LOOKALIKE_ENV_KEYS)
+    hint = (
+        f"Found unrecognized key(s): {', '.join(lookalikes)}. "
+        "Use WEAVIATE_URL, WEAVIATE_API_KEY, and optional WEAVIATE_GRPC_URL."
+        if lookalikes
+        else (
+            f"Define WEAVIATE_URL (and WEAVIATE_API_KEY if required) in '{env_file}'."
+        )
+    )
+    return CLIError(
+        code="INVALID_ENV_FILE",
+        message=(
+            f"Env file '{env_file}' does not define WEAVIATE_URL, "
+            "WEAVIATE_API_KEY, or WEAVIATE_GRPC_URL."
+        ),
+        exit_code=ExitCode.USAGE,
+        hint=hint,
+    )
+
+
 def resolve_connection(
     *,
     config_file_values: Mapping[str, Any] | None = None,
@@ -167,24 +190,8 @@ def resolve_connection(
         env_api_key = file_env.get("WEAVIATE_API_KEY", "").strip()
         env_grpc_url = file_env.get("WEAVIATE_GRPC_URL", "").strip()
         if not (env_url or env_api_key or env_grpc_url):
-            lookalikes = sorted(k for k in file_env if k in _LOOKALIKE_ENV_KEYS)
-            hint = (
-                f"Found unrecognized key(s): {', '.join(lookalikes)}. "
-                "Use WEAVIATE_URL, WEAVIATE_API_KEY, and optional WEAVIATE_GRPC_URL."
-                if lookalikes
-                else (
-                    f"Define WEAVIATE_URL (and WEAVIATE_API_KEY if required) in '{env_file}'."
-                )
-            )
-            raise CLIError(
-                code="INVALID_ENV_FILE",
-                message=(
-                    f"Env file '{env_file}' does not define WEAVIATE_URL, "
-                    "WEAVIATE_API_KEY, or WEAVIATE_GRPC_URL."
-                ),
-                exit_code=ExitCode.USAGE,
-                hint=hint,
-            )
+            raise _missing_env_file_values(file_env, env_file)
+
         slow = file_env.get("SLOW_CONNECTION") or slow
         env_source = "env_file"
     else:
@@ -198,12 +205,10 @@ def resolve_connection(
         source = env_source
     if env_grpc_url:
         _apply_grpc_override(config, env_grpc_url)
-        if source == "default_localhost":
-            source = env_source
     if env_api_key:
         config["auth"] = {"type": "api_key", "api_key": env_api_key}
-        if source == "default_localhost":
-            source = env_source
+    if source == "default_localhost" and (env_grpc_url or env_api_key):
+        source = env_source
 
     # Overlay explicit CLI flags (highest precedence).
     if url:
@@ -211,12 +216,10 @@ def resolve_connection(
         source = "flag"
     if grpc_url:
         _apply_grpc_override(config, grpc_url.strip())
-        if source != "flag":
-            source = "flag"
+        source = "flag"
     if api_key:
         config["auth"] = {"type": "api_key", "api_key": api_key.strip()}
-        if source != "flag":
-            source = "flag"
+        source = "flag"
 
     rest = _parse_rest(config)
     grpc = _resolve_grpc_details(config, rest)

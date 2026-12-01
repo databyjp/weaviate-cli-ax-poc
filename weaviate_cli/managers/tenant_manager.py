@@ -5,11 +5,6 @@ from weaviate import WeaviateClient
 from weaviate.collections import Collection
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
-from weaviate_cli.defaults import (
-    CreateTenantsDefaults,
-    GetTenantsDefaults,
-    UpdateTenantsDefaults,
-)
 from weaviate_cli.errors import CLIError, ExitCode
 
 TENANT_MUTABLE_STATE_MAP: dict[str, TenantActivityStatus] = {
@@ -83,6 +78,23 @@ def _read_tenants_by_names(
     return _named_tenants(col, names)
 
 
+def _tenant_filter_state(state: str | None) -> TenantActivityStatus | None:
+    target_state: TenantActivityStatus | None = None
+    if state is not None:
+        normalized_key = state.lower()
+        if normalized_key not in TENANT_FILTER_STATE_MAP:
+            valid = ", ".join(sorted(TENANT_FILTER_STATE_MAP.keys()))
+            raise CLIError(
+                code="INVALID_TENANT_STATE",
+                message=f"Invalid tenant state filter '{state}'.",
+                exit_code=ExitCode.USAGE,
+                hint=f"Valid states: {valid}.",
+            )
+        target_state = TENANT_FILTER_STATE_MAP[normalized_key]
+
+    return target_state
+
+
 class TenantManager:
     def __init__(self, client: WeaviateClient):
         self.client = client
@@ -120,8 +132,8 @@ class TenantManager:
         collection: str | None,
         tenants: Sequence[str],
         *,
-        tenant_batch_size: int | None = CreateTenantsDefaults.tenant_batch_size,
-        state: str = CreateTenantsDefaults.state,
+        tenant_batch_size: int | None = None,
+        state: str = "active",
     ) -> dict:
         """Create missing named tenants in request order and verify their activity status."""
         names = _mutation_names(tenants)
@@ -211,8 +223,8 @@ class TenantManager:
 
     def get_tenants(
         self,
-        collection: str | None = GetTenantsDefaults.collection,
-        tenant_id: str | None = GetTenantsDefaults.tenant_id,
+        collection: str | None = None,
+        tenant_id: str | None = None,
         tenant_ids: list[str] | None = None,
         state: str | None = None,
         prefix: str | None = None,
@@ -233,18 +245,7 @@ class TenantManager:
                 exit_code=ExitCode.USAGE,
             )
 
-        target_state: TenantActivityStatus | None = None
-        if state is not None:
-            normalized_key = state.lower()
-            if normalized_key not in TENANT_FILTER_STATE_MAP:
-                valid = ", ".join(sorted(TENANT_FILTER_STATE_MAP.keys()))
-                raise CLIError(
-                    code="INVALID_TENANT_STATE",
-                    message=f"Invalid tenant state filter '{state}'.",
-                    exit_code=ExitCode.USAGE,
-                    hint=f"Valid states: {valid}.",
-                )
-            target_state = TENANT_FILTER_STATE_MAP[normalized_key]
+        target_state = _tenant_filter_state(state)
 
         requested_names: list[str] = []
         if tenant_id:
@@ -339,7 +340,7 @@ class TenantManager:
         collection: str | None,
         tenants: Sequence[str],
         *,
-        state: str = UpdateTenantsDefaults.state,
+        state: str = "active",
     ) -> dict:
         """Update the named tenants, reporting offload/onload transitions as pending."""
         names = _mutation_names(tenants)

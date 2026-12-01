@@ -8,11 +8,8 @@ from packaging.version import Version
 from weaviate import WeaviateClient
 from weaviate.users.users import OwnUser, UserDB
 
-from weaviate_cli.defaults import (
-    GetUserDefaults,
-)
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.utils import older_than_version
+from weaviate_cli.version import older_than_version
 
 
 def _format_optional_timestamp(value: Any) -> str | None:
@@ -63,7 +60,7 @@ class UserManager:
         self.client = client
 
     def get_user_assignments_from_role(
-        self, role_name: str | None = GetUserDefaults.role_name
+        self, role_name: str | None = None
     ) -> list[dict[str, str]]:
         """Get user assignments (user_id + user_type) for a role."""
         if role_name is None:

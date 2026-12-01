@@ -4,8 +4,8 @@ from .resolve import ResolvedConnection, resolve_connection
 
 __all__ = [
     "ConfigManager",
+    "ResolvedConnection",
     "connection_options",
     "parse_env_file",
-    "ResolvedConnection",
     "resolve_connection",
 ]

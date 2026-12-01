@@ -8,6 +8,12 @@ import click
 
 from weaviate_cli import __version__
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.help_text import (
+    CONNECTION_PRECEDENCE_TEXT,
+    OUTPUT_AND_EXIT_CODES_TEXT,
+    connection_precedence,
+    exit_codes,
+)
 from weaviate_cli.managers.cloud_manager import FREE_TIER_LIMITS_SUMMARY
 from weaviate_cli.runtime import (
     CommandContext,
@@ -209,18 +215,13 @@ def render_guide_markdown(
         "- **CLI (`weaviate-cli`)**: Local Docker (`local`) and Weaviate Cloud (`cloud`, via `wcloud`) lifecycle, cluster status, collections, tenants, aliases, nodes, shards, replication, backups, exports, roles, and users.",
         "- **Native MCP (`/v1/mcp`) or SDKs**: Querying, searching, or upserting object data.",
         "",
-        "## Connection precedence (highest to lowest)",
-        "1. CLI flags: `--url`, `--api-key`, `--grpc-url`",
-        "2. Env file: `--env-file <path>` (loads `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_GRPC_URL`)",
-        "3. Environment: `WEAVIATE_URL`, `WEAVIATE_API_KEY`, `WEAVIATE_GRPC_URL`",
-        "4. Config file: `--config-file <path>`",
-        "5. Default file: `~/.config/weaviate/config.json`",
-        "6. Fallback: `http://localhost:8080` (gRPC `50051`)",
+        f"## {CONNECTION_PRECEDENCE_TEXT}",
+        *connection_precedence(markdown=True),
         "",
-        "## Output & exit codes",
+        f"## {OUTPUT_AND_EXIT_CODES_TEXT}",
         "- Non-TTY stdout automatically emits a `data`/`error`/`metadata` JSON envelope (override with `--json` / `--no-json`).",
         "- Errors and warnings go to `stderr` in text mode; `stdout` stays clean.",
-        "- Exit codes: `0` ok, `1` runtime/server, `2` usage/validation, `3` auth/RBAC, `4` not found/conflict, `5` connectivity.",
+        f"- Exit codes: {exit_codes(markdown=True)}.",
         "- Destructive actions require `--yes` (e.g. `collection delete Articles --yes`, `collection delete-vector Articles vec --yes`, `tenant delete t1 --collection Articles --yes`, `role delete <name> --yes`).",
         "",
         "## Command map",

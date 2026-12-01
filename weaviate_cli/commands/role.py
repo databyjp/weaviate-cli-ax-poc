@@ -9,16 +9,15 @@ from typing import TYPE_CHECKING
 import click
 
 from weaviate_cli.completion.complete import role_name_complete
-from weaviate_cli.defaults import PERMISSION_HELP_STRING
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.identifiers import ROLE
+from weaviate_cli.rbac_permissions import PERMISSION_HELP_STRING, parse_permissions
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
     validate_option,
     yes_option,
 )
-from weaviate_cli.utils import parse_permissions
 
 if TYPE_CHECKING:
     from weaviate import WeaviateClient

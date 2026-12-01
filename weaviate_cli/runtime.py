@@ -90,11 +90,10 @@ def sdk_client(
 
     Emit the final result after leaving the block so it includes any cleanup warning.
     """
-    from weaviate_cli.utils import get_client_from_context
 
     if "config" not in ctx.obj and "load_config" in ctx.obj:
         ctx.obj["config"] = ctx.obj["load_config"]()
-    client = get_client_from_context(ctx)
+    client = ctx.obj["config"].get_client()
     try:
         yield client
     finally:
@@ -458,7 +457,7 @@ class AXGroup(click.Group):
         self.default_requires_sdk = default_requires_sdk
         self.default_loads_config = default_loads_config
         context_settings = dict(DEFAULT_CONTEXT_SETTINGS)
-        if "context_settings" in kwargs and kwargs["context_settings"]:
+        if kwargs.get("context_settings"):
             context_settings.update(kwargs["context_settings"])
         kwargs["context_settings"] = context_settings
         super().__init__(*args, **kwargs)

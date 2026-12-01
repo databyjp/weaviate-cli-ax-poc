@@ -4,7 +4,7 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize("version", ["1.37.9", "1.38.0", "1.41.0"])
@@ -41,7 +41,7 @@ def test_explicit_async_replication_setting_respects_server_version(
     else:
         args = ["collection", "update", "Books", "--from-json", json.dumps(spec)]
 
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.get_meta.return_value = {"version": version, "modules": {}}
         client.collections.exists.return_value = not creating
@@ -77,7 +77,7 @@ def test_explicit_async_replication_setting_respects_server_version(
 @pytest.mark.parametrize("action", ["create", "update"])
 def test_validation_does_not_guess_replication_compatibility(action):
     spec = {"replicationConfig": {"asyncEnabled": False}}
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = CliRunner().invoke(
             main,
             [

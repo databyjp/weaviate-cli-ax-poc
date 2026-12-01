@@ -20,6 +20,12 @@ from weaviate_cli.commands.shard import shard_group
 from weaviate_cli.commands.status import status_command
 from weaviate_cli.commands.tenant import tenant_group
 from weaviate_cli.commands.user import user_group
+from weaviate_cli.help_text import (
+    CONNECTION_PRECEDENCE_TEXT,
+    OUTPUT_AND_EXIT_CODES_TEXT,
+    connection_precedence,
+    exit_codes,
+)
 from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.runtime import (
     AXGroup,
@@ -27,7 +33,8 @@ from weaviate_cli.runtime import (
     resolve_json_output,
 )
 
-ROOT_HELP = """Weaviate CLI for cluster lifecycle (local Docker & Weaviate Cloud), DDL, and admin.
+_CONNECTION_HELP = "\n".join(connection_precedence(markdown=False))
+ROOT_HELP = f"""Weaviate CLI for cluster lifecycle (local Docker & Weaviate Cloud), DDL, and admin.
 
 Scope: manages local Docker clusters, Weaviate Cloud provisioning (via wcloud),
 collections, tenants, aliases, nodes, shards, replication, backups, exports,
@@ -35,19 +42,14 @@ roles, and users. For querying or upserting object data, use Weaviate's native
 MCP endpoint (/v1/mcp) or an SDK.
 
 \b
-Connection precedence (highest to lowest):
-  1. CLI flags:    --url, --api-key, --grpc-url
-  2. Env file:     --env-file <path>  (e.g. weaviate-cli --env-file .env collection list)
-  3. Environment:  WEAVIATE_URL, WEAVIATE_API_KEY, WEAVIATE_GRPC_URL
-  4. Config file:  --config-file <path>
-  5. Default file: ~/.config/weaviate/config.json
-  6. Fallback:     http://localhost:8080 (gRPC 50051)
+{CONNECTION_PRECEDENCE_TEXT}:
+{_CONNECTION_HELP}
 
 \b
-Output & exit codes:
+{OUTPUT_AND_EXIT_CODES_TEXT}:
   Structured JSON envelope (data/error/metadata) is enabled automatically when
   stdout is not a TTY; override with --json or --no-json.
-  Exit codes: 0=ok, 1=runtime, 2=usage/validation, 3=auth/RBAC, 4=not-found/conflict, 5=connectivity.
+  Exit codes: {exit_codes(markdown=False)}.
   Tip: run 'weaviate-cli status' to inspect connectivity/modules, or 'weaviate-cli guide' for a full reference.
 """
 

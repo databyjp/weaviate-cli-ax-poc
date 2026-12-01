@@ -147,7 +147,7 @@ def test_get_nodes_objects_empty_cluster(mock_client, empty_cluster_nodes):
     nodes = node_manager.get_nodes_objects()
 
     assert len(nodes) == 5
-    for node, expected in zip(nodes, empty_cluster_nodes):
+    for node, expected in zip(nodes, empty_cluster_nodes, strict=True):
         assert node.name == expected.name
         assert node.status == expected.status
         assert node.version == expected.version

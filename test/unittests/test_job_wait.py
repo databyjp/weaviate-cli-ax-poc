@@ -7,8 +7,8 @@ import pytest
 from click.testing import CliRunner
 from weaviate.backup.backup import BackupStatus, BackupStatusReturn
 
-from cli import main
 from weaviate_cli.errors import CLIError
+from weaviate_cli.main import main
 from weaviate_cli.managers import job_wait
 
 
@@ -25,7 +25,7 @@ from weaviate_cli.managers import job_wait
     ],
 )
 def test_invalid_job_options_do_not_connect(group, action, option):
-    with patch("cli.ConfigManager") as factory:
+    with patch("weaviate_cli.main.ConfigManager") as factory:
         result = CliRunner().invoke(
             main, ["--json", group, action, "job", *option.split()]
         )
@@ -60,7 +60,7 @@ def test_wait_for_existing_backup_at_selected_location(restore):
     if restore:
         args.append("--restore")
     with (
-        patch("cli.ConfigManager") as factory,
+        patch("weaviate_cli.main.ConfigManager") as factory,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         factory.return_value.get_async_client.return_value = client
@@ -96,7 +96,7 @@ def test_export_wait_reports_observed_terminal_state(state, exit_code, close_err
             shard_status=None,
         )
     )
-    with patch("cli.ConfigManager") as factory:
+    with patch("weaviate_cli.main.ConfigManager") as factory:
         factory.return_value.get_async_client.return_value = client
         result = CliRunner(mix_stderr=False).invoke(
             main,
@@ -173,7 +173,7 @@ def test_deadline_interrupts_stalled_read_and_preserves_last_status(
 
     client.backup.get_create_status = AsyncMock(side_effect=read)
     with (
-        patch("cli.ConfigManager") as factory,
+        patch("weaviate_cli.main.ConfigManager") as factory,
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         factory.return_value.get_async_client.return_value = client

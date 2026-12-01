@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.fixture

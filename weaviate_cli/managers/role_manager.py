@@ -3,12 +3,8 @@ from collections.abc import Mapping
 from weaviate import WeaviateClient
 from weaviate.rbac.models import Role
 
-from weaviate_cli.defaults import (
-    DeleteRoleDefaults,
-    GetRoleDefaults,
-)
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.utils import older_than_version
+from weaviate_cli.version import older_than_version
 
 
 class RoleManager:
@@ -16,7 +12,7 @@ class RoleManager:
         self.client = client
 
     def get_roles_from_user(
-        self, user_name: str, user_type: str = GetRoleDefaults.user_type
+        self, user_name: str, user_type: str = "db"
     ) -> Mapping[str, Role]:
         if older_than_version(self.client, "1.30.0"):
             return self.client.users.get_assigned_roles(user_id=user_name)
@@ -34,7 +30,7 @@ class RoleManager:
             exit_code=ExitCode.USAGE,
         )
 
-    def delete_role(self, role_name: str = DeleteRoleDefaults.role_name) -> None:
+    def delete_role(self, role_name: str = "NewRole") -> None:
         """Delete an existing role by name."""
         if not self.client.roles.exists(role_name=role_name):
             raise CLIError(

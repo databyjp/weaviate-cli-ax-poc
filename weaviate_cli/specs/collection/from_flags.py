@@ -4,7 +4,6 @@ from typing import Any
 
 from weaviate.classes.config import ReplicationDeletionStrategy
 
-from weaviate_cli.defaults import UpdateCollectionDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.object_ttl import ttl_patch_from_flags
 
@@ -84,26 +83,43 @@ def vector_add_spec_from_flags(
     return vec_def
 
 
+def _vector_index_patch(
+    vector_index: str | None,
+    filter_strategy: str | None,
+    training_limit: int,
+    rq_bits: int | None,
+) -> dict[str, Any]:
+    index_type, _, preset = (vector_index or "hnsw").partition("_")
+    index: dict[str, Any] = {"vectorIndexType": index_type}
+    if index_type == "hnsw" and (filter_strategy or preset in {"acorn", "pathseer"}):
+        index["filterStrategy"] = (
+            preset if preset in {"acorn", "pathseer"} else filter_strategy
+        )
+    if preset in {"pq", "sq"}:
+        index[preset] = {"trainingLimit": training_limit}
+    elif preset == "bq":
+        index[preset] = {}
+    elif preset == "rq":
+        index[preset] = {"bits": rq_bits} if rq_bits is not None else {}
+    return index
+
+
 def update_patch_from_flags(
-    description: str | None = UpdateCollectionDefaults.description,
-    vector_index: str | None = UpdateCollectionDefaults.vector_index,
+    description: str | None = None,
+    vector_index: str | None = None,
     vector_name: str | None = None,
     rq_bits: int | None = None,
     filter_strategy: str | None = None,
-    training_limit: int = UpdateCollectionDefaults.training_limit,
-    async_enabled: bool | None = UpdateCollectionDefaults.async_enabled,
-    replication_factor: int | None = UpdateCollectionDefaults.replication_factor,
-    auto_tenant_creation: bool | None = UpdateCollectionDefaults.auto_tenant_creation,
-    auto_tenant_activation: bool
-    | None = UpdateCollectionDefaults.auto_tenant_activation,
-    replication_deletion_strategy: str
-    | None = UpdateCollectionDefaults.replication_deletion_strategy,
-    object_ttl_type: str = UpdateCollectionDefaults.object_ttl_type,
-    object_ttl_time: int | None = UpdateCollectionDefaults.object_ttl_time,
-    object_ttl_filter_expired: bool
-    | None = UpdateCollectionDefaults.object_ttl_filter_expired,
-    object_ttl_property_name: str
-    | None = UpdateCollectionDefaults.object_ttl_property_name,
+    training_limit: int = 10000,
+    async_enabled: bool | None = None,
+    replication_factor: int | None = None,
+    auto_tenant_creation: bool | None = None,
+    auto_tenant_activation: bool | None = None,
+    replication_deletion_strategy: str | None = None,
+    object_ttl_type: str = "create",
+    object_ttl_time: int | None = None,
+    object_ttl_filter_expired: bool | None = None,
+    object_ttl_property_name: str | None = None,
     async_replication_config: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Validate flag combinations and build index/TTL settings without a client."""
@@ -163,18 +179,7 @@ def update_patch_from_flags(
                 exit_code=ExitCode.USAGE,
             )
         return patch
-    index_type, _, preset = (vector_index or "hnsw").partition("_")
-    index: dict[str, Any] = {"vectorIndexType": index_type}
-    if index_type == "hnsw" and (filter_strategy or preset in {"acorn", "pathseer"}):
-        index["filterStrategy"] = (
-            preset if preset in {"acorn", "pathseer"} else filter_strategy
-        )
-    if preset in {"pq", "sq"}:
-        index[preset] = {"trainingLimit": training_limit}
-    elif preset == "bq":
-        index[preset] = {}
-    elif preset == "rq":
-        index[preset] = {"bits": rq_bits} if rq_bits is not None else {}
+    index = _vector_index_patch(vector_index, filter_strategy, training_limit, rq_bits)
     if vector_name is None:
         patch["vectorIndexConfig"] = index
     else:

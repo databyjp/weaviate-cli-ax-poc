@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
+from weaviate_cli.main import main
 from weaviate_cli.managers.group_manager import GroupManager
 
 
@@ -60,7 +60,7 @@ def test_group_cli_and_role_assign_group():
     cfg = MagicMock()
     cfg.get_client.return_value = client
 
-    with patch("cli.ConfigManager", return_value=cfg):
+    with patch("weaviate_cli.main.ConfigManager", return_value=cfg):
         res_list = runner.invoke(main, ["group", "list"])
         assert res_list.exit_code == 0, res_list.stdout
         assert json.loads(res_list.stdout)["data"] == {"groups": ["eng"], "total": 1}

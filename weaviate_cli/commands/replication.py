@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING, Any
 
 import click
 
+from weaviate_cli.formatting import render_table
+
 if TYPE_CHECKING:
     import weaviate.outputs.replication as wvor
 
@@ -86,14 +88,13 @@ def _render_replication(replication: wvor.ReplicateOperation) -> None:
 
 def _render_replications(replications: wvor.ReplicateOperations) -> None:
     """Print a list of replications in a human-readable format."""
-    from prettytable import PrettyTable
 
     if not replications:
         click.echo("No replications found.")
         return
 
-    table = PrettyTable()
-    table.field_names = [
+    table_rows = []
+    headers = [
         "UUID",
         "Status",
         "Collection",
@@ -106,7 +107,7 @@ def _render_replications(replications: wvor.ReplicateOperations) -> None:
     ]
 
     for replication in replications:
-        table.add_row(
+        table_rows.append(
             [
                 replication.uuid,
                 replication.status.state.value,
@@ -126,7 +127,7 @@ def _render_replications(replications: wvor.ReplicateOperations) -> None:
             ]
         )
 
-    click.echo(str(table))
+    render_table(headers, table_rows)
 
 
 @click.group("replication", cls=AXGroup)

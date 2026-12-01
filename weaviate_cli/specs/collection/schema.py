@@ -156,6 +156,93 @@ def _is_valid_data_type_entry(value: str) -> bool:
     return value in VALID_DATA_TYPES or bool(_CLASS_NAME_RE.match(value))
 
 
+def _validate_property_data_type(
+    prop: dict[str, Any], prop_path: str, issues: list[ValidationIssue]
+) -> None:
+    if "type" in prop and "dataType" not in prop:
+        suggested_list = _normalize_suggested_data_type(prop["type"])
+        if all(_is_valid_data_type_entry(dt) for dt in suggested_list):
+            hint = f'Rename "type" to "dataType": {json.dumps(suggested_list)}.'
+        else:
+            hint = (
+                'Rename "type" to "dataType" using a valid Weaviate type list '
+                f'(e.g. ["text"]). Valid primitive dataTypes: '
+                f"{', '.join(sorted(VALID_DATA_TYPES))}."
+            )
+        issues.append(
+            ValidationIssue(
+                path=f"{prop_path}.type",
+                code="INVALID_FIELD",
+                message="Property uses 'type' instead of 'dataType'.",
+                hint=hint,
+            )
+        )
+    else:
+        data_type = prop.get("dataType")
+        if data_type is None:
+            issues.append(
+                ValidationIssue(
+                    path=f"{prop_path}.dataType",
+                    code="MISSING_FIELD",
+                    message="Property must specify 'dataType' as a non-empty list of strings.",
+                    hint='Example: "dataType": ["text"].',
+                )
+            )
+        elif isinstance(data_type, str):
+            mapped = _DATA_TYPE_ALIASES.get(data_type.lower(), data_type)
+            issues.append(
+                ValidationIssue(
+                    path=f"{prop_path}.dataType",
+                    code="INVALID_TYPE",
+                    message=(
+                        f'Expected a list of strings (e.g. ["text"]), got string {data_type!r}.'
+                    ),
+                    hint=f'Wrap dataType in a list: "dataType": ["{mapped}"].',
+                )
+            )
+        elif not isinstance(data_type, list) or len(data_type) == 0:
+            issues.append(
+                ValidationIssue(
+                    path=f"{prop_path}.dataType",
+                    code="INVALID_TYPE",
+                    message="Property 'dataType' must be a non-empty list of strings.",
+                    hint='Example: "dataType": ["text"].',
+                )
+            )
+        else:
+            for dt_idx, dt_val in enumerate(data_type):
+                dt_path = f"{prop_path}.dataType[{dt_idx}]"
+                if not isinstance(dt_val, str) or not dt_val:
+                    issues.append(
+                        ValidationIssue(
+                            path=dt_path,
+                            code="INVALID_TYPE",
+                            message="Each 'dataType' entry must be a non-empty string.",
+                        )
+                    )
+                    continue
+                # Weaviate allows either a built-in DataType or an uppercase
+                # target collection name (cross-reference).
+                if _is_valid_data_type_entry(dt_val):
+                    continue
+                alias_target = _DATA_TYPE_ALIASES.get(dt_val.lower())
+                if alias_target:
+                    hint = f'Use "{alias_target}" instead of "{dt_val}".'
+                else:
+                    hint = (
+                        f"Valid primitive dataTypes: {', '.join(sorted(VALID_DATA_TYPES))} "
+                        "(or an uppercase target collection name for cross-references)."
+                    )
+                issues.append(
+                    ValidationIssue(
+                        path=dt_path,
+                        code="INVALID_VALUE",
+                        message=f"Unknown property dataType '{dt_val}'.",
+                        hint=hint,
+                    )
+                )
+
+
 def _validate_properties(
     properties: Any,
     *,
@@ -218,88 +305,7 @@ def _validate_properties(
                 )
             seen_names.add(name)
 
-        if "type" in prop and "dataType" not in prop:
-            suggested_list = _normalize_suggested_data_type(prop["type"])
-            if all(_is_valid_data_type_entry(dt) for dt in suggested_list):
-                hint = f'Rename "type" to "dataType": {json.dumps(suggested_list)}.'
-            else:
-                hint = (
-                    'Rename "type" to "dataType" using a valid Weaviate type list '
-                    f'(e.g. ["text"]). Valid primitive dataTypes: '
-                    f"{', '.join(sorted(VALID_DATA_TYPES))}."
-                )
-            issues.append(
-                ValidationIssue(
-                    path=f"{prop_path}.type",
-                    code="INVALID_FIELD",
-                    message="Property uses 'type' instead of 'dataType'.",
-                    hint=hint,
-                )
-            )
-        else:
-            data_type = prop.get("dataType")
-            if data_type is None:
-                issues.append(
-                    ValidationIssue(
-                        path=f"{prop_path}.dataType",
-                        code="MISSING_FIELD",
-                        message="Property must specify 'dataType' as a non-empty list of strings.",
-                        hint='Example: "dataType": ["text"].',
-                    )
-                )
-            elif isinstance(data_type, str):
-                mapped = _DATA_TYPE_ALIASES.get(data_type.lower(), data_type)
-                issues.append(
-                    ValidationIssue(
-                        path=f"{prop_path}.dataType",
-                        code="INVALID_TYPE",
-                        message=(
-                            f'Expected a list of strings (e.g. ["text"]), got string {data_type!r}.'
-                        ),
-                        hint=f'Wrap dataType in a list: "dataType": ["{mapped}"].',
-                    )
-                )
-            elif not isinstance(data_type, list) or len(data_type) == 0:
-                issues.append(
-                    ValidationIssue(
-                        path=f"{prop_path}.dataType",
-                        code="INVALID_TYPE",
-                        message="Property 'dataType' must be a non-empty list of strings.",
-                        hint='Example: "dataType": ["text"].',
-                    )
-                )
-            else:
-                for dt_idx, dt_val in enumerate(data_type):
-                    dt_path = f"{prop_path}.dataType[{dt_idx}]"
-                    if not isinstance(dt_val, str) or not dt_val:
-                        issues.append(
-                            ValidationIssue(
-                                path=dt_path,
-                                code="INVALID_TYPE",
-                                message="Each 'dataType' entry must be a non-empty string.",
-                            )
-                        )
-                        continue
-                    # Weaviate allows either a built-in DataType or an uppercase
-                    # target collection name (cross-reference).
-                    if _is_valid_data_type_entry(dt_val):
-                        continue
-                    alias_target = _DATA_TYPE_ALIASES.get(dt_val.lower())
-                    if alias_target:
-                        hint = f'Use "{alias_target}" instead of "{dt_val}".'
-                    else:
-                        hint = (
-                            f"Valid primitive dataTypes: {', '.join(sorted(VALID_DATA_TYPES))} "
-                            "(or an uppercase target collection name for cross-references)."
-                        )
-                    issues.append(
-                        ValidationIssue(
-                            path=dt_path,
-                            code="INVALID_VALUE",
-                            message=f"Unknown property dataType '{dt_val}'.",
-                            hint=hint,
-                        )
-                    )
+        _validate_property_data_type(prop, prop_path, issues)
 
         if "tokenization" in prop and prop["tokenization"] is not None:
             tok = prop["tokenization"]
@@ -321,52 +327,7 @@ def _validate_properties(
             )
 
 
-def _validate_vector_config(
-    spec: dict[str, Any],
-    issues: list[ValidationIssue],
-) -> None:
-    vectorizer = spec.get("vectorizer")
-    vector_config = spec.get("vectorConfig")
-
-    if vectorizer is not None and not isinstance(vectorizer, str):
-        issues.append(
-            ValidationIssue(
-                path="vectorizer",
-                code="INVALID_TYPE",
-                message=f"'vectorizer' must be a string, got {type(vectorizer).__name__}.",
-                hint='Use a module name like "text2vec-weaviate" or "none".',
-            )
-        )
-
-    # Weaviate rejects combining any class-level vector setting (including
-    # "vectorizer": "none", "vectorIndexType", or "vectorIndexConfig") with
-    # named vectors in "vectorConfig".
-    conflicting_top_keys: list[str] = []
-    if isinstance(vectorizer, str) and bool(vectorizer.strip()):
-        conflicting_top_keys.append("'vectorizer'")
-    if spec.get("vectorIndexType") is not None:
-        conflicting_top_keys.append("'vectorIndexType'")
-    if spec.get("vectorIndexConfig") is not None:
-        conflicting_top_keys.append("'vectorIndexConfig'")
-
-    has_vector_config = isinstance(vector_config, dict) and len(vector_config) > 0
-
-    if conflicting_top_keys and has_vector_config:
-        keys_str = ", ".join(conflicting_top_keys)
-        issues.append(
-            ValidationIssue(
-                path="vectorConfig",
-                code="CONFLICTING_FIELDS",
-                message=(
-                    f"Cannot combine top-level {keys_str} with named vectors in 'vectorConfig'."
-                ),
-                hint=(
-                    f"Remove top-level {keys_str} when using 'vectorConfig' "
-                    "(named vectors configure their own vectorizer and index)."
-                ),
-            )
-        )
-
+def _validate_named_vectors(vector_config: Any, issues: list[ValidationIssue]) -> None:
     if vector_config is not None:
         if not isinstance(vector_config, dict):
             issues.append(
@@ -420,6 +381,55 @@ def _validate_vector_config(
                         )
                     )
 
+
+def _validate_vector_config(
+    spec: dict[str, Any],
+    issues: list[ValidationIssue],
+) -> None:
+    vectorizer = spec.get("vectorizer")
+    vector_config = spec.get("vectorConfig")
+
+    if vectorizer is not None and not isinstance(vectorizer, str):
+        issues.append(
+            ValidationIssue(
+                path="vectorizer",
+                code="INVALID_TYPE",
+                message=f"'vectorizer' must be a string, got {type(vectorizer).__name__}.",
+                hint='Use a module name like "text2vec-weaviate" or "none".',
+            )
+        )
+
+    # Weaviate rejects combining any class-level vector setting (including
+    # "vectorizer": "none", "vectorIndexType", or "vectorIndexConfig") with
+    # named vectors in "vectorConfig".
+    conflicting_top_keys: list[str] = []
+    if isinstance(vectorizer, str) and bool(vectorizer.strip()):
+        conflicting_top_keys.append("'vectorizer'")
+    if spec.get("vectorIndexType") is not None:
+        conflicting_top_keys.append("'vectorIndexType'")
+    if spec.get("vectorIndexConfig") is not None:
+        conflicting_top_keys.append("'vectorIndexConfig'")
+
+    has_vector_config = isinstance(vector_config, dict) and len(vector_config) > 0
+
+    if conflicting_top_keys and has_vector_config:
+        keys_str = ", ".join(conflicting_top_keys)
+        issues.append(
+            ValidationIssue(
+                path="vectorConfig",
+                code="CONFLICTING_FIELDS",
+                message=(
+                    f"Cannot combine top-level {keys_str} with named vectors in 'vectorConfig'."
+                ),
+                hint=(
+                    f"Remove top-level {keys_str} when using 'vectorConfig' "
+                    "(named vectors configure their own vectorizer and index)."
+                ),
+            )
+        )
+
+    _validate_named_vectors(vector_config, issues)
+
     if "vectorIndexType" in spec and spec["vectorIndexType"] is not None:
         vit = spec["vectorIndexType"]
         if not isinstance(vit, str) or vit not in VALID_VECTOR_INDEX_TYPES:
@@ -455,42 +465,9 @@ def _validate_vector_config(
                 )
 
 
-def validate_collection_spec(
-    spec: dict[str, Any],
-    *,
-    name_override: str | None = None,
-    available_modules: Collection[str] | None = None,
-) -> tuple[dict[str, Any], list[ValidationIssue]]:
-    """Validate a Weaviate /v1/schema collection dict and return neutral evidence.
-
-    Args:
-        spec: Raw collection schema dict.
-        name_override: Optional CLI NAME argument overriding ``spec["class"]``.
-        available_modules: Optional set of module names enabled on the target cluster
-            (from ``GET /v1/meta``). When provided, referenced modules are verified.
-
-    Returns:
-        Tuple of ``(prepared_spec, issues)``. ``prepared_spec`` is a deep copy of
-        ``spec`` with ``name_override`` applied to ``"class"`` when given.
-    """
-    prepared = copy.deepcopy(spec)
-    issues: list[ValidationIssue] = []
-
-    if name_override is not None:
-        prepared["class"] = name_override
-
-    # Catch accidentally piped CLI response envelopes ({"data": {"class": ...}}).
-    if not check_not_cli_envelope(
-        prepared,
-        issues,
-        expected="a collection schema",
-        hint="Unwrap the inner '.data' object (e.g. via 'jq .data') before passing to --from-file.",
-        required_field="class",
-    ):
-        return prepared, issues
-
-    normalize_collection_keys(prepared, issues)
-
+def _validate_collection_name(
+    prepared: dict[str, Any], issues: list[ValidationIssue]
+) -> None:
     # Strictly reject top-level "name" so agents learn canonical /v1/schema syntax,
     # and fold any collection naming issue into the hint to avoid a second round-trip.
     if "name" in prepared:
@@ -569,47 +546,10 @@ def validate_collection_spec(
             )
         )
 
-    # Catch unknown top-level keys (typos like multitenancyConfig or vector_config).
-    for key in prepared:
-        if key in KNOWN_TOP_LEVEL_KEYS or key == "name":
-            continue
-        close = difflib.get_close_matches(key, sorted(KNOWN_TOP_LEVEL_KEYS), n=1)
-        hint = (
-            f"Did you mean '{close[0]}'?"
-            if close
-            else f"Valid top-level keys: {', '.join(sorted(KNOWN_TOP_LEVEL_KEYS))}."
-        )
-        issues.append(
-            ValidationIssue(
-                path=key,
-                code="UNKNOWN_FIELD",
-                message=f"Unknown top-level schema field '{key}'.",
-                hint=hint,
-            )
-        )
 
-    # Description.
-    if "description" in prepared and prepared["description"] is not None:
-        if not isinstance(prepared["description"], str):
-            issues.append(
-                ValidationIssue(
-                    path="description",
-                    code="INVALID_TYPE",
-                    message=f"'description' must be a string, got {type(prepared['description']).__name__}.",
-                )
-            )
-
-    # Properties.
-    if "properties" in prepared and prepared["properties"] is not None:
-        _validate_properties(
-            prepared["properties"],
-            path_prefix="properties",
-            issues=issues,
-        )
-
-    # Vectorizer and vectorConfig.
-    _validate_vector_config(prepared, issues)
-
+def _validate_tenancy_and_sharding(
+    prepared: dict[str, Any], issues: list[ValidationIssue]
+) -> None:
     # Multi-tenancy vs sharding.
     mt_cfg = prepared.get("multiTenancyConfig")
     mt_enabled = False
@@ -660,6 +600,89 @@ def validate_collection_spec(
                     hint="Remove 'shardingConfig' (multi-tenant collections manage shards per tenant).",
                 )
             )
+
+
+def validate_collection_spec(
+    spec: dict[str, Any],
+    *,
+    name_override: str | None = None,
+    available_modules: Collection[str] | None = None,
+) -> tuple[dict[str, Any], list[ValidationIssue]]:
+    """Validate a Weaviate /v1/schema collection dict and return neutral evidence.
+
+    Args:
+        spec: Raw collection schema dict.
+        name_override: Optional CLI NAME argument overriding ``spec["class"]``.
+        available_modules: Optional set of module names enabled on the target cluster
+            (from ``GET /v1/meta``). When provided, referenced modules are verified.
+
+    Returns:
+        Tuple of ``(prepared_spec, issues)``. ``prepared_spec`` is a deep copy of
+        ``spec`` with ``name_override`` applied to ``"class"`` when given.
+    """
+    prepared = copy.deepcopy(spec)
+    issues: list[ValidationIssue] = []
+
+    if name_override is not None:
+        prepared["class"] = name_override
+
+    # Catch accidentally piped CLI response envelopes ({"data": {"class": ...}}).
+    if not check_not_cli_envelope(
+        prepared,
+        issues,
+        expected="a collection schema",
+        hint="Unwrap the inner '.data' object (e.g. via 'jq .data') before passing to --from-file.",
+        required_field="class",
+    ):
+        return prepared, issues
+
+    normalize_collection_keys(prepared, issues)
+
+    _validate_collection_name(prepared, issues)
+
+    # Catch unknown top-level keys (typos like multitenancyConfig or vector_config).
+    for key in prepared:
+        if key in KNOWN_TOP_LEVEL_KEYS or key == "name":
+            continue
+        close = difflib.get_close_matches(key, sorted(KNOWN_TOP_LEVEL_KEYS), n=1)
+        hint = (
+            f"Did you mean '{close[0]}'?"
+            if close
+            else f"Valid top-level keys: {', '.join(sorted(KNOWN_TOP_LEVEL_KEYS))}."
+        )
+        issues.append(
+            ValidationIssue(
+                path=key,
+                code="UNKNOWN_FIELD",
+                message=f"Unknown top-level schema field '{key}'.",
+                hint=hint,
+            )
+        )
+
+    # Description.
+    if ("description" in prepared and prepared["description"] is not None) and (
+        not isinstance(prepared["description"], str)
+    ):
+        issues.append(
+            ValidationIssue(
+                path="description",
+                code="INVALID_TYPE",
+                message=f"'description' must be a string, got {type(prepared['description']).__name__}.",
+            )
+        )
+
+    # Properties.
+    if "properties" in prepared and prepared["properties"] is not None:
+        _validate_properties(
+            prepared["properties"],
+            path_prefix="properties",
+            issues=issues,
+        )
+
+    # Vectorizer and vectorConfig.
+    _validate_vector_config(prepared, issues)
+
+    _validate_tenancy_and_sharding(prepared, issues)
 
     # Replication config.
     repl_cfg = prepared.get("replicationConfig")

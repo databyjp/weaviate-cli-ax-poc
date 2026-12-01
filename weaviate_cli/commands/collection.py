@@ -8,11 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import click
-from prettytable import PrettyTable
 
 from weaviate_cli.completion.complete import collection_name_complete
-from weaviate_cli.defaults import UpdateCollectionDefaults
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.formatting import render_table
 from weaviate_cli.identifiers import (
     COLLECTION,
     PROPERTY,
@@ -27,7 +26,7 @@ from weaviate_cli.runtime import (
     validate_option,
     yes_option,
 )
-from weaviate_cli.utils import (
+from weaviate_cli.specs.async_replication import (
     ASYNC_REPLICATION_CONFIG_HELP,
     parse_async_replication_config,
 )
@@ -90,8 +89,8 @@ def _render_collections_table(rows: list[dict[str, Any]]) -> None:
         click.echo("No collections found.")
         return
 
-    table = PrettyTable()
-    table.field_names = [
+    table_rows = []
+    headers = [
         "Collection",
         "Multitenancy",
         "Repl. Factor",
@@ -99,9 +98,8 @@ def _render_collections_table(rows: list[dict[str, Any]]) -> None:
         "Named Vectors",
         "Vectorizer",
     ]
-    table.align = "l"
     for row in rows:
-        table.add_row(
+        table_rows.append(
             [
                 row["name"],
                 "True" if row["multitenancy"] else "False",
@@ -111,7 +109,7 @@ def _render_collections_table(rows: list[dict[str, Any]]) -> None:
                 row["vectorizer"],
             ]
         )
-    click.echo(table)
+    render_table(headers, table_rows, align="l")
     click.echo(f"Total: {len(rows)} collections")
 
 
@@ -247,6 +245,8 @@ def create_collection_cli(
         app.valid_input(collection=collection_name, schema=prepared_spec)
         return
 
+    exists = None
+    result = None
     # Stage 2: live cluster preflight (enabled modules + conflict check).
     with app.sdk_client() as client:
         collection_man = CollectionManager(client)
@@ -281,7 +281,7 @@ def create_collection_cli(
                 if_not_exists=if_not_exists,
             )
 
-    if dry_run:
+    if result is None:
         action = "skip" if exists else "create"
         app.dry_run(
             action=action,
@@ -963,20 +963,20 @@ def delete_property_index_cli(
 )
 @click.option(
     "--async-enabled",
-    default=UpdateCollectionDefaults.async_enabled,
+    default=None,
     type=bool,
     show_default=True,
     help="Enable or disable async replication on servers before 1.38. Newer servers manage this setting.",
 )
 @click.option(
     "--replication-factor",
-    default=UpdateCollectionDefaults.replication_factor,
+    default=None,
     type=int,
     help="Replication factor.",
 )
 @click.option(
     "--vector-index",
-    default=UpdateCollectionDefaults.vector_index,
+    default=None,
     type=click.Choice(
         [
             "hnsw",
@@ -1015,31 +1015,31 @@ def delete_property_index_cli(
 )
 @click.option(
     "--description",
-    default=UpdateCollectionDefaults.description,
+    default=None,
     help="Collection description.",
 )
 @click.option(
     "--training-limit",
-    default=UpdateCollectionDefaults.training_limit,
+    default=10000,
     type=int,
     show_default=True,
     help="Training limit for PQ and SQ.",
 )
 @click.option(
     "--auto-tenant-creation",
-    default=UpdateCollectionDefaults.auto_tenant_creation,
+    default=None,
     type=bool,
     help="Enable or disable auto tenant creation.",
 )
 @click.option(
     "--auto-tenant-activation",
-    default=UpdateCollectionDefaults.auto_tenant_activation,
+    default=None,
     type=bool,
     help="Enable or disable auto tenant activation.",
 )
 @click.option(
     "--replication-deletion-strategy",
-    default=UpdateCollectionDefaults.replication_deletion_strategy,
+    default=None,
     type=click.Choice(
         ["delete_on_conflict", "no_automated_resolution", "time_based_resolution"]
     ),
@@ -1047,26 +1047,26 @@ def delete_property_index_cli(
 )
 @click.option(
     "--object-ttl-type",
-    default=UpdateCollectionDefaults.object_ttl_type,
+    default="create",
     type=click.Choice(["create", "update", "property", "disable"]),
     show_default=True,
     help="Object TTL type. Use 'disable' to turn off TTL.",
 )
 @click.option(
     "--object-ttl-time",
-    default=UpdateCollectionDefaults.object_ttl_time,
+    default=None,
     type=int,
     help="Object TTL time in seconds.",
 )
 @click.option(
     "--object-ttl-filter-expired",
     type=bool,
-    default=UpdateCollectionDefaults.object_ttl_filter_expired,
+    default=None,
     help="Filter expired objects.",
 )
 @click.option(
     "--object-ttl-property-name",
-    default=UpdateCollectionDefaults.object_ttl_property_name,
+    default=None,
     type=str,
     help="Date property name for TTL when --object-ttl-type=property.",
 )
@@ -1136,8 +1136,8 @@ def update_collection_cli(
             )
         )
         or bool(async_replication_config)
-        or (object_ttl_type != UpdateCollectionDefaults.object_ttl_type)
-        or (training_limit != UpdateCollectionDefaults.training_limit)
+        or (object_ttl_type != "create")
+        or (training_limit != 10000)
     )
 
     using_json = _resolve_spec_input(
@@ -1238,9 +1238,6 @@ def update_collection_cli(
         )
         if not dry_run:
             plan.apply()
-            result = {"collection": name, "updated": True, "warnings": plan.warnings}
-            if using_json:
-                result["updated_fields"] = sorted(prepared_spec)
 
     if dry_run:
         for warning in plan.warnings:
@@ -1255,6 +1252,13 @@ def update_collection_cli(
         )
         return
 
+    result: dict[str, Any] = {
+        "collection": name,
+        "updated": True,
+        "warnings": plan.warnings,
+    }
+    if using_json:
+        result["updated_fields"] = sorted(prepared_spec)
     app.drain_warnings(result)
 
     app.ok(
@@ -1282,20 +1286,17 @@ def delete_collection_cli(
             message=f"Deleting collection '{name}' is destructive and requires --yes.",
         )
 
-    with app.sdk_client() as client:
-        collection_man = CollectionManager(client)
-        if dry_run:
-            collection_man.require_existing_collection(name)
-        else:
-            result = collection_man.delete_collection(name)
-
     if dry_run:
+        with app.sdk_client() as client:
+            CollectionManager(client).require_existing_collection(name)
         app.dry_run(
             action="delete",
             collection=name,
             message=f"Would delete collection '{name}' and its data.",
         )
         return
+    with app.sdk_client() as client:
+        result = CollectionManager(client).delete_collection(name)
     app.ok(
         result,
         text_renderer=lambda: click.echo(f"Collection '{name}' deleted successfully."),

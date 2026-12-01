@@ -28,6 +28,10 @@ from weaviate_cli.managers.collection_sdk import (
     build_vector_configs,
 )
 from weaviate_cli.managers.object_ttl import ttl_from_patch
+from weaviate_cli.specs.async_replication import (
+    ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS,
+    ASYNC_REPLICATION_CONFIG_REMOVED_VERSION,
+)
 from weaviate_cli.specs.collection import (
     is_cross_reference_data_type,
     validate_collection_update_spec,
@@ -35,11 +39,7 @@ from weaviate_cli.specs.collection import (
 )
 from weaviate_cli.specs.collection.from_flags import update_patch_from_flags
 from weaviate_cli.specs.collection.patch import resolve_vector_index_type
-from weaviate_cli.utils import (
-    ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS,
-    ASYNC_REPLICATION_CONFIG_REMOVED_VERSION,
-    older_than_version,
-)
+from weaviate_cli.version import older_than_version
 
 
 def _enum_str(value: object) -> str:
@@ -114,6 +114,68 @@ def _resolve_flag_defaults(patch: dict[str, Any], current: Any) -> dict[str, Any
     else:
         resolved.pop("multiTenancyConfig", None)
     return resolved
+
+
+def _target_single_vector(
+    collection: str, spec: dict[str, Any], current_cfg: Any
+) -> dict[str, Any]:
+    if "vectorIndexConfig" not in spec or current_cfg.vectorizer:
+        return spec
+    named = current_cfg.vector_config
+    if not isinstance(named, dict) or not named:
+        return spec
+    if len(named) > 1:
+        raise CLIError(
+            "MISSING_VECTOR_NAME",
+            f"Collection '{collection}' has multiple named vectors; specify --vector-name to choose which vector index to update.",
+            exit_code=ExitCode.USAGE,
+            hint=f"Available named vectors: {', '.join(sorted(named))}. Or use --from-json to update multiple vectors at once.",
+        )
+    targeted = dict(spec)
+    targeted["vectorConfig"] = {next(iter(named)): targeted.pop("vectorIndexConfig")}
+    return targeted
+
+
+def _named_vector_updates(
+    collection: str, vector_config: dict[str, Any], current_cfg: Any, *, flag_mode: bool
+) -> Any:
+    existing_vc = current_cfg.vector_config or {}
+    vec_updates: list[Any] = []
+    for vec_name, vec_patch in vector_config.items():
+        if existing_vc and vec_name not in existing_vc:
+            available = ", ".join(sorted(existing_vc.keys()))
+            raise CLIError(
+                code="VECTOR_NOT_FOUND",
+                message=f"Named vector '{vec_name}' does not exist in collection '{collection}'.",
+                exit_code=ExitCode.NOT_FOUND,
+                hint=f"Available named vectors: {available}."
+                + (
+                    ""
+                    if flag_mode
+                    else " Use 'collection add-vector' to add a new vector."
+                ),
+            )
+        existing_type = None
+        if not flag_mode and vec_name in existing_vc:
+            existing_type = _enum_str(
+                existing_vc[vec_name].vector_index_config.vector_index_type()
+            )
+        nested = isinstance(vec_patch.get("vectorIndexConfig"), dict)
+        index_update = _prepare_vector_index_update(
+            collection,
+            vec_patch["vectorIndexConfig"] if nested else vec_patch,
+            vector_name=vec_name,
+            nested=nested,
+            flag_mode=flag_mode,
+            live_type=existing_type,
+            explicit_type=vec_patch.get("vectorIndexType"),
+        )
+        vec_updates.append(
+            wvc.Reconfigure.Vectors.update(
+                name=vec_name, vector_index_config=index_update
+            )
+        )
+    return vec_updates[0] if len(vec_updates) == 1 else vec_updates
 
 
 class CollectionManager:
@@ -560,24 +622,8 @@ class CollectionManager:
                 multi_tenancy_config=None,
                 object_ttl_config=None,
             )
-        if (
-            auto_target_single_vector
-            and "vectorIndexConfig" in spec
-            and not current_cfg.vectorizer
-        ):
-            named = current_cfg.vector_config
-            if isinstance(named, dict) and named:
-                if len(named) > 1:
-                    raise CLIError(
-                        "MISSING_VECTOR_NAME",
-                        f"Collection '{collection}' has multiple named vectors; specify --vector-name to choose which vector index to update.",
-                        exit_code=ExitCode.USAGE,
-                        hint=f"Available named vectors: {', '.join(sorted(named))}. Or use --from-json to update multiple vectors at once.",
-                    )
-                spec = dict(spec)
-                spec["vectorConfig"] = {
-                    next(iter(named)): spec.pop("vectorIndexConfig")
-                }
+        if auto_target_single_vector:
+            spec = _target_single_vector(collection, spec, current_cfg)
         if "description" in spec:
             update_kwargs["description"] = spec["description"]
 
@@ -647,45 +693,9 @@ class CollectionManager:
                 explicit_type=vic.get("vectorIndexType"),
             )
 
-        if "vectorConfig" in spec and spec["vectorConfig"] is not None:
-            existing_vc = current_cfg.vector_config or {}
-            vec_updates: list[Any] = []
-            for vec_name, vec_patch in spec["vectorConfig"].items():
-                if existing_vc and vec_name not in existing_vc:
-                    available = ", ".join(sorted(existing_vc.keys()))
-                    raise CLIError(
-                        code="VECTOR_NOT_FOUND",
-                        message=f"Named vector '{vec_name}' does not exist in collection '{collection}'.",
-                        exit_code=ExitCode.NOT_FOUND,
-                        hint=f"Available named vectors: {available}."
-                        + (
-                            ""
-                            if flag_mode
-                            else " Use 'collection add-vector' to add a new vector."
-                        ),
-                    )
-                existing_type = None
-                if not flag_mode and vec_name in existing_vc:
-                    existing_type = _enum_str(
-                        existing_vc[vec_name].vector_index_config.vector_index_type()
-                    )
-                nested = isinstance(vec_patch.get("vectorIndexConfig"), dict)
-                index_update = _prepare_vector_index_update(
-                    collection,
-                    vec_patch["vectorIndexConfig"] if nested else vec_patch,
-                    vector_name=vec_name,
-                    nested=nested,
-                    flag_mode=flag_mode,
-                    live_type=existing_type,
-                    explicit_type=vec_patch.get("vectorIndexType"),
-                )
-                vec_updates.append(
-                    wvc.Reconfigure.Vectors.update(
-                        name=vec_name, vector_index_config=index_update
-                    )
-                )
-            update_kwargs["vector_config"] = (
-                vec_updates[0] if len(vec_updates) == 1 else vec_updates
+        if spec.get("vectorConfig") is not None:
+            update_kwargs["vector_config"] = _named_vector_updates(
+                collection, spec["vectorConfig"], current_cfg, flag_mode=flag_mode
             )
 
         if "generativeConfig" in spec and spec["generativeConfig"] is not None:

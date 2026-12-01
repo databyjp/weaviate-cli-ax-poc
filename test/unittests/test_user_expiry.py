@@ -1,7 +1,7 @@
 """DB-user expiry contracts at the CLI and SDK boundary."""
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import call, patch
 
 import httpx
@@ -11,12 +11,12 @@ from weaviate.exceptions import InsufficientPermissionsError
 from weaviate.rbac.models import UserTypes
 from weaviate.users.users import OwnUser, UserDB
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.fixture
 def config():
-    with patch("cli.ConfigManager") as factory:
+    with patch("weaviate_cli.main.ConfigManager") as factory:
         yield factory.return_value
 
 
@@ -41,7 +41,7 @@ def test_create_requests_expiry_in_the_key_issuing_call(config, denied):
     assert db.method_calls == [
         call.create(
             user_id="agent",
-            user_expires_at=datetime(2030, 1, 31, 12, tzinfo=timezone.utc),
+            user_expires_at=datetime(2030, 1, 31, 12, tzinfo=UTC),
         )
     ]
     payload = json.loads(result.stdout)
@@ -104,9 +104,7 @@ def test_invalid_expiry_invocations_do_not_connect(config, args):
 
 
 @pytest.mark.parametrize("args", [["get", "agent"], ["get"], ["list"]])
-@pytest.mark.parametrize(
-    "expires_at", [None, datetime(2000, 1, 1, tzinfo=timezone.utc)]
-)
+@pytest.mark.parametrize("expires_at", [None, datetime(2000, 1, 1, tzinfo=UTC)])
 def test_read_expiry_if_supplied_without_reinterpreting_active(
     config, args, expires_at
 ):

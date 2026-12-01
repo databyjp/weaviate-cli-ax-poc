@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import io
 import os
@@ -261,10 +262,8 @@ class WcloudInstaller:
             ) as tmp:
                 tmp.write(binary_bytes)
                 tmp_path = Path(tmp.name)
-            try:
+            with contextlib.suppress(OSError):
                 os.chmod(tmp_path, 0o755)
-            except OSError:
-                pass
             os.replace(tmp_path, dest_path)
         except OSError as exc:
             raise CLIError(

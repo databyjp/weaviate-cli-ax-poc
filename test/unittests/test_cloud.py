@@ -16,9 +16,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
 from weaviate_cli.credentials import reserve_key_file
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.main import main
 from weaviate_cli.managers.cloud_manager import (
     WCLOUD_ASSETS,
     WCLOUD_VERSION,
