@@ -227,9 +227,67 @@ def test_guide_mcp_documents_tools_proxy_and_raw(cli_runner, isolated_env):
     assert result.exit_code == 0, result.stderr
     assert "weaviate-collections-get-config" in result.stdout
     assert "weaviatectl mcp config" in result.stdout
+    assert "MCP_SERVER_WRITE_ACCESS_ENABLED" in result.stdout
     assert "mcp-proxy" in result.stdout
     assert "which mcp-proxy" in result.stdout
     assert "--raw" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("topic", "expected_snippets"),
+    [
+        (
+            "collection",
+            (
+                "## Schema & indexing best practices",
+                "DEFAULT_VECTORIZER_MODULE",
+                "indexRangeFilters",
+                "hfresh",
+                "pathseer",
+            ),
+        ),
+        (
+            "local",
+            (
+                "## Local Docker best practices",
+                "weaviatectl local start --pull",
+                "docs.weaviate.io/weaviate/release-notes",
+                "AUTOSCHEMA_ENABLED=false",
+                "DEFAULT_QUANTIZATION",
+                "LIMIT_RESOURCES=true",
+            ),
+        ),
+        (
+            "tenant",
+            (
+                "## Multi-tenancy best practices",
+                "OFFLOADED",
+            ),
+        ),
+        (
+            "alias",
+            (
+                "## Alias best practices",
+                "weaviatectl alias update",
+            ),
+        ),
+        (
+            "node",
+            (
+                "## Async indexing & node readiness",
+                "ASYNC_INDEXING=true",
+                "vector_queue_length == 0",
+            ),
+        ),
+    ],
+)
+def test_guide_topics_include_cli_best_practices(
+    cli_runner: CliRunner, topic: str, expected_snippets: tuple[str, ...]
+):
+    result = cli_runner.invoke(main, ["guide", topic])
+    assert result.exit_code == 0, result.stderr
+    for snippet in expected_snippets:
+        assert snippet in result.stdout
 
 
 def test_status_cli_json_and_text_modes(cli_runner: CliRunner):
@@ -301,6 +359,10 @@ def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(
     assert "collection create" in workflows
     assert "collection delete" not in workflows
     assert "## Connection precedence" in result.stdout
+    assert "## Modern Weaviate baseline" in result.stdout
+    assert "docs.weaviate.io/weaviate/release-notes" in result.stdout
+    assert "docs.weaviate.io/weaviate/mcp/docs-mcp-server" in result.stdout
+    assert "DEFAULT_VECTORIZER_MODULE" in result.stdout
     assert "--env-file" in result.stdout
     assert "`status`" in result.stdout
     assert "`collection`" in result.stdout
@@ -333,6 +395,18 @@ def test_guide_cli_topic_filter_and_unknown_topic(cli_runner: CliRunner):
     payload = json.loads(res_bad.stdout)
     assert payload["error"]["code"] == "UNKNOWN_TOPIC"
     assert "collection" in payload["error"]["hint"]
+
+
+def test_help_points_to_guide_topics(cli_runner: CliRunner):
+    root_help = cli_runner.invoke(main, ["--help"])
+    assert root_help.exit_code == 0
+    assert "weaviatectl guide [topic]" in root_help.stdout
+    assert "weaviatectl guide main" not in root_help.stdout
+
+    for group in ("collection", "local", "tenant"):
+        group_help = cli_runner.invoke(main, [group, "--help"])
+        assert group_help.exit_code == 0
+        assert f"weaviatectl guide {group}" in group_help.stdout
 
 
 @pytest.mark.parametrize("command", [["guide", "config"], ["local", "template"]])

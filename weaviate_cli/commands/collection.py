@@ -134,7 +134,7 @@ def collection_group() -> None:
         "\n\b\n"
         "  # Override the collection name from a file or pass inline JSON\n"
         "  weaviatectl collection create ArticlesV2 --from-file schema.json\n"
-        '  weaviatectl collection create --from-json \'{"class": "Articles", "vectorizer": "none"}\''
+        '  weaviatectl collection create --from-json \'{"class": "Articles", "vectorConfig": {"default": {"vectorizer": {"none": {}}}}}\''
     ),
 )
 @click.argument("name", required=False, default=None)
@@ -268,7 +268,7 @@ def create_collection_cli(
                     ),
                     exit_code=ExitCode.USAGE,
                     issues=live_issues,
-                    hint='Update the module names in your schema or use \'"vectorizer": "none"\'.',
+                    hint='Update the module names in your schema or use \'"vectorConfig": {"default": {"vectorizer": {"none": {}}}}\'.',
                 )
 
         if dry_run:

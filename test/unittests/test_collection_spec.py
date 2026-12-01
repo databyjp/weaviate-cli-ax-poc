@@ -25,6 +25,9 @@ def test_template_is_valid():
     prepared, issues = validate_collection_spec(parsed)
     assert issues == []
     assert prepared["class"] == "Articles"
+    assert "vectorizer" not in prepared
+    assert prepared["vectorConfig"] == {"default": {"vectorizer": {"none": {}}}}
+    assert extract_referenced_modules(prepared) == []
 
 
 def test_parse_collection_json_invalid_syntax():

@@ -22,7 +22,10 @@ from .common import (
 )
 from .keys import normalize_collection_keys
 
-SCHEMA_MODULE_HINT = ' Use "vectorizer": "none" for bring-your-own vectors.'
+SCHEMA_MODULE_HINT = (
+    ' Use "vectorConfig": {"default": {"vectorizer": {"none": {}}}} '
+    "for bring-your-own vectors."
+)
 
 KNOWN_TOP_LEVEL_KEYS: frozenset[str] = frozenset(
     {
@@ -67,7 +70,11 @@ _DATA_TYPE_ALIASES: dict[str, str] = {
 COLLECTION_TEMPLATE: dict[str, Any] = {
     "class": "Articles",
     "description": "Collection description",
-    "vectorizer": "none",
+    "vectorConfig": {
+        "default": {
+            "vectorizer": {"none": {}},
+        },
+    },
     "properties": [
         {
             "name": "title",
@@ -78,6 +85,13 @@ COLLECTION_TEMPLATE: dict[str, Any] = {
             "name": "body",
             "dataType": ["text"],
             "description": "Document body",
+        },
+        {
+            "name": "category",
+            "dataType": ["text"],
+            "description": "Exact-match filter category",
+            "tokenization": "field",
+            "indexSearchable": False,
         },
     ],
     "multiTenancyConfig": {

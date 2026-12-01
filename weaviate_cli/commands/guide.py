@@ -14,6 +14,7 @@ from weaviate_cli.help_text import (
     connection_precedence,
     exit_codes,
 )
+from weaviate_cli.local.templates import WEAVIATE_PINNED_VERSION
 from weaviate_cli.managers.cloud_manager import FREE_TIER_LIMITS_SUMMARY
 from weaviate_cli.runtime import (
     CommandContext,
@@ -149,6 +150,84 @@ def _render_command_detail_markdown(cmd: click.Command, path: str) -> list[str]:
     return lines
 
 
+def _job_notes(topic: str) -> tuple[str, ...]:
+    lookup = f"weaviatectl {topic} get <id> --backend <backend> --wait-seconds 60"
+    notes = [
+        "## Check an existing job",
+        f"- Run `{lookup}` with the original job ID and backend. The wait limits polling; client cleanup has a separate one-second timeout. Omit `--wait-seconds` to check once.",
+    ]
+    if topic == "backup":
+        notes.append(
+            "- For a restore, add `--restore`. Repeat any `--bucket` and `--path` used at submission so the lookup uses the original storage location."
+        )
+    notes.extend(
+        [
+            "- `WAIT_TIMEOUT` means the CLI did not observe completion, not that the job failed. Repeat the same `get` command; do not resubmit the job.",
+            "",
+        ]
+    )
+    return tuple(notes)
+
+
+_TOPIC_NOTES: dict[str, tuple[str, ...]] = {
+    "alias": (
+        "## Alias best practices",
+        "- **Zero-downtime migrations:** For incompatible schema or quantization changes, create and backfill a new collection, then atomically repoint traffic with `weaviatectl alias update <alias> <new-collection>`.",
+        "- **Scope:** Use aliases for application queries and object access, not schema administration (`collection` DDL targets the underlying collection).",
+        "",
+    ),
+    "backup": _job_notes("backup"),
+    "cloud": (
+        "## Important notes for Weaviate Cloud",
+        f"- **Free-tier limits:** {FREE_TIER_LIMITS_SUMMARY} Creating a second collection fails with HTTP 429 (`USAGE_LIMIT_EXCEEDED`), and `SUSPENDED` free clusters still count toward the 1-cluster-per-user limit across all organizations.",
+        "- **One-time admin API key:** `cloud create --wait` and `cloud get` require `--write-env`, `--write-config`, or `--include-key`. Use a durable path in `.gitignore`, not `.venv/`. Existing credentials block the call. Use `cloud status` for polling without consuming a key.",
+        "- If every file save fails after issuance, recover the key from stdout even on exit 1. Do not log the output or repeat provisioning.",
+        "- **Browser OAuth login:** `cloud login` requires an interactive terminal with a local browser (`127.0.0.1` loopback). Run `cloud whoami` first; in non-TTY shells, fail fast and ask the user to run `weaviatectl cloud login`.",
+        "- **Credentials & network access:** `wcloud` reads its credentials from `~/Library/Application Support/wcloud` (macOS) or `~/.config/wcloud` (Linux) and requires outbound network access. In restricted shells or agent sandboxes, allow access to those or run `cloud` commands outside the sandbox.",
+        "- **`wcloud` binary resolution:** `WEAVIATE_WCLOUD_PATH` > `$PATH` > `~/.cache/weaviate-cli/bin/wcloud`. No silent auto-downloads in non-TTY mode; pass `--install-wcloud` or run `weaviatectl cloud install-wcloud` for SHA-256 verified install.",
+        "",
+    ),
+    "collection": (
+        "## Schema & indexing best practices",
+        '- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`. Always configure vectors per collection in `vectorConfig` rather than legacy top-level `vectorizer`. If mixing body-only precomputed vectors with managed `text2vec-transformers`, set `"vectorizeClassName": false` (`properties`/`source_properties` alone still prepends the collection name).',
+        '- **Property indexes & tokenization:** On `text`, Weaviate enables `indexFilterable` and `indexSearchable` by default. Use `"tokenization": "field"` (with `"indexSearchable": false` if not BM25-searched) for IDs, SKUs, and categories; `"lowercase"` to preserve punctuation; and disable both on display-only or vector-only properties. Weaviate leaves `indexRangeFilters` off (`false`) by default — enable it on scalar `int`, `number`, and `date` properties used with `<`, `<=`, `>`, `>=` (not `*_array`).',
+        "- **Vector indexes, quantization & filtered HNSW:** Use `flat` for small collections/tenants, `hnsw` + `rq` (`bits: 8`, or `bits: 4` on 1.40+ HNSW only) for larger in-RAM indexes, and `hfresh` (GA 1.38, disk postings with 1-bit/8-bit RQ; cosine or L2) when RAM is tight with SSD I/O. Once enabled, quantization cannot be disabled in place and RQ bit width cannot change. Weaviate defaults HNSW filtering to `acorn`; switch to `pathseer` (1.40+) in place via `collection update` without reindexing for heavy or low-selectivity filters.",
+        "- **In-place evolution, TTL & aliases:** Drop unused inverted indexes via `collection delete-property-index`. `collection add-vector` does not backfill existing objects. `collection delete-vector` irreversibly deletes the index and stored embeddings in the background — wait until `collection get` no longer lists the vector before reusing its name. Configure `objectTtlConfig` at creation (requires `OBJECTS_TTL_DELETE_SCHEDULE` on the server). For incompatible schema changes, backfill a new collection and swap with `weaviatectl alias update`.",
+        "",
+    ),
+    "export": _job_notes("export"),
+    "local": (
+        "## Local Docker best practices",
+        f"- **Managed Compose & pinned image:** Use `weaviatectl local start` (`cr.weaviate.io/semitechnologies/weaviate:latest` + multi-arch `snowflake-snowflake-arctic-embed-m-v1.5-onnx`, or `--vectorizer none`) or `weaviatectl local template` (pinned to `{WEAVIATE_PINNED_VERSION}`) rather than hand-writing legacy Docker Hub Compose files.",
+        "- **Staying on the latest release:** By default, `weaviatectl local start` only pulls missing images, so a previously cached `:latest` tag can be stale. Pass `weaviatectl local start --pull` to refresh images, or check the [release matrix](https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases) and [GitHub releases](https://github.com/weaviate/weaviate/releases) to pin the latest compatible server + SDK pair in `local template`.",
+        "- **Weaviate 1.40+ server env notes:** `DEFAULT_VECTORIZER_MODULE` is ignored in 1.40+. Set `AUTOSCHEMA_ENABLED=false` for explicit schemas (Weaviate enables auto-schema by default; `weaviatectl local template` sets it to `false`). Self-hosted Weaviate defaults `DEFAULT_QUANTIZATION` to `none` (set `rq-8` or `rq-4` to opt new HNSW indexes in). `LIMIT_RESOURCES=true` can override `GOMEMLIMIT` and sets a soft Go runtime cap only (not sidecars or OS page cache).",
+        "- **Security boundary (`weaviatectl local` defaults):** By default, `weaviatectl local start` and `local template` bind loopback with anonymous access and `/v1/mcp` write access enabled (bare self-hosted Weaviate disables `/v1/mcp` by default). Before exposing beyond local development, disable `AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED`, enable API-key/RBAC auth, and set `MCP_SERVER_WRITE_ACCESS_ENABLED=false` unless writes are needed.",
+        "",
+    ),
+    "mcp": (
+        "## Native Weaviate MCP (`/v1/mcp`)",
+        "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (off by default on bare self-hosted Weaviate; enabled by default on Weaviate Cloud and by `weaviatectl local start`).",
+        "- **Exposed tools:** `weaviate-collections-get-config`, `weaviate-tenants-list`, `weaviate-query-hybrid`, and `weaviate-objects-upsert` (authenticated with your Bearer API key under standard RBAC).",
+        "- **Auth & write access:** `/v1/mcp` inherits the cluster's authentication and RBAC settings — enabling MCP does not secure an anonymous deployment. Leave `MCP_SERVER_WRITE_ACCESS_ENABLED` off unless clients need object writes.",
+        "- **Secret safety (`weaviatectl` default):** `weaviatectl mcp config` references `${WEAVIATE_API_KEY}` (or `${env:WEAVIATE_API_KEY}` for VS Code) by default so credentials are not printed or committed; pass `--include-key` only when explicitly embedding a key into a gitignored client config.",
+        "- **File-ready export (`--raw`):** Pass `--raw` to emit only the bare MCP config JSON snippet to `stdout` for direct redirection (e.g., `weaviatectl --env-file .env mcp config --client claude-code --raw > .mcp.json`); warnings and client prerequisites are written to `stderr`. Mutually exclusive with explicit `--json`.",
+        '- **Claude Desktop (`--client claude-desktop`):** Bridges Streamable HTTP over stdio using `mcp-proxy` (not bundled with `weaviatectl`). Install it separately (`uv tool install mcp-proxy`, `pipx install mcp-proxy`, or `pip install mcp-proxy`) and, if Claude Desktop\'s GUI `PATH` cannot locate it, set `"command"` to the absolute path from `which mcp-proxy` (macOS/Linux) or `where mcp-proxy` (Windows).',
+        "",
+    ),
+    "node": (
+        "## Async indexing & node readiness",
+        "- **Draining `ASYNC_INDEXING=true`:** Write completion and `/v1/.well-known/ready` (`weaviatectl status`) do not prove vectors are indexed. Check `weaviatectl node list --collection <name>` and verify every expected `(node, shard)` reports loaded, `READY`, and `vector_queue_length == 0`. Missing shard reports do not establish readiness.",
+        "",
+    ),
+    "tenant": (
+        "## Multi-tenancy best practices",
+        "- **Collection layout:** When tenants share a schema, enable multi-tenancy on one collection rather than creating a collection per tenant.",
+        "- **Tenant states:** `ACTIVE` serves requests, `INACTIVE` keeps data on local disk, and `OFFLOADED` stores data in object storage. Allow reactivation time before serving requests from `INACTIVE` or `OFFLOADED` tenants.",
+        "",
+    ),
+}
+
+
 def render_guide_markdown(
     root: click.Group,
     *,
@@ -157,46 +236,7 @@ def render_guide_markdown(
     """Render a compact Markdown reference dynamically from the live Click command tree."""
     if topic is not None:
         target_cmd = root.commands[topic]
-        extra_notes: list[str] = []
-        if topic == "cloud":
-            extra_notes = [
-                "## Important notes for Weaviate Cloud",
-                f"- **Free-tier limits:** {FREE_TIER_LIMITS_SUMMARY} Creating a second collection fails with HTTP 429 (`USAGE_LIMIT_EXCEEDED`), and `SUSPENDED` free clusters still count toward the 1-cluster-per-user limit across all organizations.",
-                "- **One-time admin API key:** `cloud create --wait` and `cloud get` require `--write-env`, `--write-config`, or `--include-key`. Use a durable path in `.gitignore`, not `.venv/`. Existing credentials block the call. Use `cloud status` for polling without consuming a key.",
-                "- If every file save fails after issuance, recover the key from stdout even on exit 1. Do not log the output or repeat provisioning.",
-                "- **Browser OAuth login:** `cloud login` requires an interactive terminal with a local browser (`127.0.0.1` loopback). Run `cloud whoami` first; in non-TTY shells, fail fast and ask the user to run `weaviatectl cloud login`.",
-                "- **Credentials & network access:** `wcloud` reads its credentials from `~/Library/Application Support/wcloud` (macOS) or `~/.config/wcloud` (Linux) and requires outbound network access. In restricted shells or agent sandboxes, allow access to those or run `cloud` commands outside the sandbox.",
-                "- **`wcloud` binary resolution:** `WEAVIATE_WCLOUD_PATH` > `$PATH` > `~/.cache/weaviate-cli/bin/wcloud`. No silent auto-downloads in non-TTY mode; pass `--install-wcloud` or run `weaviatectl cloud install-wcloud` for SHA-256 verified install.",
-                "",
-            ]
-        elif topic in {"backup", "export"}:
-            lookup = (
-                f"weaviatectl {topic} get <id> --backend <backend> --wait-seconds 60"
-            )
-            extra_notes = [
-                "## Check an existing job",
-                f"- Run `{lookup}` with the original job ID and backend. The wait limits polling; client cleanup has a separate one-second timeout. Omit `--wait-seconds` to check once.",
-            ]
-            if topic == "backup":
-                extra_notes.append(
-                    "- For a restore, add `--restore`. Repeat any `--bucket` and `--path` used at submission so the lookup uses the original storage location."
-                )
-            extra_notes.extend(
-                [
-                    "- `WAIT_TIMEOUT` means the CLI did not observe completion, not that the job failed. Repeat the same `get` command; do not resubmit the job.",
-                    "",
-                ]
-            )
-        elif topic == "mcp":
-            extra_notes = [
-                "## Native Weaviate MCP (`/v1/mcp`)",
-                "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (enabled by default on Weaviate Cloud and by `weaviatectl local start`).",
-                "- **Exposed tools:** `weaviate-collections-get-config`, `weaviate-tenants-list`, `weaviate-query-hybrid`, and `weaviate-objects-upsert` (authenticated with your Bearer API key under standard RBAC).",
-                "- **Secret safety:** `mcp config` references `${WEAVIATE_API_KEY}` (or `${env:WEAVIATE_API_KEY}` for VS Code) by default so credentials are not printed or committed; pass `--include-key` only when explicitly embedding a key into a gitignored client config.",
-                "- **File-ready export (`--raw`):** Pass `--raw` to emit only the bare MCP config JSON snippet to `stdout` for direct redirection (e.g., `weaviatectl --env-file .env mcp config --client claude-code --raw > .mcp.json`); warnings and client prerequisites are written to `stderr`. Mutually exclusive with explicit `--json`.",
-                '- **Claude Desktop (`--client claude-desktop`):** Bridges Streamable HTTP over stdio using `mcp-proxy` (not bundled with `weaviatectl`). Install it separately (`uv tool install mcp-proxy`, `pipx install mcp-proxy`, or `pip install mcp-proxy`) and, if Claude Desktop\'s GUI `PATH` cannot locate it, set `"command"` to the absolute path from `which mcp-proxy` (macOS/Linux) or `where mcp-proxy` (Windows).',
-                "",
-            ]
+        extra_notes = list(_TOPIC_NOTES.get(topic, ()))
         lines = [
             f"# weaviatectl guide: {topic}",
             "",
@@ -215,6 +255,13 @@ def render_guide_markdown(
         "## Scope & surface boundaries",
         "- **CLI (`weaviatectl`)**: Local Docker (`local`) and Weaviate Cloud (`cloud`, via `wcloud`) lifecycle, cluster status, collections, tenants, aliases, nodes, shards, replication, backups, exports, roles, users, and OIDC groups.",
         "- **Native MCP (`/v1/mcp`) or SDKs**: Querying, searching, or upserting object data.",
+        "",
+        "## Modern Weaviate baseline",
+        "- **Versions & live docs:** Check the running server with `weaviatectl status` before choosing APIs. For new deployments or upgrades, check the [release matrix](https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases) (or [GitHub releases](https://github.com/weaviate/weaviate/releases)) for the latest stable server + SDK pair, pull from `cr.weaviate.io/semitechnologies/weaviate` (not Docker Hub), and use [Hosted Docs MCP](https://docs.weaviate.io/weaviate/mcp/docs-mcp-server) when available.",
+        f"- **Local images:** Use `weaviatectl local start` (`:latest`; pass `--pull` to refresh a cached tag) or `weaviatectl local template` (pinned `{WEAVIATE_PINNED_VERSION}`) with native `/v1/mcp` enabled rather than legacy Docker Hub Compose files.",
+        "- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`; configure vectors per collection in `vectorConfig` instead of legacy top-level `vectorizer`.",
+        "- **Indexing & filters:** Prefer `hnsw` + Rotational Quantization (`rq` 8-bit, or 4-bit on 1.40+) for larger RAM-backed indexes, `hfresh` (GA 1.38) for disk-backed workloads, and `pathseer` (1.40+, switchable in place) for heavy/low-selectivity HNSW filters.",
+        "- **Topic best practices:** Run `weaviatectl guide <topic>` (`collection`, `local`, `tenant`, `alias`, `node`, `mcp`, `cloud`, `backup`) for version-current rules and gotchas.",
         "",
         f"## {CONNECTION_PRECEDENCE_TEXT}",
         *connection_precedence(markdown=True),

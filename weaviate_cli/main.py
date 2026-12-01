@@ -50,7 +50,7 @@ Weaviate's native MCP endpoint (/v1/mcp) or an SDK.
   Structured JSON envelope (data/error/metadata) is enabled automatically when
   stdout is not a TTY; override with --json or --no-json.
   Exit codes: {exit_codes(markdown=False)}.
-  Tip: run 'weaviatectl status' to inspect connectivity/modules, or 'weaviatectl guide' for a full reference.
+  Tip: run 'weaviatectl status' to inspect connectivity/modules, or 'weaviatectl guide [topic]' for workflows, full syntax, and Weaviate best practices.
 """
 
 
