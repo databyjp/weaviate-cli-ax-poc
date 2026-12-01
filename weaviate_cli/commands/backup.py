@@ -5,15 +5,8 @@ from __future__ import annotations
 import asyncio
 
 import click
-from prettytable import PrettyTable
 
-from weaviate_cli.defaults import (
-    COMPRESSION_LEVEL_CHOICES,
-    CancelBackupDefaults,
-    CreateBackupDefaults,
-    GetBackupDefaults,
-    RestoreBackupDefaults,
-)
+from weaviate_cli.formatting import render_table
 from weaviate_cli.identifiers import (
     BACKUP_OR_EXPORT_ID,
     resource_names,
@@ -24,6 +17,7 @@ from weaviate_cli.runtime import (
     CommandContext,
     yes_option,
 )
+from weaviate_cli.specs.backup import COMPRESSION_LEVEL_CHOICES
 
 BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
 
@@ -77,18 +71,17 @@ def _render_backups(result: dict) -> None:
     if not rows:
         click.echo(f"No backups found on backend '{result['backend']}'.")
     else:
-        table = PrettyTable()
-        table.field_names = [
+        table_rows = []
+        headers = [
             "Backup ID",
             "Status",
             "Collections",
             "Started At",
             "Size (GB)",
         ]
-        table.align = "l"
         for row in rows:
             cols_str = ", ".join(row["collections"]) if row["collections"] else "-"
-            table.add_row(
+            table_rows.append(
                 [
                     row["backup_id"],
                     row["status"],
@@ -99,7 +92,7 @@ def _render_backups(result: dict) -> None:
                     else "-",
                 ]
             )
-        click.echo(table)
+        render_table(headers, table_rows, align="l")
         click.echo(f"Total: {len(rows)} backup(s)")
 
 
@@ -117,7 +110,7 @@ def backup_group() -> None:
         "  weaviate-cli backup list --backend filesystem --sort-asc"
     ),
 )
-@_backend_option(GetBackupDefaults.backend)
+@_backend_option("s3")
 @click.option(
     "--sort-asc",
     is_flag=True,
@@ -150,56 +143,56 @@ def list_backups_cli(
     ),
 )
 @click.argument("backup_id")
-@_backend_option(CreateBackupDefaults.backend)
+@_backend_option("s3")
 @click.option(
     "--include",
-    default=CreateBackupDefaults.include,
+    default=None,
     callback=unqualified_collections,
     help="Comma separated list of collections to include in the backup.",
 )
 @click.option(
     "--exclude",
-    default=CreateBackupDefaults.exclude,
+    default=None,
     callback=unqualified_collections,
     help="Comma separated list of collections to exclude from the backup.",
 )
 @click.option(
     "--cpu-for-backup",
-    default=CreateBackupDefaults.cpu_for_backup,
+    default=40,
     type=int,
-    help=f"Percentage of CPU to use for the backup (default: {CreateBackupDefaults.cpu_for_backup}).",
+    help=f"Percentage of CPU to use for the backup (default: {40}).",
 )
 @click.option(
     "--compression-level",
-    default=CreateBackupDefaults.compression_level,
+    default=None,
     type=click.Choice(list(COMPRESSION_LEVEL_CHOICES), case_sensitive=False),
     help="Backup compression level (e.g. default, best-speed, best-compression, zstd-default, no-compression).",
 )
 @click.option(
     "--bucket",
-    default=CreateBackupDefaults.bucket,
+    default=None,
     help="Custom storage bucket/container name (s3, gcs, azure; requires --path).",
 )
 @click.option(
     "--path",
-    default=CreateBackupDefaults.path,
+    default=None,
     help="Custom storage path within the backend or bucket.",
 )
 @click.option(
     "--include-roles",
-    default=CreateBackupDefaults.include_roles,
+    default=None,
     callback=resource_names,
     help="Comma separated list of RBAC role names to include in the backup.",
 )
 @click.option(
     "--include-users",
-    default=CreateBackupDefaults.include_users,
+    default=None,
     callback=resource_names,
     help="Comma separated list of DB user IDs to include in the backup.",
 )
 @click.option(
     "--incremental-base-backup-id",
-    default=CreateBackupDefaults.incremental_base_backup_id,
+    default=None,
     help="Backup ID of the previous backup to create an incremental backup from.",
 )
 def create_backup_cli(
@@ -244,11 +237,11 @@ def create_backup_cli(
 
 @backup_group.command("get")
 @click.argument("backup_id")
-@_backend_option(GetBackupDefaults.backend)
+@_backend_option("s3")
 @click.option(
     "--restore",
     is_flag=True,
-    default=GetBackupDefaults.restore,
+    default=False,
     help="Get the status of the restoration job instead of the backup job.",
 )
 @click.option(
@@ -313,51 +306,51 @@ def get_backup_cli(
     ),
 )
 @click.argument("backup_id")
-@_backend_option(RestoreBackupDefaults.backend)
+@_backend_option("s3")
 @click.option(
     "--include",
-    default=RestoreBackupDefaults.include,
+    default=None,
     callback=unqualified_collections,
     help="Comma separated list of collections to include in restore.",
 )
 @click.option(
     "--exclude",
-    default=RestoreBackupDefaults.exclude,
+    default=None,
     callback=unqualified_collections,
     help="Comma separated list of collections to exclude from restore.",
 )
 @click.option(
     "--override-alias",
     is_flag=True,
-    default=RestoreBackupDefaults.override_alias,
+    default=False,
     help="Override existing collection aliases during restore.",
 )
 @click.option(
     "--roles-restore",
-    default=RestoreBackupDefaults.roles_restore,
+    default=None,
     type=click.Choice(["all", "none", "noRestore"], case_sensitive=False),
     help="Restore RBAC roles from backup ('all' or 'none'/'noRestore').",
 )
 @click.option(
     "--users-restore",
-    default=RestoreBackupDefaults.users_restore,
+    default=None,
     type=click.Choice(["all", "none", "noRestore"], case_sensitive=False),
     help="Restore DB users from backup ('all' or 'none'/'noRestore').",
 )
 @click.option(
     "--cpu-for-restore",
-    default=RestoreBackupDefaults.cpu_for_restore,
+    default=None,
     type=int,
     help="Percentage of CPU to allocate for the restore.",
 )
 @click.option(
     "--bucket",
-    default=RestoreBackupDefaults.bucket,
+    default=None,
     help="Custom storage bucket/container name (s3, gcs, azure; requires --path).",
 )
 @click.option(
     "--path",
-    default=RestoreBackupDefaults.path,
+    default=None,
     help="Custom storage path within the backend or bucket.",
 )
 @yes_option("Confirm restoring the backup onto the cluster.")
@@ -415,21 +408,21 @@ def restore_backup_cli(
     ),
 )
 @click.argument("backup_id", type=BACKUP_OR_EXPORT_ID)
-@_backend_option(CancelBackupDefaults.backend)
+@_backend_option("s3")
 @click.option(
     "--restore",
     is_flag=True,
-    default=CancelBackupDefaults.restore,
+    default=False,
     help="Cancel an in-progress restore operation instead of a backup creation.",
 )
 @click.option(
     "--bucket",
-    default=CancelBackupDefaults.bucket,
+    default=None,
     help="Custom storage bucket/container name (s3, gcs, azure; requires --path).",
 )
 @click.option(
     "--path",
-    default=CancelBackupDefaults.path,
+    default=None,
     help="Custom storage path within the backend or bucket.",
 )
 def cancel_backup_cli(

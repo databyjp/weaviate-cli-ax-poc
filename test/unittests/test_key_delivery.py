@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
 from weaviate_cli.credentials import reserve_key_file
 from weaviate_cli.errors import CLIError
+from weaviate_cli.main import main
 
 
 @pytest.fixture(params=[["create", "reader"], ["update", "reader", "--rotate-api-key"]])
@@ -38,7 +38,7 @@ def test_unsafe_user_destination_blocks_before_connecting(
     profile = tmp_path / "profile.json"
     original = b'{"auth": {"type": "user", "reader": "previous-key"}}\n'
     profile.write_bytes(original)
-    with patch("weaviate_cli.utils.get_client_from_context") as connect:
+    with patch("weaviate_cli.main.ConfigManager.get_client") as connect:
         result = invoke_user(profile, user_command, options)
     assert result.exit_code == 2
     assert profile.read_bytes() == original
@@ -62,7 +62,7 @@ def test_user_key_goes_only_to_selected_destinations(
     )
     if close_fails:
         client.close.side_effect = RuntimeError("issued-key")
-    with patch("weaviate_cli.utils.get_client_from_context", return_value=client):
+    with patch("weaviate_cli.main.ConfigManager.get_client", return_value=client):
         result = invoke_user(profile, user_command, options, text=text)
     warning = "Could not close the Weaviate client."
     assert result.stderr == (f"Warning: {warning}\n" if close_fails else "")
@@ -96,7 +96,7 @@ def test_post_issuance_change_preserves_both_user_keys(tmp_path, user_command, t
         issue_key
     )
     client.close.side_effect = RuntimeError("issued-key")
-    with patch("weaviate_cli.utils.get_client_from_context", return_value=client):
+    with patch("weaviate_cli.main.ConfigManager.get_client", return_value=client):
         result = invoke_user(profile, user_command, ["--store"], text=text)
     assert result.exit_code == 1 and "do not repeat" in result.stderr
     assert "issued-key" in result.stdout and "issued-key" not in result.stderr
@@ -134,12 +134,12 @@ def test_racing_non_cli_writer_at_publication_keeps_both_files(tmp_path):
             dest.write_bytes(b"intervening file")
         return link(source, target, **kwargs)
 
-    with reserve_key_file(dest, "user", user="reader") as target:
-        with (
-            patch("os.link", side_effect=race),
-            pytest.raises(OSError, match="Previous file retained"),
-        ):
-            target.save("new-key")
+    with (
+        reserve_key_file(dest, "user", user="reader") as target,
+        patch("os.link", side_effect=race),
+        pytest.raises(OSError, match="Previous file retained"),
+    ):
+        target.save("new-key")
     assert dest.read_bytes() == b"intervening file"
     assert (
         tmp_path / ".profile.json.weaviate-key-lock" / "original"

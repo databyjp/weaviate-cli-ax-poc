@@ -12,9 +12,9 @@ import click
 import pytest
 from click.shell_completion import BashComplete
 
-from cli import main
 from weaviate_cli.commands.collection import collection_group
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.main import main
 from weaviate_cli.specs.collection import (
     VALID_DISTANCE_METRICS,
     VALID_FILTER_STRATEGIES,
@@ -31,7 +31,7 @@ class RejectSDK:
             sys.exit(f'CLI attempted to import {fullname}')
 
 sys.meta_path.insert(0, RejectSDK())
-from cli import main
+from weaviate_cli.main import main
 main(prog_name='weaviate-cli')
 """
 

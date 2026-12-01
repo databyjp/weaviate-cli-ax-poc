@@ -6,11 +6,6 @@ import asyncio
 
 import click
 
-from weaviate_cli.defaults import (
-    CancelExportCollectionDefaults,
-    CreateExportCollectionDefaults,
-    GetExportCollectionDefaults,
-)
 from weaviate_cli.identifiers import BACKUP_OR_EXPORT_ID, unqualified_collections
 from weaviate_cli.runtime import (
     AXGroup,
@@ -66,22 +61,22 @@ def export_group() -> None:
 
 @export_group.command("create")
 @click.argument("export_id")
-@_backend_option(CreateExportCollectionDefaults.backend)
+@_backend_option("filesystem")
 @click.option(
     "--file-format",
-    default=CreateExportCollectionDefaults.file_format,
+    default="parquet",
     type=click.Choice(["parquet"]),
-    help=f"Export file format (default: '{CreateExportCollectionDefaults.file_format}').",
+    help=f"Export file format (default: '{'parquet'}').",
 )
 @click.option(
     "--include",
-    default=CreateExportCollectionDefaults.include,
+    default=None,
     callback=unqualified_collections,
     help="Comma separated list of collections to include in the export.",
 )
 @click.option(
     "--exclude",
-    default=CreateExportCollectionDefaults.exclude,
+    default=None,
     callback=unqualified_collections,
     help="Comma separated list of collections to exclude from the export.",
 )
@@ -114,7 +109,7 @@ def create_export_cli(
 
 @export_group.command("get")
 @click.argument("export_id")
-@_backend_option(GetExportCollectionDefaults.backend)
+@_backend_option("filesystem")
 @click.option(
     "--wait-seconds",
     type=click.IntRange(min=1),
@@ -149,7 +144,7 @@ def get_export_cli(
 
 @export_group.command("cancel")
 @click.argument("export_id", type=BACKUP_OR_EXPORT_ID)
-@_backend_option(CancelExportCollectionDefaults.backend)
+@_backend_option("filesystem")
 def cancel_export_cli(
     app: CommandContext,
     export_id: str,

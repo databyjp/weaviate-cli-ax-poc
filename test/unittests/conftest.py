@@ -15,10 +15,10 @@ def cli_stdout():
     """Invoke the real command with a mocked SDK client and return successful stdout."""
     from click.testing import CliRunner
 
-    from cli import main
+    from weaviate_cli.main import main
 
     def invoke(client, args: str) -> str:
-        with patch("cli.ConfigManager") as config:
+        with patch("weaviate_cli.main.ConfigManager") as config:
             config.return_value.get_client.return_value = client
             result = CliRunner(mix_stderr=False).invoke(main, args)
         assert result.exit_code == 0, (result.stdout, result.stderr, result.exception)

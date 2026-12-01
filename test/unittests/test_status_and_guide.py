@@ -15,7 +15,7 @@ from weaviate.exceptions import (
     WeaviateConnectionError,
 )
 
-from cli import main
+from weaviate_cli.main import main
 from weaviate_cli.managers.status_manager import StatusManager, probe_mcp_endpoint
 
 
@@ -240,31 +240,33 @@ def test_status_cli_json_and_text_modes(cli_runner: CliRunner):
     mock_config.get_api_key.return_value = "secret"
     mock_config.get_client.return_value = client
 
-    with patch("cli.ConfigManager", return_value=mock_config):
-        with patch(
+    with (
+        patch("weaviate_cli.main.ConfigManager", return_value=mock_config),
+        patch(
             "weaviate_cli.managers.status_manager.probe_mcp_endpoint",
             return_value={
                 "endpoint": "https://demo.weaviate.cloud/v1/mcp",
                 "available": True,
             },
-        ):
-            res_json = cli_runner.invoke(main, ["status"])
-            assert res_json.exit_code == 0
-            payload = json.loads(res_json.stdout)
-            assert payload["error"] is None
-            assert payload["data"]["version"] == "1.37.2"
-            assert payload["data"]["collections"]["count"] == 0
-            assert payload["data"]["nodes"]["accessible"] is False
-            assert payload["data"]["vectorizers"] == ["text2vec-weaviate"]
-            assert payload["metadata"]["command"] == "status"
-            assert payload["metadata"]["warnings"]
-            assert "Warning:" in res_json.stderr
+        ),
+    ):
+        res_json = cli_runner.invoke(main, ["status"])
+        assert res_json.exit_code == 0
+        payload = json.loads(res_json.stdout)
+        assert payload["error"] is None
+        assert payload["data"]["version"] == "1.37.2"
+        assert payload["data"]["collections"]["count"] == 0
+        assert payload["data"]["nodes"]["accessible"] is False
+        assert payload["data"]["vectorizers"] == ["text2vec-weaviate"]
+        assert payload["metadata"]["command"] == "status"
+        assert payload["metadata"]["warnings"]
+        assert "Warning:" in res_json.stderr
 
-            res_text = cli_runner.invoke(main, ["--no-json", "status"])
-            assert res_text.exit_code == 0
-            assert "Target:      https://demo.weaviate.cloud" in res_text.stdout
-            assert "Vectorizers: text2vec-weaviate" in res_text.stdout
-            assert "Native MCP:  available" in res_text.stdout
+        res_text = cli_runner.invoke(main, ["--no-json", "status"])
+        assert res_text.exit_code == 0
+        assert "Target:      https://demo.weaviate.cloud" in res_text.stdout
+        assert "Vectorizers: text2vec-weaviate" in res_text.stdout
+        assert "Native MCP:  available" in res_text.stdout
 
 
 def test_status_cli_connection_error_returns_exit_5(cli_runner: CliRunner):
@@ -273,7 +275,7 @@ def test_status_cli_connection_error_returns_exit_5(cli_runner: CliRunner):
     mock_config.source = "default_localhost"
     mock_config.get_client.side_effect = WeaviateConnectionError("connection refused")
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         result = cli_runner.invoke(main, ["status"])
 
     assert result.exit_code == 5

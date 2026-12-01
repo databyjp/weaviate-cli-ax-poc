@@ -55,7 +55,7 @@ class DockerClient:
     runner: CommandRunner[[str | None]]
     host: str | None = None
 
-    def pinned_to_local_host(self) -> "DockerClient":
+    def pinned_to_local_host(self) -> DockerClient:
         return replace(self, host=self._local_docker_host())
 
     def run(

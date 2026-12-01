@@ -25,13 +25,17 @@ def test_partial_setup_does_not_claim_a_preexisting_collection():
     )
     sdk.collections.delete.side_effect = existing.remove
     manager = CollectionManager(sdk)
-    with patch(
-        "test.temporary_collections.temporary_name", side_effect=[owned, preexisting]
+    with (
+        patch(
+            "test.temporary_collections.temporary_name",
+            side_effect=[owned, preexisting],
+        ),
+        pytest.raises(CLIError) as collision,
+        ExitStack() as cleanup,
     ):
-        with pytest.raises(CLIError) as collision, ExitStack() as cleanup:
-            cleanup.enter_context(temporary_collection(manager, "Owned", {}))
-            assert owned in existing
-            cleanup.enter_context(temporary_collection(manager, "Collision", {}))
+        cleanup.enter_context(temporary_collection(manager, "Owned", {}))
+        assert owned in existing
+        cleanup.enter_context(temporary_collection(manager, "Collision", {}))
     assert collision.value.code == "COLLECTION_EXISTS"
     assert existing == {preexisting, "Unrelated"}
     sdk.collections.delete.assert_called_once_with(owned)

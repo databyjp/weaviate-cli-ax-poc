@@ -39,9 +39,12 @@ jobs:
         python-version: ${{ matrix.version }}
     - run: pip install -e .
     - name: Run unit tests with pytest
+      env:
+        PYTEST_ADDOPTS: >-
+          --html=test-report-${{ matrix.version }}.html --self-contained-html
       run: |
         pip install pytest-html
-        pytest test/unittests --html=test-report-${{ matrix.version }}.html --self-contained-html
+        make test
     - name: Upload test results
       if: always()
       uses: actions/upload-artifact@v5

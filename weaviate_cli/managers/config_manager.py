@@ -10,8 +10,8 @@ from weaviate_cli.config import (
 
 __all__ = [
     "ConfigManager",
+    "ResolvedConnection",
     "connection_options",
     "parse_env_file",
-    "ResolvedConnection",
     "resolve_connection",
 ]

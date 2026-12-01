@@ -16,14 +16,10 @@ from weaviate.backup.backup import (
 from weaviate.classes.backup import BackupLocation
 from weaviate.client import WeaviateAsyncClient, WeaviateClient
 
-from weaviate_cli.defaults import (
-    COMPRESSION_LEVEL_CHOICES,
-    CancelBackupDefaults,
-    CreateBackupDefaults,
-    GetBackupDefaults,
-    RestoreBackupDefaults,
-)
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.specs.backup import COMPRESSION_LEVEL_CHOICES
+
+_logger = logging.getLogger(__name__)
 
 COMPRESSION_LEVEL_MAP: dict[str, BackupCompressionLevel] = {
     "default": BackupCompressionLevel.DEFAULT,
@@ -145,7 +141,7 @@ async def wait_for_backup(
     bucket: str | None,
     path: str | None,
     seconds: int,
-    on_warning: Callable[[str], None] = logging.getLogger(__name__).warning,
+    on_warning: Callable[[str], None] = _logger.warning,
 ) -> dict:
     """Observe the specified backup or restore at its original storage location."""
     from weaviate_cli.managers.job_wait import wait_for_job
@@ -185,7 +181,7 @@ class BackupManager:
 
     def list_backups(
         self,
-        backend: str = GetBackupDefaults.backend,
+        backend: str = "s3",
         sort_asc: bool | None = None,
     ) -> dict[str, Any]:
         """Return backup rows and their total for one backend."""
@@ -214,19 +210,17 @@ class BackupManager:
 
     def create_backup(
         self,
-        backup_id: str | None = CreateBackupDefaults.backup_id,
-        backend: str = CreateBackupDefaults.backend,
+        backup_id: str | None = None,
+        backend: str = "s3",
         include: list[str] | None = None,
         exclude: list[str] | None = None,
-        cpu_for_backup: int = CreateBackupDefaults.cpu_for_backup,
-        compression_level: str | None = CreateBackupDefaults.compression_level,
-        bucket: str | None = CreateBackupDefaults.bucket,
-        path: str | None = CreateBackupDefaults.path,
+        cpu_for_backup: int = 40,
+        compression_level: str | None = None,
+        bucket: str | None = None,
+        path: str | None = None,
         include_roles: list[str] | None = None,
         include_users: list[str] | None = None,
-        incremental_base_backup_id: (
-            str | None
-        ) = CreateBackupDefaults.incremental_base_backup_id,
+        incremental_base_backup_id: (str | None) = None,
     ) -> str:
         """Submit a backup once and return the server's observed job status."""
         if not backup_id:
@@ -285,16 +279,16 @@ class BackupManager:
 
     def restore_backup(
         self,
-        backup_id: str | None = RestoreBackupDefaults.backup_id,
-        backend: str = RestoreBackupDefaults.backend,
+        backup_id: str | None = None,
+        backend: str = "s3",
         include: list[str] | None = None,
         exclude: list[str] | None = None,
-        override_alias: bool = RestoreBackupDefaults.override_alias,
-        roles_restore: str | None = RestoreBackupDefaults.roles_restore,
-        users_restore: str | None = RestoreBackupDefaults.users_restore,
-        cpu_for_restore: int | None = RestoreBackupDefaults.cpu_for_restore,
-        bucket: str | None = RestoreBackupDefaults.bucket,
-        path: str | None = RestoreBackupDefaults.path,
+        override_alias: bool = False,
+        roles_restore: str | None = None,
+        users_restore: str | None = None,
+        cpu_for_restore: int | None = None,
+        bucket: str | None = None,
+        path: str | None = None,
     ) -> str:
         """Submit a restore once and return the server's observed job status."""
         if not backup_id:
@@ -331,9 +325,9 @@ class BackupManager:
 
     def get_backup(
         self,
-        backend: str = GetBackupDefaults.backend,
-        backup_id: str | None = GetBackupDefaults.backup_id,
-        restore: bool = GetBackupDefaults.restore,
+        backend: str = "s3",
+        backup_id: str | None = None,
+        restore: bool = False,
         bucket: str | None = None,
         path: str | None = None,
     ) -> dict[str, str | list[str]]:
@@ -362,11 +356,11 @@ class BackupManager:
 
     def cancel_backup(
         self,
-        backend: str = CancelBackupDefaults.backend,
-        backup_id: str | None = CancelBackupDefaults.backup_id,
-        restore: bool = CancelBackupDefaults.restore,
-        bucket: str | None = CancelBackupDefaults.bucket,
-        path: str | None = CancelBackupDefaults.path,
+        backend: str = "s3",
+        backup_id: str | None = None,
+        restore: bool = False,
+        bucket: str | None = None,
+        path: str | None = None,
     ) -> None:
         if not backup_id:
             raise CLIError(

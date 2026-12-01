@@ -44,7 +44,7 @@ def build_client(
         elif auth_section.get("type") == "api_key":
             auth_config = weaviate.auth.AuthApiKey(api_key=auth_section["api_key"])
 
-    headers = conn.config["headers"] if "headers" in conn.config else None
+    headers = conn.config.get("headers", None)
     raw_host = conn.config.get("host", "localhost")
     rest, grpc = conn.rest, conn.grpc
 

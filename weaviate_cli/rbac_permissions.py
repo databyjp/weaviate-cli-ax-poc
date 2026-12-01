@@ -1,184 +1,59 @@
-"""
-Utility functions.
-"""
-
 from __future__ import annotations
 
-import json
-import random
-import string
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
-import click
-import semver
-
 if TYPE_CHECKING:
-    import weaviate
     from weaviate.rbac.models import PermissionsCreateType
 
-
-def get_client_from_context(ctx: click.Context) -> weaviate.WeaviateClient:
-    """
-        Get Configuration object from the specified file.
-    :param ctx:
-    :return:
-    :rtype: semi.config.configuration.Configuration
-    """
-    return ctx.obj["config"].get_client()
-
-
-def get_async_client_from_context(ctx: click.Context) -> weaviate.WeaviateAsyncClient:
-    """
-    Get asynchronous client from context.
-    """
-    return ctx.obj["config"].get_async_client()
-
-
-# Insert objects to the replicated collection
-def get_random_string(length):
-    # choose from all lowercase letter
-    letters = string.ascii_lowercase
-    result_str = "".join(random.choice(letters) for i in range(length))
-    return result_str
-
-
-def print_json_or_text(
-    data: object, json_output: bool, text_fn: Callable[[], None]
-) -> None:
-    """Output data as JSON or formatted text.
-
-    Args:
-        data: The data to serialize when json_output is True.
-        json_output: If True, emit JSON to stdout; otherwise call text_fn().
-        text_fn: A callable that prints the human-readable representation.
-    """
-    if json_output:
-        click.echo(json.dumps(data, indent=2, default=str))
-    else:
-        text_fn()
-
-
-ASYNC_REPLICATION_CONFIG_KEYS = {
-    "max_workers",
-    "hashtree_height",
-    "frequency",
-    "frequency_while_propagating",
-    "alive_nodes_checking_frequency",
-    "logging_frequency",
-    "diff_batch_size",
-    "diff_per_node_timeout",
-    "pre_propagation_timeout",
-    "propagation_timeout",
-    "propagation_limit",
-    "propagation_delay",
-    "propagation_concurrency",
-    "propagation_batch_size",
-}
-
-
-# Removed from the Weaviate server schema in v1.37.3. Still accepted by the CLI so
-# that users targeting older servers are not broken, but ignored by newer servers.
-ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS = {
-    "max_workers",
-    "alive_nodes_checking_frequency",
-}
-
-ASYNC_REPLICATION_CONFIG_REMOVED_VERSION = "1.37.3"
-
-ASYNC_REPLICATION_CONFIG_RESET = "reset"
-
-ASYNC_REPLICATION_CONFIG_HELP = (
-    "Async replication config as key=value pairs. Can be specified multiple times. "
-    "Valid keys: " + ", ".join(sorted(ASYNC_REPLICATION_CONFIG_KEYS)) + ". "
-    "All values must be integers. "
-    'Use "reset" to revert all async replication settings to server defaults (update only). '
-    "Requires Weaviate >= v1.36.0. From v1.38 onward the server controls async replication. "
-    "Deprecated keys, ignored by Weaviate >= v"
-    + ASYNC_REPLICATION_CONFIG_REMOVED_VERSION
-    + ": "
-    + ", ".join(sorted(ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS))
-    + "."
+PERMISSION_HELP_STRING = (
+    "Permission in format action[:target[:subtarget]]. Can be specified multiple times.\n\n"
+    "Available Permissions:\n\n"
+    "  Role management: create_roles, read_roles, update_roles, delete_roles\n\n"
+    "  Cluster management: read_cluster\n\n"
+    "  Backup management: manage_backups, read_backups\n\n"
+    "  Collection management: create_collections, read_collections, update_collections, delete_collections\n\n"
+    "  Tenant management: create_tenants, read_tenants, update_tenants, delete_tenants\n\n"
+    "  Data management: create_data, read_data, update_data, delete_data\n\n"
+    "  User management: create_users, read_users, update_users, delete_users, assign_and_revoke_users\n\n"
+    "  Group (OIDC) management: read_groups, assign_and_revoke_groups\n\n"
+    "  Node management: read_nodes\n\n"
+    "  Alias management: create_aliases, read_aliases, update_aliases, delete_aliases\n\n"
+    "  Replication management: create_replicate, read_replicate, update_replicate, delete_replicate\n\n"
+    "  Native MCP (/v1/mcp): create_mcp, read_mcp, update_mcp (or c/r/u shorthands like cru_mcp)\n\n"
+    "  CRUD shorthands for collections, roles, tenants, users, data, aliases, replicate:\n\n"
+    "    crud_collections:collection, cud_data:collection:tenant, rd_collections,\n\n"
+    "    crud_roles:role:scope, cud_tenants:collection:tenant, crud_users:user,\n\n"
+    "    crud_aliases:collection:alias, crud_replicate:collection:shard\n\n"
+    "Subfields:\n\n"
+    "  - *_collections:collection[,...] (comma-separated)\n\n"
+    "  - *_roles:role[,...][:all|match]\n\n"
+    "  - *_users:user[,...]\n\n"
+    "  - *_groups:group[,...][:oidc]\n\n"
+    "  - *_tenants:collection[,...][:tenant[,...]]\n\n"
+    "  - *_data:collection[,...][:tenant[,...]]\n\n"
+    "  - *_aliases:collection[,...][:alias[,...]]\n\n"
+    "  - *_replicate:collection[,...][:shard[,...]]\n\n"
+    "  - *_backups:collection[,...]\n\n"
+    "  - read_nodes:minimal (cluster-wide) or read_nodes:verbose[:collection[,...]]\n\n"
+    "  - *_mcp (no target subfield)\n\n"
+    "Examples:\n\n"
+    "  --permission crud_collections:Articles\n\n"
+    "  --permission read_data:Articles:tenant-a,tenant-b\n\n"
+    "  --permission cru_mcp\n\n"
+    "  --permission crud_replicate:Articles:shard-1\n\n"
+    "  --permission read_groups:engineering\n\n"
+    "  --permission assign_and_revoke_groups:engineering\n\n"
+    "  --permission read_backups:Articles\n\n"
+    "  --permission manage_backups:Articles\n\n"
+    "  --permission assign_and_revoke_users:user-1,user-2\n\n"
+    "  --permission crud_tenants:Articles,Books:MyTenant*\n\n"
+    "  --permission crud_roles:Admin,Editor:all\n\n"
+    "  --permission read_nodes:verbose:Articles\n\n"
+    "  --permission read_nodes:minimal\n\n"
+    "  --permission read_cluster\n\n"
+    "  --permission crud_aliases:Articles,Books:Alias*\n\n"
 )
-
-
-def parse_async_replication_config(
-    config_tuples: tuple | None,
-) -> dict | None:
-    """Parse async replication config key=value tuples into a dict.
-
-    Args:
-        config_tuples: Tuple of "key=value" strings, e.g. ("max_workers=10", "frequency=60"),
-            or a single "reset" to revert all settings to server defaults.
-
-    Returns:
-        Dict mapping parameter names to integer values, empty dict for "reset",
-        or None if empty/None.
-
-    Raises:
-        ValueError: If a key is unknown or a value is not a valid integer.
-    """
-    if not config_tuples:
-        return None
-
-    if (
-        len(config_tuples) == 1
-        and config_tuples[0].strip().lower() == ASYNC_REPLICATION_CONFIG_RESET
-    ):
-        return {}
-
-    result = {}
-    for item in config_tuples:
-        if "=" not in item:
-            raise ValueError(
-                f"Invalid async replication config format: '{item}'. Expected key=value."
-            )
-        key, value = item.split("=", 1)
-        key = key.strip()
-        value = value.strip()
-
-        if key not in ASYNC_REPLICATION_CONFIG_KEYS:
-            raise ValueError(
-                f"Unknown async replication config key: '{key}'. "
-                f"Valid keys: {', '.join(sorted(ASYNC_REPLICATION_CONFIG_KEYS))}"
-            )
-
-        try:
-            result[key] = int(value)
-        except ValueError:
-            raise ValueError(
-                f"Invalid value for '{key}': '{value}'. Must be an integer."
-            )
-
-    return result
-
-
-def warn_removed_async_replication_keys(
-    client, async_replication_config: dict | None
-) -> None:
-    """Warn when async replication keys the target server no longer supports are used.
-
-    ``max_workers`` and ``alive_nodes_checking_frequency`` were removed from the
-    Weaviate server schema in v1.37.3 and are silently ignored from that version on.
-    They remain accepted here so that users targeting older servers keep working.
-    """
-    if not async_replication_config:
-        return
-
-    removed = sorted(
-        ASYNC_REPLICATION_CONFIG_DEPRECATED_KEYS & set(async_replication_config)
-    )
-    if not removed or older_than_version(
-        client, ASYNC_REPLICATION_CONFIG_REMOVED_VERSION
-    ):
-        return
-
-    click.echo(
-        f"Warning: {', '.join(removed)} removed from the Weaviate server schema in "
-        f"v{ASYNC_REPLICATION_CONFIG_REMOVED_VERSION}. "
-        "This server will ignore these settings.",
-        err=True,
-    )
 
 
 def parse_permissions(expressions: tuple[str, ...]) -> PermissionsCreateType:
@@ -186,7 +61,8 @@ def parse_permissions(expressions: tuple[str, ...]) -> PermissionsCreateType:
     return [item for expression in expressions for item in parse_permission(expression)]
 
 
-def parse_permission(perm: str) -> PermissionsCreateType:
+# Keep the accepted permission grammar explicit for security review.
+def parse_permission(perm: str) -> PermissionsCreateType:  # noqa: C901
     """
     Convert a permission string to RBAC permission object(s).
     Format: action[:target[:subtarget]]
@@ -371,7 +247,8 @@ def parse_permission(perm: str) -> PermissionsCreateType:
     raise ValueError(f"Invalid permission action: {action}")
 
 
-def _create_permission(
+# Keep resource scopes next to their SDK permission constructors.
+def _create_permission(  # noqa: C901
     action: str | Sequence[str],
     resource: str,
     role: str | Sequence[str] = "*",
@@ -507,21 +384,3 @@ def _create_permission(
             delete=("delete" in action_set),
         )
     raise ValueError(f"Invalid permission action: {action}.")
-
-
-def older_than_version(client, minimum_version):
-    client_version = client.get_meta()["version"]
-    if "-" in client_version:
-        client_version = client_version.split("-")[0]
-    return is_version_older_than(client_version, minimum_version)
-
-
-def is_version_older_than(version, check_version):
-    if (
-        semver.Version.compare(
-            semver.Version.parse(version), semver.Version.parse(check_version)
-        )
-        < 0
-    ):
-        return True
-    return False

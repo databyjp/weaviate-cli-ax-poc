@@ -118,7 +118,7 @@ class ConfigManager:
         self.source = self._connection.source
 
     def _load_json_config(self, path: str | Path) -> dict[str, Any]:
-        with open(path, "r", encoding="utf-8") as config_data:
+        with open(path, encoding="utf-8") as config_data:
             try:
                 loaded = json.load(config_data)
             except json.JSONDecodeError as exc:
@@ -160,9 +160,7 @@ class ConfigManager:
             if raw_type in {"api_key", "user"}:
                 auth_type = str(raw_type)
             if auth_type == "user":
-                configured_users = sorted(
-                    str(k) for k in auth_section.keys() if k != "type"
-                )
+                configured_users = sorted(str(k) for k in auth_section if k != "type")
 
         api_key = self.get_api_key()
         auth_info: dict[str, Any] = {
@@ -177,9 +175,7 @@ class ConfigManager:
 
         raw_headers = self.config.get("headers")
         header_names = (
-            sorted(str(k) for k in raw_headers.keys())
-            if isinstance(raw_headers, dict)
-            else []
+            sorted(str(k) for k in raw_headers) if isinstance(raw_headers, dict) else []
         )
 
         return {

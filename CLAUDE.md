@@ -16,7 +16,7 @@ make test           # Run unit tests
 
 | Command | What it does |
 |---------|--------------|
-| `make format` | Ruff formatter on `cli.py`, `weaviate_cli/`, and `test/` |
+| `make format` | Ruff formatter on `weaviate_cli/` and `test/` |
 | `make lint` | Check Ruff lint rules and formatting without writing files |
 | `make typecheck` | Run Pyright on the CLI and tests using the active Python environment |
 | `make test` | Run `pytest test/unittests` |
@@ -25,7 +25,7 @@ make test           # Run unit tests
 
 ## Architecture
 
-`cli.py` (Click `AXGroup`) -> `weaviate_cli/commands/` (`noun-verb` groups + `status`/`guide`) -> `weaviate_cli/managers/` (business logic) + `weaviate_cli/specs/` (declarative validation)
+Both `weaviate-cli` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`. Click discovers the groups in `weaviate_cli/commands/` without loading the SDK. Commands use `weaviate_cli/specs/` for input validation and managers for live operations.
 
 - **`weaviate_cli/runtime.py`**: `ConfiguredCommand` resolves output mode and command label, prepares the SDK and target when required, and passes a `CommandContext` to each leaf callback. `AXGroup` uses `ConfiguredCommand` for its leaves.
 - **`weaviate_cli/errors.py`**: `ExitCode` (`0` ok, `1` runtime, `2` usage/validation, `3` auth/RBAC, `4` not-found/conflict, `5` connectivity/dependency), `CLIError`, and `classify_exception()`
@@ -33,8 +33,7 @@ make test           # Run unit tests
 - **`weaviate_cli/local/`**: `LocalManager` pins a `DockerClient` to one local daemon before verifying ownership and mutating the Compose project.
 - **`weaviate_cli/cloud/`**: `CloudManager` delegates binary installation and invocation to `WcloudInstaller` and `WcloudClient`. Cloud and user operations share one-time key file delivery in `weaviate_cli/credentials.py`.
 - **`weaviate_cli/commands/`**: `local`, `cloud`, `config`, `mcp`, `status`, `guide`, `collection`, `tenant`, `alias`, `node`, `shard`, `replication`, `backup`, `export`, `role`, `user`, `group`
-- **`weaviate_cli/defaults.py`**: Dataclass defaults for admin/DDL commands (no QA fixture defaults)
-- **`weaviate_cli/utils.py`**: `get_client_from_context()`, `parse_permission()`, and shared helpers
+- **`weaviate_cli/rbac_permissions.py`**: `parse_permissions()` expands permission expressions into SDK permissions. Keep the permission option help here alongside the grammar.
 
 ## Key Conventions
 
@@ -42,10 +41,10 @@ make test           # Run unit tests
 - **JSON envelope**: `ConfiguredCommand` adds `--json/--no-json` unless the leaf declares its own option. Callbacks take `app: CommandContext` as the first argument. Use `app.ok(data, text_renderer=...)` for ordinary output. Commands choose when to write raw output: `collection create --template` always writes bare JSON, `local template` writes YAML unless JSON is explicit, and `mcp config --raw` writes a bare MCP snippet. `guide` defaults to Markdown even when piped; `guide --schema` always emits an envelope.
 - **Manager results**: Return Python values from new manager methods, or `None` when success has no payload. Let the command render text or pass data to `app.ok()` rather than capturing and parsing manager stdout.
 - **Stream hygiene**: Keep `stdout` strictly for command output; route all warnings, progress notices, and text-mode errors to `stderr` (`app.warn()` / `click.echo(..., err=True)`).
-- **Exit codes**: Raise `CLIError` for a specific error code or let an operation exception propagate. `ConfiguredCommand` classifies and emits it with the leaf's label.
+- **Exit codes**: Managers raise typed `CLIError` for domain and validation failures. Let raw SDK exceptions propagate to `classify_exception()`; `ConfiguredCommand` emits the result with the leaf's label.
 - **Safety**: Guard destructive or bulk mutations with `--yes` via `app.require_confirmation()`. Preflight key destinations before issuing, retrieving, or rotating a key. Do not overwrite credentials. Only `--include-key` opts into plaintext stdout on success. If every requested save fails after issuance, exit nonzero and return the key on stdout for recovery, never on stderr.
 - **Client lifecycle**: In synchronous SDK commands, validate the target and obtain any required confirmation before entering `with app.sdk_client() as client:`. Consume SDK iterators inside the block so text output can report completed work incrementally. Emit the final JSON envelope after the block so a close failure appears as a warning without changing the operation's exit code.
-- **Formatting & typing**: Ruff formatting (88-char line length), `make lint`, and `make typecheck` (0 errors).
+- **Formatting & typing**: `make lint` checks Ruff rules and formatting (88 columns). The McCabe complexity limit is 15; document any per-function exception. `make typecheck` runs Pyright in standard mode on the package and tests.
 
 ## Testing
 

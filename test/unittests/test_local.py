@@ -11,8 +11,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.main import main
 from weaviate_cli.managers.local_manager import (
     COMPOSE_CONFIG_FILES_LABEL,
     COMPOSE_PROJECT_LABEL,

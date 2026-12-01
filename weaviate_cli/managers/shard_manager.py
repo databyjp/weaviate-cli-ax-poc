@@ -5,7 +5,6 @@ from weaviate.collections.classes.config import ShardStatus
 from weaviate.exceptions import UnexpectedStatusCodeError
 from weaviate.outputs.cluster import ShardingState
 
-from weaviate_cli.defaults import GetShardsDefaults, UpdateShardsDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 
 
@@ -59,7 +58,7 @@ class ShardManager:
         return [collection]
 
     def iter_shards(
-        self, collection: str | None = GetShardsDefaults.collection
+        self, collection: str | None = None
     ) -> Iterator[tuple[str, list[ShardStatus]]]:
         """Yield each collection and its shard statuses as they arrive."""
         for name in self._collection_names(collection):
@@ -67,10 +66,10 @@ class ShardManager:
 
     def iter_shard_updates(
         self,
-        status: str = UpdateShardsDefaults.status,
-        collection: str | None = UpdateShardsDefaults.collection,
-        shards: str | None = UpdateShardsDefaults.shards,
-        all: bool = UpdateShardsDefaults.all,
+        status: str = "READY",
+        collection: str | None = None,
+        shards: str | None = None,
+        all: bool = False,
     ) -> Iterator[tuple[str, list[str]]]:
         """Apply updates during iteration, yielding each completed collection before starting the next."""
         if status not in ("READY", "READONLY"):

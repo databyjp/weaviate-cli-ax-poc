@@ -14,7 +14,6 @@ from weaviate_cli.credentials import (
     require_key_destination,
     reserve_key_file,
 )
-from weaviate_cli.defaults import UpdateUserDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.identifiers import DB_USER
 from weaviate_cli.runtime import (
@@ -285,19 +284,19 @@ def get_user_cli(
 @click.option(
     "--rotate-api-key",
     is_flag=True,
-    default=UpdateUserDefaults.rotate_api_key,
+    default=False,
     help="Rotate the API key for the user.",
 )
 @click.option(
     "--activate",
     is_flag=True,
-    default=UpdateUserDefaults.activate,
+    default=False,
     help="Activate the user.",
 )
 @click.option(
     "--deactivate",
     is_flag=True,
-    default=UpdateUserDefaults.deactivate,
+    default=False,
     help="Deactivate the user.",
 )
 @click.option(

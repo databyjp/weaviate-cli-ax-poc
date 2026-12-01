@@ -113,7 +113,9 @@ def test_create_verifies_only_new_names(mock_client, version, verified):
         Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE) for name in names
     ]
     col.tenants.get_by_name.return_value = None
-    observed = dict(zip(names, expected)) if verified else {"t1": expected[0]}
+    observed = (
+        dict(zip(names, expected, strict=True)) if verified else {"t1": expected[0]}
+    )
     if version == "1.24.9":
         col.tenants.get.return_value = {
             **observed,
@@ -185,7 +187,8 @@ def test_delete_verifies_only_requested_names(mock_client, version, verified):
         if not verified:
             col.tenants.get.return_value["t2"] = before[1]
     else:
-        col.tenants.get_by_name.side_effect = before + [
+        col.tenants.get_by_name.side_effect = [
+            *before,
             None,
             None if verified else before[1],
         ]
@@ -219,7 +222,7 @@ def test_create_batches_only_missing_names(mock_client):
         Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE) for n in names
     ]
     col.tenants.get_by_name.return_value = None
-    col.tenants.get_by_names.return_value = dict(zip(names, expected))
+    col.tenants.get_by_names.return_value = dict(zip(names, expected, strict=True))
     manager.create_tenants("Books", names, tenant_batch_size=2, state="active")
     assert [c.args[0] for c in col.tenants.create.call_args_list] == [
         expected[:2],

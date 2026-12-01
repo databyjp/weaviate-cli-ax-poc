@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import click
-from prettytable import PrettyTable
 
 from weaviate_cli.completion.complete import collection_name_complete
-from weaviate_cli.defaults import GetNodesDefaults
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.formatting import render_table
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
@@ -20,8 +19,8 @@ def _render_cluster_statistics(payload: dict) -> None:
     if not node_entries:
         click.echo("No node statistics reported.")
     else:
-        table = PrettyTable()
-        table.field_names = [
+        table_rows = []
+        headers = [
             "Node",
             "Status",
             "Ready",
@@ -32,12 +31,11 @@ def _render_cluster_statistics(payload: dict) -> None:
             "FSM Pending",
             "Voter",
         ]
-        table.align = "l"
         for node in node_entries:
             raft = node["raft"] or {}
             applied = raft.get("applied_index", "-")
             commit = raft.get("commit_index", "-")
-            table.add_row(
+            table_rows.append(
                 [
                     node["name"],
                     node["status"],
@@ -50,7 +48,7 @@ def _render_cluster_statistics(payload: dict) -> None:
                     node["is_voter"],
                 ]
             )
-        click.echo(table)
+        render_table(headers, table_rows, align="l")
 
 
 def _node_distribution(row: dict) -> str:
@@ -60,25 +58,25 @@ def _node_distribution(row: dict) -> str:
 
 
 def _render_nodes(result: dict, *, minimal: bool) -> None:
-    table = PrettyTable()
+    table_rows = []
     if "nodes" in result:
-        table.field_names = ["Node Name", "Status", "Version"] + (
+        headers = ["Node Name", "Status", "Version"] + (
             [] if minimal else ["Object Count", "Shard Count"]
         )
         for node in result["nodes"]:
             row = [node["name"], node["status"], node["version"]]
             if not minimal:
                 row.extend([node["object_count"], node["shard_count"]])
-            table.add_row(row)
+            table_rows.append(row)
     elif "collections" in result:
-        table.field_names = [
+        headers = [
             "Col. Name",
             "Repl. Factor",
             "Node Distribution",
             "Total Objects",
         ]
         for col in result["collections"]:
-            table.add_row(
+            table_rows.append(
                 [
                     col["name"],
                     col["replication_factor"],
@@ -95,7 +93,7 @@ def _render_nodes(result: dict, *, minimal: bool) -> None:
             click.echo(
                 f"\nCollection: {collection} (Replication Factor: {result['replication_factor']})"
             )
-        table.field_names = [
+        headers = [
             "Shard Name",
             *([] if collection else ["Collection"]),
             "Node Distribution",
@@ -105,7 +103,7 @@ def _render_nodes(result: dict, *, minimal: bool) -> None:
             "Loaded",
         ]
         for shard in result["shards"]:
-            table.add_row(
+            table_rows.append(
                 [
                     shard["name"],
                     *([] if collection else [shard["collection"]]),
@@ -116,7 +114,7 @@ def _render_nodes(result: dict, *, minimal: bool) -> None:
                     shard["loaded"],
                 ]
             )
-    click.echo(table)
+    render_table(headers, table_rows)
 
 
 @click.group("node", cls=AXGroup)
@@ -151,7 +149,7 @@ def node_group() -> None:
 )
 @click.option(
     "--collection",
-    default=GetNodesDefaults.collection,
+    default=None,
     help="Filter shard details to a specific collection (may be combined with --shards and --shard).",
     shell_complete=collection_name_complete,
 )

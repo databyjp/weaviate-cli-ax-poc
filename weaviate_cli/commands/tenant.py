@@ -5,7 +5,6 @@ from __future__ import annotations
 import click
 
 from weaviate_cli.completion.complete import collection_name_complete
-from weaviate_cli.defaults import CreateTenantsDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.identifiers import TENANT
 from weaviate_cli.runtime import (
@@ -80,13 +79,13 @@ def tenant_group() -> None:
 )
 @click.option(
     "--state",
-    default=CreateTenantsDefaults.state,
+    default="active",
     type=click.Choice(["hot", "active", "cold", "inactive", "frozen", "offloaded"]),
-    help=f"Initial tenant activity state (default: '{CreateTenantsDefaults.state}').",
+    help=f"Initial tenant activity state (default: '{'active'}').",
 )
 @click.option(
     "--batch-size",
-    default=CreateTenantsDefaults.tenant_batch_size,
+    default=None,
     type=int,
     help="Number of tenants to create per batch (default: all in one batch).",
 )

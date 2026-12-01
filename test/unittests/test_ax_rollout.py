@@ -18,7 +18,7 @@ from click.testing import CliRunner
 from weaviate.exceptions import InsufficientPermissionsError
 from weaviate.users.users import OwnUser
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.fixture
@@ -63,7 +63,9 @@ def test_node_list_forbidden_emits_json_envelope_and_exit_3(cli_runner: CliRunne
     client.cluster.nodes.side_effect = InsufficientPermissionsError(
         httpx.Response(403, json={"error": [{"message": "forbidden read_nodes"}]})
     )
-    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+    with patch(
+        "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)
+    ):
         result = cli_runner.invoke(main, ["node", "list"])
 
     assert result.exit_code == 3
@@ -81,7 +83,9 @@ def test_alias_list_and_get_not_found_contracts(cli_runner: CliRunner):
     }
     client.alias.get.return_value = None
 
-    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+    with patch(
+        "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)
+    ):
         res_list = cli_runner.invoke(main, ["alias", "list"])
         res_missing = cli_runner.invoke(main, ["alias", "get", "missing"])
 
@@ -103,7 +107,9 @@ def test_user_get_and_role_get_contracts(cli_runner: CliRunner):
     client.users.get_my_user.return_value = own
     client.roles.get.return_value = None
 
-    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+    with patch(
+        "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)
+    ):
         res_user = cli_runner.invoke(main, ["user", "get"])
         res_role = cli_runner.invoke(main, ["role", "get", "nonexistent"])
 
@@ -140,7 +146,9 @@ def test_named_tenant_denial_preserved_before_mutation(cli_runner, action, flags
             httpx.Response(403, json={"error": [{"message": "denied"}]})
         ),
     ]
-    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+    with patch(
+        "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)
+    ):
         res = cli_runner.invoke(
             main,
             [
@@ -172,7 +180,9 @@ def test_tenant_list_and_not_found_contracts(cli_runner: CliRunner):
     col.tenants.get_by_name.return_value = None
     client.collections.get.return_value = col
 
-    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+    with patch(
+        "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)
+    ):
         res_list = cli_runner.invoke(main, ["tenant", "list", "--collection", "Docs"])
         res_get = cli_runner.invoke(
             main, ["tenant", "get", "missing", "--collection", "Docs"]
@@ -210,7 +220,7 @@ def test_tenant_list_and_not_found_contracts(cli_runner: CliRunner):
     ],
 )
 def test_destructive_operations_require_yes(cli_runner: CliRunner, argv: list[str]):
-    with patch("cli.ConfigManager") as mock_cfg:
+    with patch("weaviate_cli.main.ConfigManager") as mock_cfg:
         result = cli_runner.invoke(main, argv)
 
     assert result.exit_code == 2
@@ -231,7 +241,7 @@ def test_destructive_operations_require_yes(cli_runner: CliRunner, argv: list[st
     ],
 )
 def test_confirmation_preserves_original_invocation(cli_runner, argv):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = cli_runner.invoke(
             main, ["--url", "https://stage.test", "--api-key", "sentinel", *argv]
         )
@@ -258,7 +268,9 @@ def test_replication_list_and_export_get_json_envelopes(cli_runner: CliRunner):
         shard_status=None,
     )
 
-    with patch("cli.ConfigManager", return_value=_mock_config_with_client(client)):
+    with patch(
+        "weaviate_cli.main.ConfigManager", return_value=_mock_config_with_client(client)
+    ):
         res_rep = cli_runner.invoke(main, ["replication", "list"])
         res_exp = cli_runner.invoke(main, ["export", "get", "exp-1", "--backend", "s3"])
 
@@ -280,7 +292,7 @@ def test_node_list_allows_shards_with_collection_and_rejects_minimal_conflict(
     mock_client = MagicMock()
     with (
         patch(
-            "weaviate_cli.utils.get_client_from_context",
+            "weaviate_cli.main.ConfigManager.get_client",
             return_value=mock_client,
         ),
         patch("weaviate_cli.managers.node_manager.NodeManager") as mock_nm_cls,
@@ -316,7 +328,7 @@ def test_shard_state_501_returns_helpful_hint(cli_runner):
     err_501 = UnexpectedStatusCodeError("Query sharding state", resp_501)
 
     mock_client.cluster.query_sharding_state.side_effect = err_501
-    with patch("weaviate_cli.utils.get_client_from_context", return_value=mock_client):
+    with patch("weaviate_cli.main.ConfigManager.get_client", return_value=mock_client):
         res = cli_runner.invoke(main, ["shard", "state", "Articles"])
 
     assert res.exit_code == 1

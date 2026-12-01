@@ -6,7 +6,7 @@ import pytest
 from click.testing import CliRunner
 from weaviate.exceptions import WeaviateConnectionError
 
-from cli import main
+from weaviate_cli.main import main
 from weaviate_cli.runtime import AXGroup
 
 
@@ -30,7 +30,7 @@ def test_lifecycle_command_skips_target_setup(
     cli_runner, tmp_path, command, manager, method
 ):
     with (
-        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.main.ConfigManager") as config,
         patch("weaviate_cli.runtime.prepare_sdk") as sdk,
         patch(manager) as manager_cls,
     ):
@@ -79,7 +79,7 @@ def test_config_failure_honors_leaf_json_and_command(cli_runner, tmp_path):
     ],
 )
 def test_invalid_permission_rejects_entire_batch(cli_runner, action, invalid):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         config.return_value.get_client.side_effect = WeaviateConnectionError("offline")
         result = cli_runner.invoke(
             main, ["role", action, "viewer", "-p", "read_mcp", "-p", invalid]
@@ -111,7 +111,7 @@ def test_invalid_permission_rejects_entire_batch(cli_runner, action, invalid):
 def test_role_permission_mutation_output(cli_runner, mode, action, sdk_method, message):
     from weaviate.classes.rbac import Permissions
 
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         result = cli_runner.invoke(
             main,
@@ -150,7 +150,7 @@ def test_role_permission_mutation_output(cli_runner, mode, action, sdk_method, m
 def test_role_check_permission_preserves_requested_expressions(cli_runner, allowed):
     from weaviate.classes.rbac import Permissions
 
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         check = config.return_value.get_client.return_value.roles.has_permissions
         check.return_value = allowed
         result = cli_runner.invoke(
@@ -192,7 +192,7 @@ def test_role_check_permission_preserves_requested_expressions(cli_runner, allow
 def test_role_permission_sdk_failure_preserves_context(
     cli_runner, action, sdk_method, context
 ):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         getattr(client.roles, sdk_method).side_effect = WeaviateConnectionError(
             "offline"
@@ -207,7 +207,7 @@ def test_role_permission_sdk_failure_preserves_context(
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 def test_node_list_empty_collection_reads_only_the_displayed_metadata(cli_runner, mode):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.cluster.nodes.return_value = []
         client.collections.get.return_value.config.get.return_value.replication_config.factor = 2
@@ -232,7 +232,7 @@ def test_node_list_empty_collection_reads_only_the_displayed_metadata(cli_runner
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 @pytest.mark.parametrize("close_fails", [False, True])
 def test_shard_update_reports_only_completed_collections(cli_runner, mode, close_fails):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.collections.list_all.return_value = {"Books": {}, "Articles": {}}
         if close_fails:
@@ -268,7 +268,7 @@ def test_shard_update_reports_only_completed_collections(cli_runner, mode, close
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 @pytest.mark.parametrize("close_fails", [False, True])
 def test_role_delete_success_output(cli_runner, mode, close_fails):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.roles.exists.side_effect = [True, False]
         if close_fails:
@@ -299,7 +299,7 @@ def test_role_delete_success_output(cli_runner, mode, close_fails):
 def test_role_list_close_failure_preserves_operation_outcome(
     cli_runner, operation_fails
 ):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.close.side_effect = RuntimeError("private connection details")
         if operation_fails:
@@ -330,7 +330,7 @@ def test_role_list_close_failure_preserves_operation_outcome(
 
 
 def test_role_list_acquisition_failure_has_no_cleanup_warning(cli_runner):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         acquire = config.return_value.get_client
         acquire.side_effect = WeaviateConnectionError("unavailable")
         result = cli_runner.invoke(main, ["--json", "role", "list"])
@@ -343,7 +343,7 @@ def test_role_list_acquisition_failure_has_no_cleanup_warning(cli_runner):
 
 
 def test_role_list_rejects_mine_with_user_before_connecting(cli_runner):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = cli_runner.invoke(
             main, ["--json", "role", "list", "--mine", "--user", "alex"]
         )
@@ -354,7 +354,7 @@ def test_role_list_rejects_mine_with_user_before_connecting(cli_runner):
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 def test_missing_alias_update_is_not_success(cli_runner, mode):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.alias.update.return_value = False
         result = cli_runner.invoke(main, [mode, "alias", "update", "Missing", "Books"])
@@ -372,7 +372,7 @@ def test_missing_alias_update_is_not_success(cli_runner, mode):
     "flags", [["--activate"], ["--deactivate"], ["--deactivate", "--revoke-key"]]
 )
 def test_unchanged_user_has_no_success_receipt(cli_runner, flags):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         db = config.return_value.get_client.return_value.users.db
         db.activate.return_value = db.deactivate.return_value = False
         result = cli_runner.invoke(main, ["user", "update", "reader", *flags])
@@ -396,7 +396,7 @@ def test_unchanged_user_has_no_success_receipt(cli_runner, flags):
 )
 def test_role_mutation_output(cli_runner, mode, action, verb, target, subject):
     with (
-        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.main.ConfigManager") as config,
         patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"),
     ):
         client = config.return_value.get_client.return_value
@@ -426,7 +426,7 @@ def test_role_mutation_output(cli_runner, mode, action, verb, target, subject):
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 def test_role_revoke_unsupported_server_output(cli_runner, mode):
     with (
-        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.main.ConfigManager") as config,
         patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"),
     ):
         client = config.return_value.get_client.return_value
@@ -450,7 +450,7 @@ def test_role_revoke_unsupported_server_output(cli_runner, mode):
 @pytest.mark.parametrize("kind", ["db", "oidc"])
 def test_role_list_uses_assignment_permissions(cli_runner, kind):
     with (
-        patch("cli.ConfigManager") as config,
+        patch("weaviate_cli.main.ConfigManager") as config,
         patch(
             "weaviate_cli.managers.role_manager.older_than_version", return_value=False
         ),
@@ -476,7 +476,7 @@ def test_collection_get_emits_native_schema(cli_runner, mode):
         "vectorIndexConfig": {"distance": "dot"},
         "invertedIndexConfig": {"tokenizerUserDict": {"dict": "sample"}},
     }
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         response = (
             config.return_value.get_client.return_value._connection.get.return_value
         )
@@ -494,7 +494,7 @@ def test_main_without_config_file(cli_runner):
 
 
 def test_main_with_non_existing_config_file(cli_runner):
-    with patch("cli.ConfigManager") as mock_config:
+    with patch("weaviate_cli.main.ConfigManager") as mock_config:
         result = cli_runner.invoke(
             main, ["--config-file", "test_config.json", "shard", "list"]
         )
@@ -532,7 +532,7 @@ def test_main_help_and_short_h(cli_runner):
 def test_main_passes_env_file_to_config_manager(cli_runner, tmp_path):
     env_file = tmp_path / ".env"
     env_file.write_text("WEAVIATE_URL=http://localhost:8080\n", encoding="utf-8")
-    with patch("cli.ConfigManager") as mock_config:
+    with patch("weaviate_cli.main.ConfigManager") as mock_config:
         mock_manager = MagicMock()
         mock_manager.list_collections.return_value = []
         with patch(
@@ -644,7 +644,7 @@ def test_all_cli_options_are_kebab_case():
 
 
 def test_collection_create_template_outputs_raw_valid_json(cli_runner):
-    with patch("cli.ConfigManager") as mock_config:
+    with patch("weaviate_cli.main.ConfigManager") as mock_config:
         result = cli_runner.invoke(main, ["collection", "create", "--template"])
         assert result.exit_code == 0, result.stderr
         parsed = json.loads(result.stdout)
@@ -669,7 +669,7 @@ def test_collection_create_template_outputs_raw_valid_json(cli_runner):
     ],
 )
 def test_collection_template_stays_file_ready_with_explicit_json(cli_runner, args):
-    with patch("cli.ConfigManager"):
+    with patch("weaviate_cli.main.ConfigManager"):
         result = cli_runner.invoke(main, args)
     assert result.exit_code == 0, result.output
     schema = json.loads(result.stdout)
@@ -678,7 +678,7 @@ def test_collection_template_stays_file_ready_with_explicit_json(cli_runner, arg
 
 
 def test_alias_dry_run_invalid_name_preserves_command_error(cli_runner):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = cli_runner.invoke(
             main, ["alias", "update", "", "Articles", "--dry-run", "--json"]
         )
@@ -707,7 +707,7 @@ def test_collection_create_from_json_and_envelope(cli_runner):
     mock_config.get_client.return_value = mock_client
 
     schema = {"class": "Articles", "vectorizer": "none"}
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         result = cli_runner.invoke(
             main,
             ["collection", "create", "--from-json", json.dumps(schema)],
@@ -737,7 +737,7 @@ def test_collection_create_from_file_and_stdin_with_name_override(cli_runner, tm
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         res_file = cli_runner.invoke(
             main,
             [
@@ -774,7 +774,7 @@ def test_collection_create_validate_offline_and_dry_run_live(cli_runner):
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         # Offline validation must not call get_client().
         offline = cli_runner.invoke(
             main,
@@ -811,7 +811,7 @@ def test_collection_create_validate_offline_and_dry_run_live(cli_runner):
 
 def test_collection_create_rejects_invalid_schema_and_name_field(cli_runner):
     mock_config = MagicMock()
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         res_missing = cli_runner.invoke(main, ["collection", "create"])
         assert res_missing.exit_code == 2
         assert json.loads(res_missing.stdout)["error"]["code"] == "MISSING_SCHEMA_INPUT"
@@ -837,7 +837,7 @@ def test_collection_create_rejects_invalid_schema_and_name_field(cli_runner):
 
 def test_collection_create_text_mode_routes_errors_to_stderr(cli_runner):
     mock_config = MagicMock()
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         result = cli_runner.invoke(
             main,
             ["--no-json", "collection", "create", "--from-json", '{"name": "Docs"}'],
@@ -853,7 +853,7 @@ def test_collection_delete_requires_confirmation(cli_runner):
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         blocked_single = cli_runner.invoke(main, ["collection", "delete", "A"])
         assert blocked_single.exit_code == 2
         assert (
@@ -876,7 +876,7 @@ def test_collection_delete_requires_confirmation(cli_runner):
     "args", [["--yes"], ["--all"], ["--all", "--yes"], ["A", "--all", "--yes"]]
 )
 def test_collection_delete_requires_one_name_and_rejects_all(cli_runner, args):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = cli_runner.invoke(main, ["collection", "delete", *args])
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
@@ -909,7 +909,7 @@ def test_collection_list_renders_schema_inventory(cli_runner, mode, empty):
     schema = MagicMock(vector_config=None, vectorizer=None, vector_index_type="flat")
     schema.multi_tenancy_config.enabled = True
     schema.replication_config.factor = 2
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         client.collections.list_all.return_value = {} if empty else {"Books": schema}
         result = cli_runner.invoke(main, [mode, "collection", "list"])
@@ -959,7 +959,7 @@ def test_collection_count_uses_only_selected_scope(cli_runner, mode, tenant):
     args = [mode, "collection", "count", "Books"]
     if tenant is not None:
         args += ["--tenant", tenant]
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client.return_value
         collection = client.collections.get.return_value
         collection.__len__.return_value = 17
@@ -1008,7 +1008,7 @@ def test_collection_list_connection_error_exit_code_5(cli_runner):
     mock_config.source = "default_localhost"
     mock_config.get_client.side_effect = WeaviateConnectionError("connection refused")
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         result = cli_runner.invoke(main, ["collection", "list"])
 
     assert result.exit_code == 5
@@ -1023,7 +1023,7 @@ def test_main_passes_url_and_api_key_flags_to_config_manager(cli_runner):
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
-    with patch("cli.ConfigManager", return_value=mock_config) as mock_cls:
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config) as mock_cls:
         result = cli_runner.invoke(
             main,
             [
@@ -1049,7 +1049,7 @@ def test_main_passes_url_and_api_key_flags_to_config_manager(cli_runner):
 
 def test_tenant_commands_require_explicit_names(cli_runner):
     mock_config = MagicMock()
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         assert (
             cli_runner.invoke(
                 main, ["tenant", "create", "--collection", "Docs"]
@@ -1089,7 +1089,7 @@ def test_collection_schema_evolution_cli_commands(cli_runner):
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         res_prop = cli_runner.invoke(
             main,
             [
@@ -1212,7 +1212,7 @@ def test_tenant_list_filters_multi_get_and_delete_yes_cli(cli_runner):
     mock_config = MagicMock()
     mock_config.get_client.return_value = mock_client
 
-    with patch("cli.ConfigManager", return_value=mock_config):
+    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
         res_list = cli_runner.invoke(
             main,
             [

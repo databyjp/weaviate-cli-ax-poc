@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from typing import Any
 
@@ -118,10 +119,8 @@ def parse_container_summary(raw: dict[str, Any]) -> ContainerSummary:
         if isinstance(bindings, list) and bindings:
             first = bindings[0]
             if isinstance(first, dict) and first.get("HostPort"):
-                try:
+                with contextlib.suppress(TypeError, ValueError):
                     published_ports[str(container_port)] = int(first["HostPort"])
-                except (TypeError, ValueError):
-                    pass
 
     raw_name = str(raw.get("Name") or "").lstrip("/")
     service = str(labels.get(COMPOSE_SERVICE_LABEL) or raw_name)

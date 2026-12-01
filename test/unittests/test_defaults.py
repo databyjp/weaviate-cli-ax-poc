@@ -6,7 +6,7 @@ import pytest
 from click.testing import CliRunner
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize(
@@ -23,7 +23,7 @@ from cli import main
     ],
 )
 def test_missing_required_input_never_connects(command, code):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = CliRunner().invoke(main, command)
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["code"] == code
@@ -135,7 +135,7 @@ def test_shard_list_defaults_to_all_collections(cli_stdout):
     ],
 )
 def test_shard_update_refuses_unconfirmed_or_empty_selection(options, code):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = CliRunner().invoke(main, f"shard update --collection Books {options}")
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["code"] == code

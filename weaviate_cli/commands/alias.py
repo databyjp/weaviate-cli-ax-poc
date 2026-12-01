@@ -119,13 +119,8 @@ def update_alias_cli(
         except click.BadParameter as exc:
             # Preview validates after parsing, so report a command error rather than a parser hint.
             raise classify_exception(exc) from exc
-    with app.sdk_client() as client:
-        if dry_run:
+        with app.sdk_client() as client:
             alias = preview_alias_update(client, alias_name, collection)
-        else:
-            update_alias(client, alias_name, collection)
-
-    if dry_run:
         app.dry_run(
             action="update",
             alias=alias_name,
@@ -134,6 +129,8 @@ def update_alias_cli(
             message=f"Would set alias '{alias_name}' to '{collection}' (currently '{alias.collection}').",
         )
         return
+    with app.sdk_client() as client:
+        update_alias(client, alias_name, collection)
     app.ok_message(
         f"Alias '{alias_name}' to collection '{collection}' updated successfully."
     )

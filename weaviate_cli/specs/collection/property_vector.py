@@ -81,15 +81,16 @@ def validate_property_spec(
                 )
             )
 
-    if "description" in prepared and prepared["description"] is not None:
-        if not isinstance(prepared["description"], str):
-            issues.append(
-                ValidationIssue(
-                    path="property.description",
-                    code="INVALID_TYPE",
-                    message=f"'description' must be a string, got {type(prepared['description']).__name__}.",
-                )
+    if ("description" in prepared and prepared["description"] is not None) and (
+        not isinstance(prepared["description"], str)
+    ):
+        issues.append(
+            ValidationIssue(
+                path="property.description",
+                code="INVALID_TYPE",
+                message=f"'description' must be a string, got {type(prepared['description']).__name__}.",
             )
+        )
 
     for bool_key in (
         "indexFilterable",
@@ -98,15 +99,16 @@ def validate_property_spec(
         "skipVectorization",
         "vectorizePropertyName",
     ):
-        if bool_key in prepared and prepared[bool_key] is not None:
-            if not isinstance(prepared[bool_key], bool):
-                issues.append(
-                    ValidationIssue(
-                        path=f"property.{bool_key}",
-                        code="INVALID_TYPE",
-                        message=f"'{bool_key}' must be a boolean, got {type(prepared[bool_key]).__name__}.",
-                    )
+        if (bool_key in prepared and prepared[bool_key] is not None) and (
+            not isinstance(prepared[bool_key], bool)
+        ):
+            issues.append(
+                ValidationIssue(
+                    path=f"property.{bool_key}",
+                    code="INVALID_TYPE",
+                    message=f"'{bool_key}' must be a boolean, got {type(prepared[bool_key]).__name__}.",
                 )
+            )
 
     return prepared, issues
 

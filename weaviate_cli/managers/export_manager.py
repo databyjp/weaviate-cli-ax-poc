@@ -9,12 +9,9 @@ from weaviate.export.export import (
     ExportStorage,
 )
 
-from weaviate_cli.defaults import (
-    CancelExportCollectionDefaults,
-    CreateExportCollectionDefaults,
-    GetExportCollectionDefaults,
-)
 from weaviate_cli.errors import CLIError, ExitCode
+
+_logger = logging.getLogger(__name__)
 
 BACKEND_MAP = {
     "filesystem": ExportStorage.FILESYSTEM,
@@ -69,9 +66,9 @@ class ExportManager:
 
     def create_export(
         self,
-        export_id: str | None = CreateExportCollectionDefaults.export_id,
-        backend: str = CreateExportCollectionDefaults.backend,
-        file_format: str = CreateExportCollectionDefaults.file_format,
+        export_id: str | None = None,
+        backend: str = "filesystem",
+        file_format: str = "parquet",
         include: list[str] | None = None,
         exclude: list[str] | None = None,
     ) -> dict:
@@ -123,8 +120,8 @@ class ExportManager:
 
     def get_export_status(
         self,
-        export_id: str | None = GetExportCollectionDefaults.export_id,
-        backend: str = GetExportCollectionDefaults.backend,
+        export_id: str | None = None,
+        backend: str = "filesystem",
     ) -> dict:
         if not export_id:
             raise CLIError(
@@ -141,8 +138,8 @@ class ExportManager:
 
     def cancel_export(
         self,
-        export_id: str | None = CancelExportCollectionDefaults.export_id,
-        backend: str = CancelExportCollectionDefaults.backend,
+        export_id: str | None = None,
+        backend: str = "filesystem",
     ) -> None:
         """Cancel an in-progress collection export."""
         if not export_id:
@@ -191,7 +188,7 @@ async def wait_for_export(
     backend: str,
     seconds: int,
     *,
-    on_warning: Callable[[str], None] = logging.getLogger(__name__).warning,
+    on_warning: Callable[[str], None] = _logger.warning,
 ) -> dict:
     """Poll an existing export without creating or cancelling it."""
     from weaviate_cli.managers.job_wait import wait_for_job

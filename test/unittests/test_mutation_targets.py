@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 from click.testing import CliRunner
 
-from cli import main
+from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize(
@@ -49,7 +49,7 @@ from cli import main
     ],
 )
 def test_invalid_literal_target_rejected_before_connection(argv):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = CliRunner(mix_stderr=False).invoke(main, argv)
     assert result.exit_code == 2, result.stdout
     assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
@@ -64,7 +64,7 @@ def test_invalid_literal_target_rejected_before_connection(argv):
     ],
 )
 def test_grant_rejects_internal_group_subject(argv):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = CliRunner(mix_stderr=False).invoke(main, [*argv, "--role", "reader"])
     assert result.exit_code == 2
     assert "reserved" in result.stdout
@@ -94,7 +94,7 @@ def test_shard_move_requires_confirmation(options, allowed, transfer):
         "n2",
         *options,
     ]
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         result = CliRunner(mix_stderr=False).invoke(main, args)
     client = config.return_value.get_client
     if not allowed:
@@ -130,7 +130,7 @@ def test_shard_move_requires_confirmation(options, allowed, transfer):
     ],
 )
 def test_ttl_confirmation_before_mutation(options, outcome):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         client = config.return_value.get_client
         collection = client.return_value.collections.get.return_value
         collection.config.get.return_value.replication_config.factor = 1
@@ -156,7 +156,7 @@ def test_ttl_confirmation_before_mutation(options, outcome):
 
 @pytest.mark.parametrize("deleted", [True, False])
 def test_user_delete_reports_sdk_outcome(deleted):
-    with patch("cli.ConfigManager") as config:
+    with patch("weaviate_cli.main.ConfigManager") as config:
         delete = config.return_value.get_client.return_value.users.db.delete
         delete.return_value = deleted
         result = CliRunner(mix_stderr=False).invoke(

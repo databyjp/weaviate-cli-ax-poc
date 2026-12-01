@@ -6,7 +6,7 @@ from collections.abc import Collection
 from typing import Any
 
 from weaviate_cli.errors import ValidationIssue
-from weaviate_cli.utils import ASYNC_REPLICATION_CONFIG_KEYS
+from weaviate_cli.specs.async_replication import ASYNC_REPLICATION_CONFIG_KEYS
 
 from .common import (
     VALID_DELETION_STRATEGIES,
@@ -380,77 +380,12 @@ def resolve_vector_index_type(
     return "hnsw"
 
 
-def validate_vector_index_update_fields(
-    vic: Any,
-    *,
+def _validate_vector_index_scalars(
+    vic: dict[str, Any],
+    allowed: frozenset[str],
     path_prefix: str,
     issues: list[ValidationIssue],
-    index_type: str | None = None,
-    allow_vector_index_type: bool = False,
-    allow_bare_preset: bool = False,
 ) -> None:
-    """Validate a vectorIndexConfig update patch strictly against mutable fields."""
-    if not isinstance(vic, dict):
-        issues.append(
-            ValidationIssue(
-                path=path_prefix,
-                code="INVALID_TYPE",
-                message=f"'{path_prefix}' must be an object, got {type(vic).__name__}.",
-            )
-        )
-        return
-
-    effective_keys = {k for k in vic if k != "vectorIndexType"}
-    if not effective_keys and not allow_bare_preset:
-        issues.append(
-            ValidationIssue(
-                path=path_prefix,
-                code="EMPTY_UPDATE",
-                message=f"'{path_prefix}' must specify at least one mutable vector index field.",
-            )
-        )
-        return
-
-    explicit_vit = vic.get("vectorIndexType") if allow_vector_index_type else None
-    if allow_vector_index_type and "vectorIndexType" in vic:
-        if (
-            not isinstance(explicit_vit, str)
-            or explicit_vit.lower() not in VALID_UPDATABLE_VECTOR_INDEX_TYPES
-        ):
-            issues.append(
-                ValidationIssue(
-                    path=f"{path_prefix}.vectorIndexType",
-                    code="INVALID_VALUE",
-                    message=f"Invalid or non-updatable vectorIndexType '{explicit_vit}'.",
-                    hint=f"Updatable index types: {', '.join(sorted(VALID_UPDATABLE_VECTOR_INDEX_TYPES))}.",
-                )
-            )
-            explicit_vit = None
-
-    resolved_type = resolve_vector_index_type(index_type, vic, explicit_vit)
-    if resolved_type not in VALID_UPDATABLE_VECTOR_INDEX_TYPES:
-        issues.append(
-            ValidationIssue(
-                path=path_prefix,
-                code="IMMUTABLE_FIELD",
-                message=f"Vector index type '{index_type}' does not support configuration updates.",
-                hint=f"Updatable index types: {', '.join(sorted(VALID_UPDATABLE_VECTOR_INDEX_TYPES))}.",
-            )
-        )
-        return
-
-    allowed = _VECTOR_INDEX_UPDATE_KEYS_BY_TYPE[resolved_type]
-    if allow_vector_index_type:
-        allowed = allowed | {"vectorIndexType"}
-
-    _check_allowed_keys(
-        vic,
-        allowed_keys=allowed,
-        immutable_hints=_IMMUTABLE_VECTOR_INDEX_HINTS,
-        path_prefix=path_prefix,
-        issues=issues,
-    )
-
     for fs_key in ("filterStrategy", "filter_strategy"):
         if fs_key in vic and vic[fs_key] is not None and fs_key in allowed:
             fs = vic[fs_key]
@@ -495,6 +430,79 @@ def validate_vector_index_update_fields(
                     message=f"'{path_prefix}.{int_key}' must be an integer.",
                 )
             )
+
+
+def validate_vector_index_update_fields(
+    vic: Any,
+    *,
+    path_prefix: str,
+    issues: list[ValidationIssue],
+    index_type: str | None = None,
+    allow_vector_index_type: bool = False,
+    allow_bare_preset: bool = False,
+) -> None:
+    """Validate a vectorIndexConfig update patch strictly against mutable fields."""
+    if not isinstance(vic, dict):
+        issues.append(
+            ValidationIssue(
+                path=path_prefix,
+                code="INVALID_TYPE",
+                message=f"'{path_prefix}' must be an object, got {type(vic).__name__}.",
+            )
+        )
+        return
+
+    effective_keys = {k for k in vic if k != "vectorIndexType"}
+    if not effective_keys and not allow_bare_preset:
+        issues.append(
+            ValidationIssue(
+                path=path_prefix,
+                code="EMPTY_UPDATE",
+                message=f"'{path_prefix}' must specify at least one mutable vector index field.",
+            )
+        )
+        return
+
+    explicit_vit = vic.get("vectorIndexType") if allow_vector_index_type else None
+    if (allow_vector_index_type and "vectorIndexType" in vic) and (
+        not isinstance(explicit_vit, str)
+        or explicit_vit.lower() not in VALID_UPDATABLE_VECTOR_INDEX_TYPES
+    ):
+        issues.append(
+            ValidationIssue(
+                path=f"{path_prefix}.vectorIndexType",
+                code="INVALID_VALUE",
+                message=f"Invalid or non-updatable vectorIndexType '{explicit_vit}'.",
+                hint=f"Updatable index types: {', '.join(sorted(VALID_UPDATABLE_VECTOR_INDEX_TYPES))}.",
+            )
+        )
+        explicit_vit = None
+
+    resolved_type = resolve_vector_index_type(index_type, vic, explicit_vit)
+    if resolved_type not in VALID_UPDATABLE_VECTOR_INDEX_TYPES:
+        issues.append(
+            ValidationIssue(
+                path=path_prefix,
+                code="IMMUTABLE_FIELD",
+                message=f"Vector index type '{index_type}' does not support configuration updates.",
+                hint=f"Updatable index types: {', '.join(sorted(VALID_UPDATABLE_VECTOR_INDEX_TYPES))}.",
+            )
+        )
+        return
+
+    allowed = _VECTOR_INDEX_UPDATE_KEYS_BY_TYPE[resolved_type]
+    if allow_vector_index_type:
+        allowed = allowed | {"vectorIndexType"}
+
+    _check_allowed_keys(
+        vic,
+        allowed_keys=allowed,
+        immutable_hints=_IMMUTABLE_VECTOR_INDEX_HINTS,
+        path_prefix=path_prefix,
+        issues=issues,
+    )
+
+    _validate_vector_index_scalars(vic, allowed, path_prefix, issues)
 
     if resolved_type == "dynamic":
         if "hnsw" in vic and vic["hnsw"] is not None:
@@ -561,6 +569,57 @@ def _validate_property_descriptions_patch(
             )
 
 
+def _validate_stopwords(stopwords: Any, issues: list[ValidationIssue]) -> None:
+    if not isinstance(stopwords, dict):
+        issues.append(
+            ValidationIssue(
+                path="invertedIndexConfig.stopwords",
+                code="INVALID_TYPE",
+                message="'invertedIndexConfig.stopwords' must be an object.",
+            )
+        )
+    elif not stopwords:
+        issues.append(
+            ValidationIssue(
+                path="invertedIndexConfig.stopwords",
+                code="EMPTY_UPDATE",
+                message="'invertedIndexConfig.stopwords' must specify at least one field ('preset', 'additions', or 'removals').",
+            )
+        )
+    else:
+        _check_allowed_keys(
+            stopwords,
+            allowed_keys=_ALLOWED_STOPWORDS_UPDATE_KEYS,
+            path_prefix="invertedIndexConfig.stopwords",
+            issues=issues,
+        )
+        preset = stopwords.get("preset")
+        if preset is not None and (
+            not isinstance(preset, str) or preset not in VALID_STOPWORDS_PRESETS
+        ):
+            issues.append(
+                ValidationIssue(
+                    path="invertedIndexConfig.stopwords.preset",
+                    code="INVALID_VALUE",
+                    message=f"Invalid stopwords preset '{preset}'.",
+                    hint=f"Valid values: {', '.join(sorted(VALID_STOPWORDS_PRESETS))}.",
+                )
+            )
+        for list_key in ("additions", "removals"):
+            if list_key in stopwords and stopwords[list_key] is not None:
+                val = stopwords[list_key]
+                if not isinstance(val, list) or not all(
+                    isinstance(item, str) for item in val
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            path=f"invertedIndexConfig.stopwords.{list_key}",
+                            code="INVALID_TYPE",
+                            message=f"'invertedIndexConfig.stopwords.{list_key}' must be a list of strings.",
+                        )
+                    )
+
+
 def _validate_inverted_index_patch(
     prepared: dict[str, Any], issues: list[ValidationIssue]
 ) -> None:
@@ -591,15 +650,16 @@ def _validate_inverted_index_patch(
                 issues=issues,
             )
             for cis_key in ("cleanupIntervalSeconds", "cleanup_interval_seconds"):
-                if cis_key in inv and inv[cis_key] is not None:
-                    if not _is_int(inv[cis_key]) or inv[cis_key] < 0:
-                        issues.append(
-                            ValidationIssue(
-                                path=f"invertedIndexConfig.{cis_key}",
-                                code="INVALID_VALUE",
-                                message=f"'invertedIndexConfig.{cis_key}' must be an integer >= 0.",
-                            )
+                if (cis_key in inv and inv[cis_key] is not None) and (
+                    not _is_int(inv[cis_key]) or inv[cis_key] < 0
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            path=f"invertedIndexConfig.{cis_key}",
+                            code="INVALID_VALUE",
+                            message=f"'invertedIndexConfig.{cis_key}' must be an integer >= 0.",
                         )
+                    )
             if "bm25" in inv:
                 bm25 = inv["bm25"]
                 if not isinstance(bm25, dict):
@@ -639,56 +699,8 @@ def _validate_inverted_index_patch(
                                 )
                             )
             if "stopwords" in inv:
-                stopwords = inv["stopwords"]
-                if not isinstance(stopwords, dict):
-                    issues.append(
-                        ValidationIssue(
-                            path="invertedIndexConfig.stopwords",
-                            code="INVALID_TYPE",
-                            message="'invertedIndexConfig.stopwords' must be an object.",
-                        )
-                    )
-                elif not stopwords:
-                    issues.append(
-                        ValidationIssue(
-                            path="invertedIndexConfig.stopwords",
-                            code="EMPTY_UPDATE",
-                            message="'invertedIndexConfig.stopwords' must specify at least one field ('preset', 'additions', or 'removals').",
-                        )
-                    )
-                else:
-                    _check_allowed_keys(
-                        stopwords,
-                        allowed_keys=_ALLOWED_STOPWORDS_UPDATE_KEYS,
-                        path_prefix="invertedIndexConfig.stopwords",
-                        issues=issues,
-                    )
-                    preset = stopwords.get("preset")
-                    if preset is not None and (
-                        not isinstance(preset, str)
-                        or preset not in VALID_STOPWORDS_PRESETS
-                    ):
-                        issues.append(
-                            ValidationIssue(
-                                path="invertedIndexConfig.stopwords.preset",
-                                code="INVALID_VALUE",
-                                message=f"Invalid stopwords preset '{preset}'.",
-                                hint=f"Valid values: {', '.join(sorted(VALID_STOPWORDS_PRESETS))}.",
-                            )
-                        )
-                    for list_key in ("additions", "removals"):
-                        if list_key in stopwords and stopwords[list_key] is not None:
-                            val = stopwords[list_key]
-                            if not isinstance(val, list) or not all(
-                                isinstance(item, str) for item in val
-                            ):
-                                issues.append(
-                                    ValidationIssue(
-                                        path=f"invertedIndexConfig.stopwords.{list_key}",
-                                        code="INVALID_TYPE",
-                                        message=f"'invertedIndexConfig.stopwords.{list_key}' must be a list of strings.",
-                                    )
-                                )
+                _validate_stopwords(inv["stopwords"], issues)
+
             for presets_key in ("stopwordPresets", "stopword_presets"):
                 if presets_key in inv:
                     presets = inv[presets_key]
@@ -914,15 +926,16 @@ def _validate_object_ttl_patch(
 
             delete_on_present = "deleteOn" in ttl or "delete_on" in ttl
             delete_on = ttl["deleteOn"] if "deleteOn" in ttl else ttl.get("delete_on")
-            if delete_on_present and delete_on is not None:
-                if not isinstance(delete_on, str) or not delete_on.strip():
-                    issues.append(
-                        ValidationIssue(
-                            path="objectTtlConfig.deleteOn",
-                            code="INVALID_VALUE",
-                            message="'objectTtlConfig.deleteOn' must be '_creationTimeUnix', '_lastUpdateTimeUnix', or a non-empty date property name.",
-                        )
+            if (delete_on_present and delete_on is not None) and (
+                not isinstance(delete_on, str) or not delete_on.strip()
+            ):
+                issues.append(
+                    ValidationIssue(
+                        path="objectTtlConfig.deleteOn",
+                        code="INVALID_VALUE",
+                        message="'objectTtlConfig.deleteOn' must be '_creationTimeUnix', '_lastUpdateTimeUnix', or a non-empty date property name.",
                     )
+                )
 
             if enabled is False:
                 extra_ttl_keys = [
@@ -942,20 +955,21 @@ def _validate_object_ttl_patch(
                             hint='Pass {"enabled": false} alone to disable object TTL.',
                         )
                     )
-            elif enabled is True or "enabled" not in ttl:
-                if not isinstance(delete_on, str) or not delete_on.strip():
-                    if not delete_on_present or delete_on is None:
-                        issues.append(
-                            ValidationIssue(
-                                path="objectTtlConfig.deleteOn",
-                                code="MISSING_FIELD",
-                                message="objectTtlConfig requires 'deleteOn' unless 'enabled' is false.",
-                                hint=(
-                                    "Set 'deleteOn' to '_creationTimeUnix', '_lastUpdateTimeUnix', "
-                                    'or a date property name. To disable TTL, pass {"enabled": false}.'
-                                ),
-                            )
-                        )
+            if (
+                (enabled is True or "enabled" not in ttl)
+                and (not isinstance(delete_on, str) or not delete_on.strip())
+            ) and (not delete_on_present or delete_on is None):
+                issues.append(
+                    ValidationIssue(
+                        path="objectTtlConfig.deleteOn",
+                        code="MISSING_FIELD",
+                        message="objectTtlConfig requires 'deleteOn' unless 'enabled' is false.",
+                        hint=(
+                            "Set 'deleteOn' to '_creationTimeUnix', '_lastUpdateTimeUnix', "
+                            'or a date property name. To disable TTL, pass {"enabled": false}.'
+                        ),
+                    )
+                )
 
 
 def _validate_default_vector_patch(

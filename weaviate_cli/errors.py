@@ -98,7 +98,8 @@ def _forbidden_hint(message: str, target: str | None) -> str:
     return "Use an API key or role with sufficient RBAC permissions for this command."
 
 
-def _classify_exception_inner(
+# Keep SDK status-to-error mappings together for contract review.
+def _classify_exception_inner(  # noqa: C901
     exc: Exception,
     *,
     target: str | None = None,

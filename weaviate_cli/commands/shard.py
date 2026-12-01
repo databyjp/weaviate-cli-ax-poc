@@ -6,11 +6,12 @@ from typing import TYPE_CHECKING
 
 import click
 
+from weaviate_cli.formatting import render_table
+
 if TYPE_CHECKING:
     import weaviate.outputs.cluster as wvoc
 
 from weaviate_cli.completion.complete import collection_name_complete
-from weaviate_cli.defaults import GetShardsDefaults, UpdateShardsDefaults
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.runtime import (
     AXGroup,
@@ -21,16 +22,15 @@ from weaviate_cli.runtime import (
 
 def _render_sharding_state(sharding_state: wvoc.ShardingState) -> None:
     """Print the sharding state in a human-readable format."""
-    from prettytable import PrettyTable
 
-    table = PrettyTable()
+    table_rows = []
 
-    table.field_names = ["Shard", "Replicas"]
+    headers = ["Shard", "Replicas"]
     for shard in sharding_state.shards:
         replicas = " | ".join(shard.replicas) if shard.replicas else "None"
-        table.add_row([shard.name, replicas])
+        table_rows.append([shard.name, replicas])
 
-    click.echo(str(table))
+    render_table(headers, table_rows)
 
 
 @click.group("shard", cls=AXGroup)
@@ -41,7 +41,7 @@ def shard_group() -> None:
 @shard_group.command("list")
 @click.option(
     "--collection",
-    default=GetShardsDefaults.collection,
+    default=None,
     help="Filter shards to a specific collection.",
     shell_complete=collection_name_complete,
 )
@@ -93,19 +93,19 @@ def list_shards_cli(app: CommandContext, collection: str | None) -> None:
 @shard_group.command("update")
 @click.option(
     "--collection",
-    default=UpdateShardsDefaults.collection,
+    default=None,
     help="The name of the collection to update shards for.",
     shell_complete=collection_name_complete,
 )
 @click.option(
     "--status",
-    default=UpdateShardsDefaults.status,
+    default="READY",
     type=click.Choice(["READY", "READONLY"]),
-    help=f"Target shard status (default: '{UpdateShardsDefaults.status}').",
+    help=f"Target shard status (default: '{'READY'}').",
 )
 @click.option(
     "--shards",
-    default=UpdateShardsDefaults.shards,
+    default=None,
     help="Comma separated list of shard names to update.",
 )
 @click.option(

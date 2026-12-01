@@ -2,6 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.shard_manager import ShardManager
 
 
@@ -118,10 +119,10 @@ def test_update_shards_invalid_shard(mock_client):
 def test_update_shards_invalid_all_flags(mock_client):
     manager = ShardManager(mock_client)
 
-    with pytest.raises(Exception):
+    with pytest.raises(CLIError, match="Cannot use 'all' flag"):
         list(manager.iter_shard_updates("READY", "TestCollection", None, True))
 
-    with pytest.raises(Exception):
+    with pytest.raises(CLIError, match="Cannot use 'all' flag"):
         list(manager.iter_shard_updates("READY", None, "shard1", True))
 
 
@@ -148,8 +149,6 @@ def test_get_shards_json_uses_vector_queue_length(mock_client, cli_stdout):
 
 
 def test_invalid_shard_input(mock_client):
-    from weaviate_cli.errors import CLIError
-
     with pytest.raises(CLIError) as exc:
         list(ShardManager(mock_client).iter_shard_updates(status="unknown"))
     assert (exc.value.code, exc.value.exit_code) == ("INVALID_INPUT", 2)
