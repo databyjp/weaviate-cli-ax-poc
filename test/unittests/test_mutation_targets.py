@@ -143,7 +143,8 @@ def test_ttl_confirmation_before_mutation(options, outcome):
     if outcome == "dry-run":
         assert result.exit_code == 0, result.stdout
         assert json.loads(result.stdout)["data"]["dry_run"]
-        client.assert_not_called()
+        collection.config.get.assert_called_once()
+        collection.config.update.assert_not_called()
     elif outcome == "apply":
         assert result.exit_code == 0, result.stdout
         collection.config.update.assert_called_once()

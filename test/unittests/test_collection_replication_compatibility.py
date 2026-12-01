@@ -9,9 +9,7 @@ from cli import main
 
 @pytest.mark.parametrize("version", ["1.37.9", "1.38.0", "1.41.0"])
 @pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize(
-    "mode", ["create", "check-cluster", "patch", "patch-snake", "flags"]
-)
+@pytest.mark.parametrize("mode", ["create", "dry-run", "patch", "patch-snake", "flags"])
 def test_explicit_async_replication_setting_respects_server_version(
     version, enabled, mode
 ):
@@ -20,7 +18,7 @@ def test_explicit_async_replication_setting_respects_server_version(
         "description": "Other requested change",
         "replicationConfig": {key: enabled},
     }
-    creating = mode in ("create", "check-cluster")
+    creating = mode in ("create", "dry-run")
     if creating:
         args = [
             "collection",
@@ -28,8 +26,8 @@ def test_explicit_async_replication_setting_respects_server_version(
             "--from-json",
             json.dumps({"class": "Books", **spec}),
         ]
-        if mode == "check-cluster":
-            args += ["--dry-run", "--check-cluster"]
+        if mode == "dry-run":
+            args.append("--dry-run")
     elif mode == "flags":
         args = [
             "collection",
@@ -63,7 +61,7 @@ def test_explicit_async_replication_setting_respects_server_version(
         collection.update.assert_not_called()
     else:
         assert result.exit_code == 0, result.output
-        if mode == "check-cluster":
+        if mode == "dry-run":
             assert json.loads(result.output)["data"]["cluster_checked"] is True
             client.collections.create_from_dict.assert_not_called()
         elif mode == "create":
@@ -77,7 +75,7 @@ def test_explicit_async_replication_setting_respects_server_version(
 
 
 @pytest.mark.parametrize("action", ["create", "update"])
-def test_offline_dry_run_does_not_guess_replication_compatibility(action):
+def test_validation_does_not_guess_replication_compatibility(action):
     spec = {"replicationConfig": {"asyncEnabled": False}}
     with patch("cli.ConfigManager") as config:
         result = CliRunner().invoke(
@@ -88,7 +86,7 @@ def test_offline_dry_run_does_not_guess_replication_compatibility(action):
                 "Books",
                 "--from-json",
                 json.dumps(spec),
-                "--dry-run",
+                "--validate",
             ],
         )
     assert result.exit_code == 0, result.output

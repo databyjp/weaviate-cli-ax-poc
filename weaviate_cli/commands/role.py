@@ -18,11 +18,13 @@ from weaviate_cli.runtime import (
     RuntimeContext,
     emit_success,
     emit_success_message,
+    emit_valid_input,
     get_runtime,
     handle_command_error,
     leaf_json_option,
     require_confirmation,
     sdk_client,
+    validate_option,
 )
 from weaviate_cli.utils import parse_permissions
 
@@ -78,6 +80,19 @@ def _render_role(role: dict) -> None:
             click.echo("  - " + row.format_map(fields))
 
 
+def _validate_role_permissions(
+    runtime: RuntimeContext, command: str, role: str, expressions: tuple[str, ...]
+) -> None:
+    permissions = parse_permissions(expressions)
+    emit_valid_input(
+        runtime,
+        command,
+        role=role,
+        permissions=expressions,
+        expanded_count=len(permissions),
+    )
+
+
 @contextmanager
 def _role_permission_batch(
     ctx: click.Context,
@@ -123,10 +138,12 @@ def role_group() -> None:
     required=True,
     help=PERMISSION_HELP_STRING,
 )
+@validate_option
 @leaf_json_option
 @click.pass_context
 def create_role_cli(
     ctx: click.Context,
+    validate: bool,
     role_name: str,
     permission: tuple[str, ...],
     json_output: bool | None,
@@ -135,6 +152,9 @@ def create_role_cli(
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role create"
     try:
+        if validate:
+            _validate_role_permissions(runtime, command, role_name, permission)
+            return
         with _role_permission_batch(
             ctx, runtime, permission, error_context=f"Error creating role '{role_name}'"
         ) as (client, permissions):
@@ -446,10 +466,12 @@ _SHORT_PERMISSION_HELP = (
     required=True,
     help=_SHORT_PERMISSION_HELP,
 )
+@validate_option
 @leaf_json_option
 @click.pass_context
 def add_permission_cli(
     ctx: click.Context,
+    validate: bool,
     role_name: str,
     permission: tuple[str, ...],
     json_output: bool | None,
@@ -458,6 +480,9 @@ def add_permission_cli(
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role add-permission"
     try:
+        if validate:
+            _validate_role_permissions(runtime, command, role_name, permission)
+            return
         with _role_permission_batch(
             ctx,
             runtime,
@@ -481,10 +506,12 @@ def add_permission_cli(
     required=True,
     help=_SHORT_PERMISSION_HELP,
 )
+@validate_option
 @leaf_json_option
 @click.pass_context
 def revoke_permission_cli(
     ctx: click.Context,
+    validate: bool,
     role_name: str,
     permission: tuple[str, ...],
     json_output: bool | None,
@@ -493,6 +520,9 @@ def revoke_permission_cli(
     runtime = get_runtime(ctx, json_override=json_output)
     command = "role revoke-permission"
     try:
+        if validate:
+            _validate_role_permissions(runtime, command, role_name, permission)
+            return
         with _role_permission_batch(
             ctx,
             runtime,

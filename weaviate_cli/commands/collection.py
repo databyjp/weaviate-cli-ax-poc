@@ -24,14 +24,18 @@ from weaviate_cli.runtime import (
     CONFIRMATION_HINT,
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
+    dry_run_option,
+    emit_dry_run,
     emit_error,
     emit_success,
+    emit_valid_input,
     emit_warning,
     get_runtime,
     handle_command_error,
     leaf_json_option,
     require_confirmation,
     sdk_client,
+    validate_option,
 )
 from weaviate_cli.utils import (
     ASYNC_REPLICATION_CONFIG_HELP,
@@ -108,7 +112,7 @@ def collection_group() -> None:
         "  weaviate-cli collection create --template > schema.json\n"
         "\n\b\n"
         "  # Validate a schema file locally without creating it\n"
-        "  weaviate-cli collection create --from-file schema.json --dry-run\n"
+        "  weaviate-cli collection create --from-file schema.json --validate\n"
         "\n\b\n"
         "  # Create a collection from a JSON file (or '-' for stdin)\n"
         "  weaviate-cli collection create --from-file schema.json\n"
@@ -139,18 +143,8 @@ def collection_group() -> None:
     default=False,
     help="Print a valid starter /v1/schema JSON template to stdout and exit.",
 )
-@click.option(
-    "--dry-run",
-    is_flag=True,
-    default=False,
-    help="Validate the collection schema locally without creating it.",
-)
-@click.option(
-    "--check-cluster",
-    is_flag=True,
-    default=False,
-    help="With --dry-run, also verify enabled modules and name conflicts against the live cluster.",
-)
+@validate_option
+@dry_run_option
 @click.option(
     "--if-not-exists",
     is_flag=True,
@@ -166,7 +160,7 @@ def create_collection_cli(
     from_json: str | None,
     template: bool,
     dry_run: bool,
-    check_cluster: bool,
+    validate: bool,
     if_not_exists: bool,
     json_output: bool | None,
 ) -> None:
@@ -184,12 +178,12 @@ def create_collection_cli(
     # --template prints raw valid JSON directly so `... --template > schema.json`
     # composes cleanly with `... --from-file schema.json` even when redirected.
     if template:
-        if from_file is not None or from_json is not None or dry_run or check_cluster:
+        if from_file is not None or from_json is not None or dry_run or validate:
             emit_error(
                 runtime,
                 CLIError(
                     code="CONFLICTING_OPTIONS",
-                    message="Cannot combine --template with --from-file, --from-json, --dry-run, or --check-cluster.",
+                    message="Cannot combine --template with --from-file, --from-json, --dry-run, or --validate.",
                     exit_code=ExitCode.USAGE,
                     hint="Run 'weaviate-cli collection create --template' by itself.",
                 ),
@@ -200,18 +194,6 @@ def create_collection_cli(
             starter["class"] = name
         click.echo(json.dumps(starter, indent=2))
         return
-
-    if check_cluster and not dry_run:
-        emit_error(
-            runtime,
-            CLIError(
-                code="INVALID_OPTIONS",
-                message="--check-cluster is only valid together with --dry-run.",
-                exit_code=ExitCode.USAGE,
-                hint="Live cluster checks run automatically during normal 'collection create'.",
-            ),
-            command=command,
-        )
 
     if from_file is not None and from_json is not None:
         emit_error(
@@ -260,21 +242,9 @@ def create_collection_cli(
 
         collection_name = str(prepared_spec["class"])
 
-        if dry_run and not check_cluster:
-            payload = {
-                "valid": True,
-                "dry_run": True,
-                "cluster_checked": False,
-                "collection": collection_name,
-                "schema": prepared_spec,
-            }
-            emit_success(
-                runtime,
-                payload,
-                command=command,
-                text_renderer=lambda: click.echo(
-                    f"Collection schema for '{collection_name}' is valid (dry-run; not created)."
-                ),
+        if validate:
+            emit_valid_input(
+                runtime, command, collection=collection_name, schema=prepared_spec
             )
             return
 
@@ -309,26 +279,28 @@ def create_collection_cli(
                         exit_code=ExitCode.NOT_FOUND,
                         hint="Pass --if-not-exists to allow existing collections, or choose a different name.",
                     )
-                result = {
-                    "valid": True,
-                    "dry_run": True,
-                    "cluster_checked": True,
-                    "collection": collection_name,
-                    "already_exists": exists,
-                    "schema": prepared_spec,
-                }
             else:
                 result = collection_man.create_collection(
                     prepared_spec,
                     if_not_exists=if_not_exists,
                 )
 
+        if dry_run:
+            action = "skip" if exists else "create"
+            emit_dry_run(
+                ctx,
+                runtime,
+                command,
+                action=action,
+                collection=collection_name,
+                already_exists=exists,
+                schema=prepared_spec,
+                message=f"Would {action} collection '{collection_name}'.",
+            )
+            return
+
         def _render_create_text() -> None:
-            if dry_run:
-                click.echo(
-                    f"Collection schema for '{collection_name}' is valid against cluster (dry-run; not created)."
-                )
-            elif result["already_exists"]:
+            if result["already_exists"]:
                 click.echo(
                     f"Collection '{collection_name}' already exists (skipped via --if-not-exists)."
                 )
@@ -532,6 +504,8 @@ def get_collection_cli(ctx: click.Context, name: str, json_output: bool | None) 
     default=False,
     help="Succeed without error if the property or cross-reference already exists.",
 )
+@validate_option
+@dry_run_option
 @leaf_json_option
 @click.pass_context
 def add_property_cli(
@@ -548,6 +522,8 @@ def add_property_cli(
     index_range_filters: bool | None,
     skip_vectorization: bool | None,
     vectorize_property_name: bool | None,
+    validate: bool,
+    dry_run: bool,
     if_not_exists: bool,
     json_output: bool | None,
 ) -> None:
@@ -657,13 +633,32 @@ def add_property_cli(
                 hint='Example: {"name": "tags", "dataType": ["text[]"]} or --name tags --data-type text[].',
             )
 
+        if validate:
+            emit_valid_input(
+                runtime, command, collection=collection, property=prepared_spec
+            )
+            return
+
         with sdk_client(ctx, runtime) as client:
             collection_man = CollectionManager(client)
-            result = collection_man.add_property(
-                collection,
-                prepared_spec,
-                if_not_exists=if_not_exists,
+            operation = (
+                collection_man.plan_property_addition
+                if dry_run
+                else collection_man.add_property
             )
+            result = operation(collection, prepared_spec, if_not_exists=if_not_exists)
+
+        if dry_run:
+            action = "skip" if result["already_exists"] else "add"
+            emit_dry_run(
+                ctx,
+                runtime,
+                command,
+                action=action,
+                **result,
+                message=f"Would {action} {result['kind']} '{result['property']}' on '{collection}'.",
+            )
+            return
 
         def _render_add_prop_text() -> None:
             kind = result["kind"].capitalize()
@@ -768,6 +763,8 @@ def add_property_cli(
     default=False,
     help="Skip named vectors that already exist instead of failing.",
 )
+@validate_option
+@dry_run_option
 @leaf_json_option
 @click.pass_context
 def add_vector_cli(
@@ -783,11 +780,16 @@ def add_vector_cli(
     quantizer: str | None,
     rq_bits: int | None,
     filter_strategy: str | None,
+    validate: bool,
+    dry_run: bool,
     if_not_exists: bool,
     json_output: bool | None,
 ) -> None:
     """Add one or more named vectors to an existing collection."""
-    from weaviate_cli.managers.collection_manager import CollectionManager
+    from weaviate_cli.managers.collection_manager import (
+        CollectionManager,
+        build_vector_configs,
+    )
     from weaviate_cli.specs.collection import (
         parse_json_object,
         validate_vector_add_spec,
@@ -895,6 +897,16 @@ def add_vector_cli(
                 issues=issues,
             )
 
+        # Check SDK constructibility before a preview reports success or opens a client.
+        # Execution builds only the additions so --if-not-exists still skips by name.
+        if validate or dry_run:
+            build_vector_configs(prepared_vectors.items())
+        if validate:
+            emit_valid_input(
+                runtime, command, collection=collection, vectors=prepared_vectors
+            )
+            return
+
         with sdk_client(ctx, runtime) as client:
             collection_man = CollectionManager(client)
             available_modules = collection_man.get_available_modules()
@@ -915,11 +927,26 @@ def add_vector_cli(
                         hint='Update the vectorizer module name or use "none" for bring-your-own vectors.',
                     )
 
-            result = collection_man.add_vector(
-                collection,
-                prepared_vectors,
-                if_not_exists=if_not_exists,
+            operation = (
+                collection_man.plan_vector_addition
+                if dry_run
+                else collection_man.add_vector
             )
+            result = operation(
+                collection, prepared_vectors, if_not_exists=if_not_exists
+            )
+
+        if dry_run:
+            additions, skips = result["would_add"], result["would_skip"]
+            emit_dry_run(
+                ctx,
+                runtime,
+                command,
+                action="add" if additions else "skip",
+                **result,
+                message=f"Named vectors on '{collection}': would add {', '.join(additions) or 'none'}; would skip {', '.join(skips) or 'none'}.",
+            )
+            return
 
         def _render_add_vec_text() -> None:
             added = result["added"]
@@ -1116,11 +1143,11 @@ def delete_property_index_cli(
     help="Inline declarative collection update patch JSON string.",
 )
 @click.option(
-    "--dry-run",
+    "--validate",
     is_flag=True,
-    default=False,
-    help="With --from-file/--from-json, validate the update patch locally without applying it.",
+    help="Validate a JSON patch (--from-file or --from-json) without connecting.",
 )
+@dry_run_option
 @click.option(
     "--yes",
     "-y",
@@ -1249,6 +1276,7 @@ def update_collection_cli(
     from_file: str | None,
     from_json: str | None,
     dry_run: bool,
+    validate: bool,
     yes: bool,
     async_enabled: bool | None,
     replication_factor: int | None,
@@ -1299,12 +1327,12 @@ def update_collection_cli(
         )
 
     using_json = from_file is not None or from_json is not None
-    if dry_run and not using_json:
+    if validate and not using_json:
         emit_error(
             runtime,
             CLIError(
                 code="INVALID_OPTIONS",
-                message="--dry-run is only valid together with --from-file or --from-json.",
+                message="--validate requires an update patch via --from-file or --from-json.",
                 exit_code=ExitCode.USAGE,
             ),
             command=command,
@@ -1367,25 +1395,12 @@ def update_collection_cli(
                     issues=issues,
                 )
 
-            if dry_run:
-                payload = {
-                    "valid": True,
-                    "dry_run": True,
-                    "collection": name,
-                    "patch": prepared_spec,
-                }
-                emit_success(
-                    runtime,
-                    payload,
-                    command=command,
-                    text_renderer=lambda: click.echo(
-                        f"Update patch for collection '{name}' is valid (dry-run; not applied)."
-                    ),
-                )
+            if validate:
+                emit_valid_input(runtime, command, collection=name, patch=prepared_spec)
                 return
 
             ttl = prepared_spec.get("objectTtlConfig")
-            if ttl is not None and ttl.get("enabled") is not False:
+            if not dry_run and ttl is not None and ttl.get("enabled") is not False:
                 confirm_ttl()
             with sdk_client(ctx, runtime) as client:
                 collection_man = CollectionManager(client)
@@ -1406,7 +1421,12 @@ def update_collection_cli(
                             issues=live_issues,
                         )
 
-                result = collection_man.update_collection_from_spec(name, prepared_spec)
+                if dry_run:
+                    plan = collection_man.prepare_update_from_spec(name, prepared_spec)
+                else:
+                    result = collection_man.update_collection_from_spec(
+                        name, prepared_spec
+                    )
         else:
             try:
                 parsed_async_config = parse_async_replication_config(
@@ -1419,29 +1439,56 @@ def update_collection_cli(
                     exit_code=ExitCode.USAGE,
                 ) from exc
 
-            if object_ttl_time is not None and object_ttl_type != "disable":
+            if (
+                not dry_run
+                and object_ttl_time is not None
+                and object_ttl_type != "disable"
+            ):
                 confirm_ttl()
+            request = CollectionManager.build_flag_update(
+                collection=name,
+                async_enabled=async_enabled,
+                replication_factor=replication_factor,
+                vector_index=vector_index,
+                vector_name=vector_name,
+                rq_bits=rq_bits,
+                filter_strategy=filter_strategy,
+                description=description,
+                training_limit=training_limit,
+                auto_tenant_creation=auto_tenant_creation,
+                auto_tenant_activation=auto_tenant_activation,
+                replication_deletion_strategy=replication_deletion_strategy,
+                object_ttl_type=object_ttl_type,
+                object_ttl_time=object_ttl_time,
+                object_ttl_filter_expired=object_ttl_filter_expired,
+                object_ttl_property_name=object_ttl_property_name,
+                async_replication_config=parsed_async_config,
+            )
             with sdk_client(ctx, runtime) as client:
-                collection_man = CollectionManager(client)
-                result = collection_man.update_collection(
-                    collection=name,
-                    async_enabled=async_enabled,
-                    replication_factor=replication_factor,
-                    vector_index=vector_index,
-                    vector_name=vector_name,
-                    rq_bits=rq_bits,
-                    filter_strategy=filter_strategy,
-                    description=description,
-                    training_limit=training_limit,
-                    auto_tenant_creation=auto_tenant_creation,
-                    auto_tenant_activation=auto_tenant_activation,
-                    replication_deletion_strategy=replication_deletion_strategy,
-                    object_ttl_type=object_ttl_type,
-                    object_ttl_time=object_ttl_time,
-                    object_ttl_filter_expired=object_ttl_filter_expired,
-                    object_ttl_property_name=object_ttl_property_name,
-                    async_replication_config=parsed_async_config,
-                )
+                plan = CollectionManager(client).prepare_flag_update(request)
+                if not dry_run:
+                    plan.apply()
+                    result = {
+                        "collection": name,
+                        "updated": True,
+                        "warnings": plan.warnings,
+                    }
+
+        if dry_run:
+            for warning in plan.warnings:
+                emit_warning(runtime, warning)
+            settings = plan.preview()
+            emit_dry_run(
+                ctx,
+                runtime,
+                command,
+                action="update",
+                collection=name,
+                settings=settings,
+                message=f"Would update collection '{name}'.",
+                text_details=settings,
+            )
+            return
 
         for warning in result.pop("warnings", ()):
             emit_warning(runtime, warning)
@@ -1467,33 +1514,49 @@ def update_collection_cli(
     default=False,
     help="Confirm destructive collection deletion (required).",
 )
+@dry_run_option
 @leaf_json_option
 @click.pass_context
 def delete_collection_cli(
     ctx: click.Context,
     name: str,
+    dry_run: bool,
     yes: bool,
     json_output: bool | None,
 ) -> None:
-    """Delete one explicitly named collection (requires --yes)."""
+    """Delete one named collection. Execution requires --yes; preview does not."""
     from weaviate_cli.managers.collection_manager import CollectionManager
 
     runtime = get_runtime(ctx, json_override=json_output)
     command = "collection delete"
 
-    require_confirmation(
-        runtime,
-        yes=yes,
-        command=command,
-        message=f"Deleting collection '{name}' is destructive and requires --yes.",
-        hint=CONFIRMATION_HINT,
-    )
+    if not dry_run:
+        require_confirmation(
+            runtime,
+            yes=yes,
+            command=command,
+            message=f"Deleting collection '{name}' is destructive and requires --yes.",
+            hint=CONFIRMATION_HINT,
+        )
 
     try:
         with sdk_client(ctx, runtime) as client:
             collection_man = CollectionManager(client)
-            result = collection_man.delete_collection(name)
+            if dry_run:
+                collection_man.require_existing_collection(name)
+            else:
+                result = collection_man.delete_collection(name)
 
+        if dry_run:
+            emit_dry_run(
+                ctx,
+                runtime,
+                command,
+                action="delete",
+                collection=name,
+                message=f"Would delete collection '{name}' and its data.",
+            )
+            return
         emit_success(
             runtime,
             result,

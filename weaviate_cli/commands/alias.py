@@ -6,10 +6,12 @@ import click
 
 from weaviate_cli.completion.complete import collection_name_complete
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.identifiers import ALIAS
+from weaviate_cli.identifiers import ALIAS, QUALIFIED_COLLECTION
 from weaviate_cli.runtime import (
     DEFAULT_CONTEXT_SETTINGS,
     AXGroup,
+    dry_run_option,
+    emit_dry_run,
     emit_success,
     emit_success_message,
     get_runtime,
@@ -151,10 +153,15 @@ def get_alias_cli(
 @alias_group.command("update", context_settings=DEFAULT_CONTEXT_SETTINGS)
 @click.argument("alias_name")
 @click.argument("collection", shell_complete=collection_name_complete)
+@dry_run_option
 @leaf_json_option
 @click.pass_context
 def update_alias_cli(
-    ctx: click.Context, alias_name: str, collection: str, json_output: bool | None
+    ctx: click.Context,
+    alias_name: str,
+    collection: str,
+    dry_run: bool,
+    json_output: bool | None,
 ) -> None:
     """Repoint an existing alias to a collection."""
     from weaviate_cli.managers.alias_manager import AliasManager
@@ -162,9 +169,38 @@ def update_alias_cli(
     runtime = get_runtime(ctx, json_override=json_output)
     command = "alias update"
     try:
+        if dry_run:
+            ALIAS.convert(alias_name, None, ctx)
+            QUALIFIED_COLLECTION.convert(collection, None, ctx)
         with sdk_client(ctx, runtime) as client:
             alias_man = AliasManager(client)
-            alias_man.update_alias(alias_name=alias_name, collection=collection)
+            if dry_run:
+                alias = alias_man.get_alias(alias_name)
+                if alias is None:
+                    raise CLIError(
+                        "ALIAS_NOT_FOUND",
+                        f"Alias '{alias_name}' not found.",
+                        exit_code=ExitCode.NOT_FOUND,
+                    )
+                from weaviate_cli.managers.collection_manager import CollectionManager
+
+                # The SDK's exists() capitalizes the namespace, not the collection.
+                CollectionManager(client).get_collection(collection)
+            else:
+                alias_man.update_alias(alias_name=alias_name, collection=collection)
+
+        if dry_run:
+            emit_dry_run(
+                ctx,
+                runtime,
+                command,
+                action="update",
+                alias=alias_name,
+                current_collection=alias.collection,
+                collection=collection,
+                message=f"Would set alias '{alias_name}' to '{collection}' (currently '{alias.collection}').",
+            )
+            return
         emit_success_message(
             runtime,
             command,

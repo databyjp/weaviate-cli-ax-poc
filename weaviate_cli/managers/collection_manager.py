@@ -6,19 +6,26 @@ structured Python dictionaries and raises typed CLIError or Weaviate SDK excepti
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import Any
 
 import weaviate.classes.config as wvc
+from pydantic import BaseModel
 from weaviate.client import WeaviateClient
 from weaviate.collections import Collection
 from weaviate.collections.classes.config import _CollectionConfigSimple
-from weaviate.collections.classes.config_vector_index import VectorFilterStrategy
+from weaviate.collections.classes.config_vector_index import (
+    VectorFilterStrategy,
+    VectorIndexConfigUpdate,
+)
 from weaviate.connect import executor
 from weaviate.connect.v4 import _ExpectedStatusCodes
 from weaviate.exceptions import (
     InsufficientPermissionsError,
     MissingScopeError,
     UnexpectedStatusCodeError,
+    WeaviateInvalidInputError,
 )
 
 from weaviate_cli.defaults import UpdateCollectionDefaults
@@ -240,7 +247,26 @@ def _build_vector_index_create(
     )
 
 
-def _build_vector_config_create(name: str, vec_def: dict[str, Any]) -> Any:
+def build_vector_configs(
+    definitions: Iterable[tuple[str, dict[str, Any]]],
+) -> list[wvc.VectorConfigCreate]:
+    """Build named-vector SDK configs offline, identifying the vector rejected by the SDK."""
+    configs = []
+    for name, definition in definitions:
+        try:
+            configs.append(_build_vector_config_create(name, definition))
+        except (ValueError, WeaviateInvalidInputError) as exc:
+            raise CLIError(
+                code="INVALID_VECTOR_SPEC",
+                message=f"Invalid configuration for named vector '{name}': {exc}",
+                exit_code=ExitCode.USAGE,
+            ) from exc
+    return configs
+
+
+def _build_vector_config_create(
+    name: str, vec_def: dict[str, Any]
+) -> wvc.VectorConfigCreate:
     """Convert a validated named vector definition dict into a Configure.Vectors object."""
     vec_mod = vec_def["vectorizer"]
     mod_name, raw_mod_cfg = next(iter(vec_mod.items()))
@@ -398,6 +424,64 @@ def _build_vector_index_update(resolved_type: str, vic: dict[str, Any]) -> Any:
         ),
         quantizer=quantizer,
     )
+
+
+@dataclass
+class FlagUpdateRequest:
+    """Operational settings constructed locally, before resolving live defaults."""
+
+    collection: str
+    description: str | None
+    vector_name: str | None
+    vector_index_config: Any
+    replication_factor: int | None
+    async_enabled: bool | None
+    async_replication_config: dict[str, int] | None
+    replication_deletion_strategy: str | None
+    auto_tenant_creation: bool | None
+    auto_tenant_activation: bool | None
+    object_ttl_config: wvc.ObjectTTLConfigUpdate | None
+
+
+@dataclass
+class PreparedUpdate:
+    """SDK update arguments resolved against a collection's current configuration."""
+
+    collection: Collection
+    arguments: dict[str, Any]
+    warnings: list[str]
+
+    def preview(self) -> dict[str, Any]:
+        """Describe the effective SDK settings, including inferred named-vector targets."""
+
+        def serialize(value: Any) -> Any:
+            if isinstance(value, BaseModel):
+                # SDK update models exclude quantizers from model_dump even though
+                # config.update merges them into the schema. Include their actual type.
+                result = (
+                    {"vectorIndexType": value.vector_index_type().value}
+                    if isinstance(value, VectorIndexConfigUpdate)
+                    else {}
+                )
+                for field in type(value).model_fields:
+                    item = getattr(value, field)
+                    if item is not None:
+                        key = item.quantizer_name() if field == "quantizer" else field
+                        result[key] = serialize(item)
+                return result
+            if isinstance(value, list):
+                return [serialize(item) for item in value]
+            return getattr(value, "value", value)
+
+        return {
+            key: serialize(value)
+            for key, value in self.arguments.items()
+            if value is not None
+        }
+
+    def apply(self) -> None:
+        """Submit the prepared update once."""
+        self.collection.config.update(**self.arguments)
 
 
 class CollectionManager:
@@ -595,7 +679,8 @@ class CollectionManager:
             "already_exists": False,
         }
 
-    def _require_existing_collection(self, collection: str) -> None:
+    def require_existing_collection(self, collection: str) -> None:
+        """Check the named target, preserving read failures and distinguishing absence."""
         if not self.client.collections.exists(collection):
             raise CLIError(
                 code="COLLECTION_NOT_FOUND",
@@ -604,15 +689,15 @@ class CollectionManager:
                 hint="Run 'weaviate-cli collection list' to see existing collections.",
             )
 
-    def add_property(
+    def plan_property_addition(
         self,
         collection: str,
         prop_spec: dict[str, Any],
         *,
         if_not_exists: bool = False,
     ) -> dict[str, Any]:
-        """Add a property or cross-reference to an existing collection."""
-        self._require_existing_collection(collection)
+        """Check the shared property/reference namespace without adding a field."""
+        self.require_existing_collection(collection)
 
         prop_name = str(prop_spec["name"])
         data_type = list(prop_spec["dataType"])
@@ -625,16 +710,8 @@ class CollectionManager:
             r.name for r in (current_cfg.references or ())
         }
 
-        if prop_name in existing_names:
-            if if_not_exists:
-                return {
-                    "collection": collection,
-                    "property": prop_name,
-                    "kind": kind,
-                    "data_type": data_type,
-                    "added": False,
-                    "already_exists": True,
-                }
+        exists = prop_name in existing_names
+        if exists and not if_not_exists:
             raise CLIError(
                 code="PROPERTY_EXISTS",
                 message=f"{kind.capitalize()} '{prop_name}' already exists in collection '{collection}'.",
@@ -642,7 +719,26 @@ class CollectionManager:
                 hint="Pass --if-not-exists to succeed idempotently or choose a different property name.",
             )
 
-        if is_ref:
+        return {
+            "collection": collection,
+            "property": prop_name,
+            "kind": kind,
+            "data_type": data_type,
+            "already_exists": exists,
+        }
+
+    def add_property(
+        self, collection: str, prop_spec: dict[str, Any], *, if_not_exists: bool = False
+    ) -> dict[str, Any]:
+        """Add a validated property or reference, optionally skipping an existing name."""
+        plan = self.plan_property_addition(
+            collection, prop_spec, if_not_exists=if_not_exists
+        )
+        if plan["already_exists"]:
+            return {**plan, "added": False}
+        col_obj = self.client.collections.get(collection)
+        prop_name, data_type = plan["property"], plan["data_type"]
+        if plan["kind"] == "reference":
             ref: wvc.ReferenceProperty | wvc.ReferencePropertyMultiTarget
             if len(data_type) == 1:
                 ref = wvc.ReferenceProperty(
@@ -660,34 +756,26 @@ class CollectionManager:
         else:
             col_obj.config.add_property(_build_property_from_spec(prop_spec))
 
-        return {
-            "collection": collection,
-            "property": prop_name,
-            "kind": kind,
-            "data_type": data_type,
-            "added": True,
-            "already_exists": False,
-        }
+        return {**plan, "added": True}
 
-    def add_vector(
+    def plan_vector_addition(
         self,
         collection: str,
         vectors_spec: dict[str, dict[str, Any]],
         *,
         if_not_exists: bool = False,
     ) -> dict[str, Any]:
-        """Add one or more named vectors to an existing collection."""
-        self._require_existing_collection(collection)
+        """Partition requested named vectors into additions and skips, or raise on conflict."""
+        self.require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         current_cfg = col_obj.config.get()
         existing_vectors = set((current_cfg.vector_config or {}).keys())
 
-        to_add: list[Any] = []
         added_names: list[str] = []
         skipped_names: list[str] = []
 
-        for vec_name, vec_def in vectors_spec.items():
+        for vec_name in vectors_spec:
             if vec_name in existing_vectors:
                 if if_not_exists:
                     skipped_names.append(vec_name)
@@ -698,11 +786,31 @@ class CollectionManager:
                     exit_code=ExitCode.NOT_FOUND,
                     hint="Pass --if-not-exists to skip existing vectors or choose a different vector name.",
                 )
-            to_add.append(_build_vector_config_create(vec_name, vec_def))
             added_names.append(vec_name)
 
+        return {
+            "collection": collection,
+            "would_add": added_names,
+            "would_skip": skipped_names,
+        }
+
+    def add_vector(
+        self,
+        collection: str,
+        vectors_spec: dict[str, dict[str, Any]],
+        *,
+        if_not_exists: bool = False,
+    ) -> dict[str, Any]:
+        """Add the named vectors whose names are available on this collection."""
+        plan = self.plan_vector_addition(
+            collection, vectors_spec, if_not_exists=if_not_exists
+        )
+        added_names, skipped_names = plan["would_add"], plan["would_skip"]
+        to_add = build_vector_configs(
+            (name, vectors_spec[name]) for name in added_names
+        )
         if to_add:
-            col_obj.config.add_vector(
+            self.client.collections.get(collection).config.add_vector(
                 vector_config=to_add[0] if len(to_add) == 1 else to_add
             )
 
@@ -718,7 +826,7 @@ class CollectionManager:
         vector_name: str,
     ) -> dict[str, Any]:
         """Drop a named vector index (and its vectors) asynchronously."""
-        self._require_existing_collection(collection)
+        self.require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         col_obj.config.delete_vector_index(vector_name)
@@ -755,7 +863,7 @@ class CollectionManager:
                 hint="Valid index types: searchable, filterable, range-filters.",
             )
 
-        self._require_existing_collection(collection)
+        self.require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         deleted = bool(
@@ -777,8 +885,21 @@ class CollectionManager:
         spec: dict[str, Any],
     ) -> dict[str, Any]:
         """Apply a validated declarative JSON update patch to an existing collection."""
+        plan = self.prepare_update_from_spec(collection, spec)
+        plan.apply()
+        return {
+            "collection": collection,
+            "updated": True,
+            "updated_fields": sorted(spec),
+            "warnings": plan.warnings,
+        }
+
+    def prepare_update_from_spec(
+        self, collection: str, spec: dict[str, Any]
+    ) -> PreparedUpdate:
+        """Resolve a validated patch against the live schema without updating it."""
         self.check_replication_compatibility(spec)
-        self._require_existing_collection(collection)
+        self.require_existing_collection(collection)
 
         col_obj: Collection = self.client.collections.get(collection)
         current_cfg = col_obj.config.get()
@@ -984,16 +1105,19 @@ class CollectionManager:
                 module_config=mod_cfg or None,
             )
 
-        col_obj.config.update(**update_kwargs)
-        return {
-            "collection": collection,
-            "updated": True,
-            "updated_fields": sorted(spec.keys()),
-            "warnings": warnings,
-        }
+        return PreparedUpdate(col_obj, update_kwargs, warnings)
 
     def update_collection(
-        self,
+        self, collection: str | None = None, *args: Any, **options: Any
+    ) -> dict[str, Any]:
+        """Apply operational flag settings to an existing collection."""
+        request = self.build_flag_update(collection, *args, **options)
+        plan = self.prepare_flag_update(request)
+        plan.apply()
+        return {"collection": collection, "updated": True, "warnings": plan.warnings}
+
+    @staticmethod
+    def build_flag_update(
         collection: str | None = UpdateCollectionDefaults.collection,
         description: str | None = UpdateCollectionDefaults.description,
         vector_index: str | None = UpdateCollectionDefaults.vector_index,
@@ -1016,8 +1140,8 @@ class CollectionManager:
         object_ttl_property_name: str
         | None = UpdateCollectionDefaults.object_ttl_property_name,
         async_replication_config: dict[str, int] | None = None,
-    ) -> dict[str, Any]:
-        """Update operational configuration for an existing collection."""
+    ) -> FlagUpdateRequest:
+        """Validate flag combinations and build index/TTL settings without a client."""
         if not collection:
             raise CLIError(
                 code="MISSING_COLLECTION_NAME",
@@ -1030,8 +1154,6 @@ class CollectionManager:
             property_name=object_ttl_property_name,
             filter_expired=object_ttl_filter_expired,
         )
-        if async_enabled is not None:
-            self._require_async_enabled_support()
         if async_replication_config is not None and async_enabled is False:
             raise CLIError(
                 code="INVALID_REPLICATION_CONFIG",
@@ -1045,10 +1167,6 @@ class CollectionManager:
                 exit_code=ExitCode.USAGE,
                 hint="Use 1, 4, or 8 for rotational quantization bits.",
             )
-
-        warnings = self._collect_async_replication_warnings(async_replication_config)
-
-        self._require_existing_collection(collection)
 
         resolved_filter = (
             VectorFilterStrategy(filter_strategy)
@@ -1102,9 +1220,40 @@ class CollectionManager:
                 filter_strategy=resolved_filter
             )
 
-        col_obj: Collection = self.client.collections.get(collection)
+        if vector_name is not None and vec_update is None:
+            raise CLIError(
+                "INVALID_OPTIONS",
+                "--vector-name requires --vector-index or --filter-strategy.",
+                exit_code=ExitCode.USAGE,
+            )
+
+        return FlagUpdateRequest(
+            collection=collection,
+            description=description,
+            vector_name=vector_name,
+            vector_index_config=vec_update,
+            replication_factor=replication_factor,
+            async_enabled=async_enabled,
+            async_replication_config=async_replication_config,
+            replication_deletion_strategy=replication_deletion_strategy,
+            auto_tenant_creation=auto_tenant_creation,
+            auto_tenant_activation=auto_tenant_activation,
+            object_ttl_config=object_ttl_config,
+        )
+
+    def prepare_flag_update(self, request: FlagUpdateRequest) -> PreparedUpdate:
+        """Resolve vector targets and defaults against the existing collection without updating it."""
+        collection = request.collection
+        if request.async_enabled is not None:
+            self._require_async_enabled_support()
+        warnings = self._collect_async_replication_warnings(
+            request.async_replication_config
+        )
+        self.require_existing_collection(collection)
+        col_obj = self.client.collections.get(collection)
         current_cfg = col_obj.config.get()
 
+        vec_update, vector_name = request.vector_index_config, request.vector_name
         vectorizer_config_arg: Any = None
         vector_config_arg: Any = None
         if vec_update is not None:
@@ -1146,16 +1295,10 @@ class CollectionManager:
                     )
             else:
                 vectorizer_config_arg = vec_update
-        elif vector_name is not None:
-            raise CLIError(
-                code="INVALID_OPTIONS",
-                message="--vector-name requires --vector-index or --filter-strategy.",
-                exit_code=ExitCode.USAGE,
-            )
 
         rf = (
-            replication_factor
-            if replication_factor is not None
+            request.replication_factor
+            if request.replication_factor is not None
             else current_cfg.replication_config.factor
         )
         rds_map = {
@@ -1165,30 +1308,32 @@ class CollectionManager:
         }
         mt = current_cfg.multi_tenancy_config.enabled
         resolved_auto_creation = (
-            auto_tenant_creation
-            if auto_tenant_creation is not None
+            request.auto_tenant_creation
+            if request.auto_tenant_creation is not None
             else current_cfg.multi_tenancy_config.auto_tenant_creation
         )
         resolved_auto_activation = (
-            auto_tenant_activation
-            if auto_tenant_activation is not None
+            request.auto_tenant_activation
+            if request.auto_tenant_activation is not None
             else current_cfg.multi_tenancy_config.auto_tenant_activation
         )
 
         update_kwargs: dict[str, Any] = {
-            "description": description,
+            "description": request.description,
             "vectorizer_config": vectorizer_config_arg,
             "replication_config": wvc.Reconfigure.replication(
                 factor=rf,
-                async_enabled=async_enabled if async_enabled is not None else None,
+                async_enabled=request.async_enabled,
                 deletion_strategy=(
-                    rds_map[replication_deletion_strategy]
-                    if replication_deletion_strategy
+                    rds_map[request.replication_deletion_strategy]
+                    if request.replication_deletion_strategy
                     else None
                 ),
                 async_config=(
-                    wvc.Reconfigure.Replication.async_config(**async_replication_config)
-                    if async_replication_config is not None
+                    wvc.Reconfigure.Replication.async_config(
+                        **request.async_replication_config
+                    )
+                    if request.async_replication_config is not None
                     else None
                 ),
             ),
@@ -1200,22 +1345,16 @@ class CollectionManager:
                 if mt
                 else None
             ),
-            "object_ttl_config": object_ttl_config,
+            "object_ttl_config": request.object_ttl_config,
         }
         if vector_config_arg is not None:
             update_kwargs["vector_config"] = vector_config_arg
 
-        col_obj.config.update(**update_kwargs)
-
-        return {
-            "collection": collection,
-            "updated": True,
-            "warnings": warnings,
-        }
+        return PreparedUpdate(col_obj, update_kwargs, warnings)
 
     def delete_collection(self, collection: str) -> dict[str, Any]:
         """Delete the named collection, or raise COLLECTION_NOT_FOUND if it is absent."""
-        self._require_existing_collection(collection)
+        self.require_existing_collection(collection)
 
         self.client.collections.delete(collection)
         return {"deleted": [collection], "count": 1}

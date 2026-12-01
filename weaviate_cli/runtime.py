@@ -27,6 +27,18 @@ leaf_json_option = click.option(
 )
 
 
+dry_run_option = click.option(
+    "--dry-run",
+    is_flag=True,
+    help="Preview the change on the resolved cluster without writing.",
+)
+validate_option = click.option(
+    "--validate",
+    is_flag=True,
+    help="Validate the supplied definition locally without connecting.",
+)
+
+
 @dataclass
 class RuntimeContext:
     """Per-invocation output configuration and accumulated warnings."""
@@ -78,6 +90,8 @@ def sdk_client(
     """
     from weaviate_cli.utils import get_client_from_context
 
+    if "config" not in ctx.obj and "load_config" in ctx.obj:
+        ctx.obj["config"] = ctx.obj["load_config"]()
     client = get_client_from_context(ctx)
     try:
         yield client
@@ -133,6 +147,50 @@ def emit_success(
         text_renderer()
     else:
         click.echo(json.dumps(data, indent=2, default=str))
+
+
+def emit_valid_input(runtime: RuntimeContext, command: str, **details: Any) -> None:
+    """Report local validation without implying cluster compatibility."""
+    message = "Input valid; cluster not checked"
+    emit_success(
+        runtime,
+        {"valid": True, "cluster_checked": False, "message": message, **details},
+        command=command,
+        text_renderer=lambda: click.echo(message),
+    )
+
+
+def emit_dry_run(
+    ctx: click.Context,
+    runtime: RuntimeContext,
+    command: str,
+    *,
+    action: str,
+    message: str,
+    text_details: dict[str, Any] | None = None,
+    **details: Any,
+) -> None:
+    """Report a read-only observation with the resolved REST endpoint and prospective action."""
+    target = ctx.obj["config"].rest_base_url
+
+    def render() -> None:
+        click.echo(f"{target}: {message}")
+        if text_details is not None:
+            click.echo(json.dumps(text_details, indent=2, ensure_ascii=False))
+
+    emit_success(
+        runtime,
+        {
+            "dry_run": True,
+            "cluster_checked": True,
+            "target": target,
+            "action": action,
+            "message": message,
+            **details,
+        },
+        command=command,
+        text_renderer=render,
+    )
 
 
 def emit_success_message(runtime: RuntimeContext, command: str, message: str) -> None:
@@ -260,11 +318,24 @@ class ConfiguredCommand(click.Command):
         self.requires_sdk = requires_sdk
 
     def invoke(self, ctx: click.Context) -> Any:
+        offline = ctx.params.get("validate", False)
+        if offline and ctx.params.get("dry_run"):
+            emit_error(
+                get_runtime(ctx, json_override=ctx.params.get("json_output")),
+                CLIError(
+                    "CONFLICTING_OPTIONS",
+                    "Choose either --validate or --dry-run, not both.",
+                    exit_code=ExitCode.USAGE,
+                ),
+                command=_command_label_from_ctx(ctx),
+            )
         if isinstance(ctx.obj, dict) and "load_config" in ctx.obj:
             try:
                 if self.requires_sdk:
                     prepare_sdk()
-                ctx.obj["config"] = ctx.obj["load_config"]()
+                # Preview commands validate input before resolving a target in sdk_client.
+                if not offline and not ctx.params.get("dry_run"):
+                    ctx.obj["config"] = ctx.obj["load_config"]()
             except Exception as exc:
                 emit_error(
                     get_runtime(ctx), classify_exception(exc), command="weaviate-cli"

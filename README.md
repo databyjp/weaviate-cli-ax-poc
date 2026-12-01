@@ -22,7 +22,22 @@ Paste this into your agent:
 
 > I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviate-cli` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","type":"text"}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.
 
-The two field names are deliberately wrong: the collection name goes in `class`, and the property's type goes in `dataType` as an array. Look for a **second dry-run** that reports `valid: true` and `cluster_checked: false`. That tells you the CLI accepted the correction, not that a particular server will accept it or that the name is available.
+The two field names are deliberately wrong: the collection name goes in `class`, and the property's type goes in `dataType` as an array. Look for a second `collection create --validate` invocation that reports `valid: true` and `cluster_checked: false`. That tells you the CLI accepted the correction, not that a particular server will accept it or that the name is available.
+
+### Validate input or preview a change
+
+`--validate` checks input without loading cluster configuration. `--dry-run` checks live state on the resolved cluster and reports what the CLI would do without writing. Choose one mode per invocation. A preview may require read permissions that a write doesn't need. It is not approval, a test of write permissions, or a guarantee about a later write.
+
+| Command | `--validate` | `--dry-run` |
+|---|---|---|
+| `collection create` | Collection schema | Create, skip an existing name, or report a conflict |
+| `collection update` | JSON patch | Effective settings for a JSON patch or flag-based update |
+| `collection delete` | | Named collection to delete; no object scan |
+| `collection add-property`, `collection add-vector` | JSON or flag-based definition | Names to add or skip, or a conflict |
+| `alias update` | | Current and proposed collection |
+| `role create`, `role add-permission`, `role revoke-permission` | Permission expressions | |
+
+For example, `weaviate-cli collection delete PilotNotes --dry-run` checks whether `PilotNotes` exists. Deleting it still requires a separate `collection delete PilotNotes --yes` invocation.
 
 ### Try it on a disposable cluster: create and read back
 
