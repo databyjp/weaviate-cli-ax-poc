@@ -705,7 +705,7 @@ weaviatectl config show     # resolved target, redacted auth</pre>
       <div class="feedback-bar">
         <div>
           <h2>Share feedback</h2>
-          <p>Weaviate team: post in Slack <code>#proj-ax</code>. External testers: open an issue on GitHub. Include <code>weaviatectl --version</code>, your agent harness &amp; model, the prompt you ran, and anywhere the agent got stuck or retried.</p>
+          <p>Post feedback in internal Slack <code>#proj-ax</code>. Include <code>weaviatectl --version</code>, your agent harness &amp; model, the prompt you ran, and anywhere the agent got stuck or retried.</p>
         </div>
         <a class="btn btn-primary" href="https://github.com/databyjp/weaviate-cli-ax-poc" style="text-decoration: none; padding: 9px 16px; border-radius: 9px; font-weight: 700; font-size: 0.85rem; background: #130c49; color: #ffffff;">View repo on GitHub</a>
       </div>
@@ -837,7 +837,7 @@ weaviatectl config show     # resolved target, redacted auth</pre>
       <!-- Tab 1: Async -->
       <div class="safeguard-panel" data-panel="async">
         <p>
-          <strong>No blocking <code>--wait</code> on mutations:</strong> <code>backup create</code>, <code>backup restore</code>, and <code>export create</code> return a fast job receipt immediately.
+          <strong>No blocking <code>--wait</code> on backup/export jobs:</strong> <code>backup create</code>, <code>backup restore</code>, and <code>export create</code> return a fast job receipt immediately.
           Agents observe completion with bounded, read-only <code>get --wait-seconds N</code> so shell timeouts never trigger duplicate retries.
         </p>
         <svg class="diagram" viewBox="0 0 880 212" role="img" aria-label="Comparison diagram of coupled blocking wait versus decoupled submit and bounded read-only polling">
