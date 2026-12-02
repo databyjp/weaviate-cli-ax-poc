@@ -7,8 +7,15 @@ import click
 import pytest
 from click.testing import CliRunner
 
+from weaviate_cli.commands.collection import collection_group
 from weaviate_cli.main import main
 from weaviate_cli.runtime import AXGroup
+from weaviate_cli.specs.collection import (
+    VALID_DISTANCE_METRICS,
+    VALID_FILTER_STRATEGIES,
+    VALID_TOKENIZATIONS,
+    VALID_VECTOR_INDEX_TYPES,
+)
 
 
 @pytest.mark.parametrize(
@@ -391,3 +398,19 @@ def test_local_destroy_accepts_short_y_confirmation(cli_runner):
         result = cli_runner.invoke(main, ["local", "destroy", "-y"])
     assert result.exit_code == 0, result.output
     manager_cls.return_value.destroy.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("command", "flag", "sdk_values"),
+    [
+        ("add-property", "--tokenization", VALID_TOKENIZATIONS),
+        ("add-vector", "--vector-index", VALID_VECTOR_INDEX_TYPES),
+        ("add-vector", "--distance", VALID_DISTANCE_METRICS),
+        ("add-vector", "--filter-strategy", VALID_FILTER_STRATEGIES),
+        ("update", "--filter-strategy", VALID_FILTER_STRATEGIES),
+    ],
+)
+def test_collection_flag_choices_match_sdk(command, flag, sdk_values):
+    opt = next(p for p in collection_group.commands[command].params if flag in p.opts)
+    assert isinstance(opt.type, click.Choice)
+    assert list(opt.type.choices) == sorted(sdk_values)

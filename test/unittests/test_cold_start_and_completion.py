@@ -1,145 +1,277 @@
-"""Discovery must work in a fresh interpreter, outside pytest's SDK import cache."""
+"""CLI discovery must work in a fresh interpreter, outside pytest's SDK import cache.
+
+One subprocess imports the CLI with SDK imports rejected, runs every cold-start
+case through CliRunner, and reports per-case results that the tests below assert.
+"""
 
 import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, Literal
 from unittest.mock import patch
 
-import click
 import pytest
 from click.shell_completion import BashComplete
 
-from weaviate_cli.commands.collection import collection_group
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.main import main
-from weaviate_cli.specs.collection import (
-    VALID_DISTANCE_METRICS,
-    VALID_FILTER_STRATEGIES,
-    VALID_TOKENIZATIONS,
-    VALID_VECTOR_INDEX_TYPES,
-)
 
-_CLI_WITHOUT_SDK = """\
+# Runs in a fresh interpreter. Click must stay unimported until the resolver check,
+# and the finder records SDK imports instead of exiting, because CliRunner would
+# swallow SystemExit and a rejected module never reaches sys.modules.
+_COLD_START_BATCH = """\
+import json
+import os
 import sys
+
+blocked = []
+
 
 class RejectSDK:
     def find_spec(self, fullname, path=None, target=None):
-        if fullname == 'weaviate' or fullname.startswith('weaviate.'):
-            sys.exit(f'CLI attempted to import {fullname}')
+        if fullname == "weaviate" or fullname.startswith("weaviate."):
+            blocked.append(fullname)
+            raise ModuleNotFoundError(f"Blocked SDK import: {fullname}", name=fullname)
+
 
 sys.meta_path.insert(0, RejectSDK())
+cases = json.load(sys.stdin)
+
+from weaviate_cli.config.resolve import resolve_connection
+
+resolve_connection(env={})
+results = {
+    "resolver_imports": sorted({"click", "weaviate"} & set(sys.modules)),
+    "resolver_blocked": list(blocked),
+}
+
+from click.testing import CliRunner
+
 from weaviate_cli.main import main
-main(prog_name='weaviatectl')
-"""
 
+results["import_blocked"] = list(blocked)
+results["import_weaviate_modules"] = [
+    m for m in sys.modules if m == "weaviate" or m.startswith("weaviate.")
+]
 
-def invoke_without_sdk(args, env):
-    return subprocess.run(
-        [sys.executable, "-c", _CLI_WITHOUT_SDK, *args],
-        cwd=Path(__file__).resolve().parents[2],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=15,
-    )
-
-
-@pytest.fixture
-def malformed_profile_env(tmp_path):
-    profile = tmp_path / ".config/weaviate/config.json"
-    profile.parent.mkdir(parents=True)
-    profile.write_text("{", encoding="utf-8")
-    return {
-        **{k: v for k, v in os.environ.items() if not k.startswith("WEAVIATE_")},
-        "HOME": str(tmp_path),
+runner = CliRunner(mix_stderr=False)
+for case in cases:
+    blocked.clear()
+    os.environ.clear()
+    os.environ.update(case["env"])
+    result = runner.invoke(main, case["args"], prog_name="weaviatectl")
+    exception = result.exception
+    results[case["id"]] = {
+        "exit_code": result.exit_code,
+        "stdout": result.stdout,
+        "stderr": result.stderr,
+        "blocked": list(blocked),
+        "exception": None
+        if exception is None or isinstance(exception, SystemExit)
+        else repr(exception),
     }
 
+print(json.dumps(results))
+"""
 
-@pytest.mark.parametrize(
-    ("args", "expected"),
-    [
-        (["--help"], "Usage: weaviatectl"),
-        (["--version"], "weaviatectl version"),
-        (["collection", "-h"], "Usage: weaviatectl collection"),
-        (["collection", "add-vector", "--help"], "--filter-strategy"),
-        (["user", "create", "--help"], "--expires-at"),
-        (["user", "update", "--help"], "--clear-expiry"),
-        (["guide"], "# weaviatectl guide"),
-        (["guide", "role"], "# weaviatectl guide: role"),
-        (["guide", "--schema"], '"path": "weaviatectl collection add-vector"'),
-        (["guide", "--schema", "backup"], '"path": "weaviatectl backup restore"'),
-    ],
+Home = Literal["malformed_profile", "profile_is_directory", "empty"]
+
+
+@dataclass(frozen=True)
+class ColdStartCase:
+    id: str
+    args: tuple[str, ...]
+    home: Home
+    env: dict[str, str] = field(default_factory=dict)
+
+
+def _discovery(id: str, *args: str) -> ColdStartCase:
+    return ColdStartCase(id, args, "malformed_profile")
+
+
+_DISCOVERY_CASES = [
+    (_discovery("help", "--help"), "Usage: weaviatectl"),
+    (_discovery("version", "--version"), "weaviatectl version"),
+    (_discovery("collection-h", "collection", "-h"), "Usage: weaviatectl collection"),
+    (
+        _discovery("add-vector-help", "collection", "add-vector", "--help"),
+        "--filter-strategy",
+    ),
+    (_discovery("user-create-help", "user", "create", "--help"), "--expires-at"),
+    (_discovery("user-update-help", "user", "update", "--help"), "--clear-expiry"),
+    (_discovery("guide", "guide"), "# weaviatectl guide"),
+    (_discovery("guide-role", "guide", "role"), "# weaviatectl guide: role"),
+    (
+        _discovery("guide-schema-all", "guide", "--schema"),
+        '"path": "weaviatectl collection add-vector"',
+    ),
+    (
+        _discovery("guide-schema-backup", "guide", "--schema", "backup"),
+        '"path": "weaviatectl backup restore"',
+    ),
+]
+
+
+def _configured(id: str, *args: str) -> ColdStartCase:
+    return ColdStartCase(id, args, "empty", {"SLOW_CONNECTION": "1"})
+
+
+_CONFIGURED_CASES = [
+    (_configured("config-show", "--json", "config", "show"), '"slow_connection": true'),
+    (_configured("mcp-config-raw", "mcp", "config", "--raw"), '"mcpServers"'),
+    (_configured("local-template", "local", "template"), "services:"),
+]
+
+_CONFIG_READ_FAILURE = ColdStartCase(
+    "config-read-failure", ("--json", "config", "show"), "profile_is_directory"
 )
-def test_cli_discovery_without_sdk_or_profile(malformed_profile_env, args, expected):
-    result = invoke_without_sdk(args, malformed_profile_env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stderr == ""
-    assert expected in result.stdout
 
+_PARSE_BEFORE_PROFILE_CASES = [
+    (
+        _discovery("parse-config-show", "--json", "config", "show"),
+        "INVALID_CONFIG",
+        "config show",
+    ),
+    (
+        _discovery("parse-collection-get", "--json", "collection", "get"),
+        "USAGE_ERROR",
+        "collection get",
+    ),
+]
 
-@pytest.mark.parametrize(
-    ("args", "expected"),
-    [
-        (["--json", "config", "show"], '"slow_connection": true'),
-        (["mcp", "config", "--raw"], '"mcpServers"'),
-        (["local", "template"], "services:"),
-    ],
+_NEW_ROLE_NAME_COMPLETION = ColdStartCase(
+    "new-role-name-completion",
+    (),
+    "malformed_profile",
+    {
+        "_WEAVIATECTL_COMPLETE": "bash_complete",
+        "COMP_WORDS": "weaviatectl role create rea",
+        "COMP_CWORD": "3",
+    },
 )
-def test_configured_commands_without_sdk(monkeypatch, tmp_path, args, expected):
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setenv("SLOW_CONNECTION", "1")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("WEAVIATE_")}
-    result = invoke_without_sdk(args, env)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stderr == ""
-    assert expected in result.stdout
+
+_ALL_CASES = [
+    *(case for case, _ in _DISCOVERY_CASES),
+    *(case for case, _ in _CONFIGURED_CASES),
+    _CONFIG_READ_FAILURE,
+    *(case for case, _, _ in _PARSE_BEFORE_PROFILE_CASES),
+    _NEW_ROLE_NAME_COMPLETION,
+]
 
 
-def test_config_read_failure_without_sdk(malformed_profile_env):
-    profile = Path(malformed_profile_env["HOME"]) / ".config/weaviate/config.json"
-    profile.unlink()
-    profile.mkdir()
-    result = invoke_without_sdk(["--json", "config", "show"], malformed_profile_env)
-    assert result.returncode == 1
-    assert result.stderr == ""
-    assert json.loads(result.stdout)["error"]["code"] == "RUNTIME_ERROR"
+def _make_homes(root: Path) -> dict[Home, Path]:
+    homes: dict[Home, Path] = {}
+    for home in ("malformed_profile", "profile_is_directory", "empty"):
+        homes[home] = root / home
+        homes[home].mkdir()
+    malformed = homes["malformed_profile"] / ".config/weaviate/config.json"
+    malformed.parent.mkdir(parents=True)
+    malformed.write_text("{", encoding="utf-8")
+    (homes["profile_is_directory"] / ".config/weaviate/config.json").mkdir(parents=True)
+    return homes
+
+
+@pytest.fixture(scope="module")
+def cold_start_results(tmp_path_factory) -> dict[str, Any]:
+    homes = _make_homes(tmp_path_factory.mktemp("cold-start"))
+    base_env = {k: v for k, v in os.environ.items() if not k.startswith("WEAVIATE_")}
+    cases = [
+        {
+            "id": case.id,
+            "args": list(case.args),
+            "env": {**base_env, "HOME": str(homes[case.home]), **case.env},
+        }
+        for case in _ALL_CASES
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-c", _COLD_START_BATCH],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**base_env, "HOME": str(homes["empty"])},
+        input=json.dumps(cases),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    # Import-time output escapes CliRunner capture, so it must be empty here.
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.stderr == ""
+    return json.loads(proc.stdout)
+
+
+def _case_result(results: dict[str, Any], case: ColdStartCase) -> dict[str, Any]:
+    outcome = results[case.id]
+    assert outcome["blocked"] == []
+    assert outcome["exception"] is None, outcome["exception"]
+    return outcome
+
+
+def test_resolving_does_not_import_click_or_sdk(cold_start_results):
+    assert cold_start_results["resolver_imports"] == []
+    assert cold_start_results["resolver_blocked"] == []
+
+
+def test_cli_import_does_not_import_sdk(cold_start_results):
+    assert cold_start_results["import_blocked"] == []
+    assert cold_start_results["import_weaviate_modules"] == []
 
 
 @pytest.mark.parametrize(
-    ("argv", "error_code", "command"),
+    ("case", "expected"),
+    [pytest.param(case, expected, id=case.id) for case, expected in _DISCOVERY_CASES],
+)
+def test_cli_discovery_without_sdk_or_profile(cold_start_results, case, expected):
+    result = _case_result(cold_start_results, case)
+    assert result["exit_code"] == 0, result["stdout"] + result["stderr"]
+    assert result["stderr"] == ""
+    assert expected in result["stdout"]
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [pytest.param(case, expected, id=case.id) for case, expected in _CONFIGURED_CASES],
+)
+def test_configured_commands_without_sdk(cold_start_results, case, expected):
+    result = _case_result(cold_start_results, case)
+    assert result["exit_code"] == 0, result["stdout"] + result["stderr"]
+    assert result["stderr"] == ""
+    assert expected in result["stdout"]
+
+
+def test_config_read_failure_without_sdk(cold_start_results):
+    result = _case_result(cold_start_results, _CONFIG_READ_FAILURE)
+    assert result["exit_code"] == 1
+    assert result["stderr"] == ""
+    assert json.loads(result["stdout"])["error"]["code"] == "RUNTIME_ERROR"
+
+
+@pytest.mark.parametrize(
+    ("case", "error_code", "command"),
     [
-        (["config", "show"], "INVALID_CONFIG", "config show"),
-        (["collection", "get"], "USAGE_ERROR", "collection get"),
+        pytest.param(case, error_code, command, id=case.id)
+        for case, error_code, command in _PARSE_BEFORE_PROFILE_CASES
     ],
 )
 def test_cli_parses_command_before_loading_profile(
-    malformed_profile_env, argv, error_code, command
+    cold_start_results, case, error_code, command
 ):
-    result = invoke_without_sdk(["--json", *argv], malformed_profile_env)
-    assert result.returncode == 2
-    assert result.stderr == ""
-    payload = json.loads(result.stdout)
+    result = _case_result(cold_start_results, case)
+    assert result["exit_code"] == 2
+    assert result["stderr"] == ""
+    payload = json.loads(result["stdout"])
     assert payload["data"] is None
     assert payload["error"]["code"] == error_code
     assert payload["metadata"] == {"command": command, "exit_code": 2}
 
 
-def test_new_role_name_completion_without_sdk(malformed_profile_env):
-    result = invoke_without_sdk(
-        [],
-        {
-            **malformed_profile_env,
-            "_WEAVIATECTL_COMPLETE": "bash_complete",
-            "COMP_WORDS": "weaviatectl role create rea",
-            "COMP_CWORD": "3",
-        },
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout.strip() == ""
-    assert result.stderr == ""
+def test_new_role_name_completion_without_sdk(cold_start_results):
+    result = _case_result(cold_start_results, _NEW_ROLE_NAME_COMPLETION)
+    assert result["exit_code"] == 0, result["stdout"] + result["stderr"]
+    assert result["stdout"].strip() == ""
+    assert result["stderr"] == ""
 
 
 @pytest.mark.parametrize("group", ["collection", "role"])
@@ -219,19 +351,3 @@ def test_invalid_explicit_profile_never_completes_from_default(tmp_path, group):
     with patch("weaviate_cli.completion.complete.ConfigManager") as config:
         assert completion.get_completions(args, "rea") == []
     config.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    ("command", "flag", "sdk_values"),
-    [
-        ("add-property", "--tokenization", VALID_TOKENIZATIONS),
-        ("add-vector", "--vector-index", VALID_VECTOR_INDEX_TYPES),
-        ("add-vector", "--distance", VALID_DISTANCE_METRICS),
-        ("add-vector", "--filter-strategy", VALID_FILTER_STRATEGIES),
-        ("update", "--filter-strategy", VALID_FILTER_STRATEGIES),
-    ],
-)
-def test_collection_flag_choices_match_sdk(command, flag, sdk_values):
-    opt = next(p for p in collection_group.commands[command].params if flag in p.opts)
-    assert isinstance(opt.type, click.Choice)
-    assert list(opt.type.choices) == sorted(sdk_values)

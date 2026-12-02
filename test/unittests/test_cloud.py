@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from weaviate_cli.credentials import reserve_key_file
+from weaviate_cli.credentials import is_git_ignored, reserve_key_file
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.main import main
 from weaviate_cli.managers.cloud_manager import (
@@ -89,6 +89,9 @@ class WcloudRunner:
 def make_cloud_manager(
     fake_wcloud_bin, runner, *, is_interactive=False, **overrides
 ) -> CloudManager:
+    # Tests that exercise the gitignore warning pass their own checker; others must
+    # not spawn `git check-ignore` against tmp_path.
+    overrides.setdefault("git_ignored_checker", lambda _: True)
     return CloudManager(
         env={"WEAVIATE_WCLOUD_PATH": str(fake_wcloud_bin)},
         runner=runner,
@@ -543,6 +546,35 @@ def test_write_env_warns_when_unignored_in_git_repo(tmp_path, fake_wcloud_bin):
         wait=True, write_env=str(tmp_path / ".env.ignored")
     )
     assert res_ok["warnings"] == []
+
+    # Outside a git repo (or git unavailable) -> no warning
+    mgr_outside = make_cloud_manager(
+        fake_wcloud_bin,
+        runner,
+        git_ignored_checker=lambda _: None,
+    )
+    res_outside = mgr_outside.create_cluster(
+        wait=True, write_env=str(tmp_path / ".env.outside")
+    )
+    assert res_outside["warnings"] == []
+
+
+@pytest.mark.parametrize(
+    ("returncode", "ignored"), [(0, True), (1, False), (128, None)]
+)
+def test_is_git_ignored_maps_check_ignore_exit_codes(tmp_path, returncode, ignored):
+    target = (tmp_path / ".env").resolve()
+    with patch("weaviate_cli.credentials.subprocess.run") as run:
+        run.return_value.returncode = returncode
+        assert is_git_ignored(target) is ignored
+    assert run.call_args.args[0] == [
+        "git",
+        "-C",
+        str(target.parent),
+        "check-ignore",
+        "-q",
+        str(target),
+    ]
 
 
 @pytest.mark.parametrize("kind", ["config", "env"])

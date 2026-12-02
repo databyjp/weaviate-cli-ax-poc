@@ -56,7 +56,7 @@ When adding or changing commands or options, update the implementation, Click `-
 
 ## Testing
 
-- **Unit tests**: `test/unittests/` — `CliRunner(mix_stderr=False)` for CLI contract tests (`test_cli_contracts.py`, `test_cli_discovery.py`, `test_local.py`, `test_cloud.py`, `test_config_mcp.py`, etc.) and `MagicMock` for manager tests.
+- **Unit tests**: `test/unittests/` — `CliRunner(mix_stderr=False)` for CLI contract tests (`test_cli_contracts.py`, `test_cold_start_and_completion.py`, `test_local.py`, `test_cloud.py`, `test_config_mcp.py`, etc.) and `MagicMock` for manager tests.
 - **Integration tests**: `test/integration/` — requires a running Weaviate cluster.
 - **CI**: `make lint` + `make typecheck` + build check -> unit tests (Python 3.11–3.13) -> integration tests.
 

@@ -1,6 +1,3 @@
-import subprocess
-import sys
-
 import pytest
 
 from weaviate_cli.config.resolve import resolve_connection
@@ -67,14 +64,3 @@ def test_headers_require_tls_on_both_non_loopback_endpoints(rest, grpc):
             env={},
         )
     assert exc.value.code == "INSECURE_CREDENTIAL_TRANSPORT"
-
-
-def test_resolving_does_not_import_click_or_sdk():
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "from weaviate_cli.config.resolve import resolve_connection; import sys; resolve_connection(env={}); assert not {'click','weaviate'}.intersection(sys.modules)",
-        ],
-        check=True,
-    )
