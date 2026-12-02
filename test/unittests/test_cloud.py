@@ -89,6 +89,7 @@ class WcloudRunner:
 def make_cloud_manager(
     fake_wcloud_bin, runner, *, is_interactive=False, **overrides
 ) -> CloudManager:
+    overrides.setdefault("git_ignored_checker", lambda _: True)
     return CloudManager(
         env={"WEAVIATE_WCLOUD_PATH": str(fake_wcloud_bin)},
         runner=runner,
@@ -250,7 +251,7 @@ def test_ensure_wcloud_never_auto_downloads_in_non_tty_but_prompts_in_tty(
         which_fn=lambda _: None,
         downloader=lambda _: tar_bytes,
         is_interactive=True,
-        prompt_fn=lambda msg: (prompts.append(msg) or True),
+        prompt_fn=lambda msg: prompts.append(msg) or True,
         platform_fn=lambda: ("darwin", "arm64"),
     )
     path_tty, _ = tty_mgr.ensure_wcloud(allow_install=False)

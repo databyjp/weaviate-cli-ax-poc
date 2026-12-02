@@ -1,5 +1,7 @@
 import json
+from collections.abc import Sequence
 from types import SimpleNamespace
+from typing import Any, Protocol, TypedDict, Unpack
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -29,6 +31,76 @@ def parse_envelope(result: Result) -> dict:
     return envelope
 
 
+class InvokeCli(Protocol):
+    """Run the root command in-process and capture its output streams."""
+
+    def __call__(
+        self,
+        args: str | Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
+    ) -> Result: ...
+
+
+class _InvokeOptions(TypedDict, total=False):
+    env: dict[str, str] | None
+    input: str | None
+
+
+class InvokeJson(Protocol):
+    """Run the root command and return its result and a validated JSON envelope."""
+
+    def __call__(
+        self,
+        args: str | Sequence[str],
+        *,
+        expect_exit: int | None = 0,
+        allow_stderr: bool = False,
+        **kwargs: Unpack[_InvokeOptions],
+    ) -> tuple[Result, dict[str, Any]]: ...
+
+
+@pytest.fixture
+def invoke_cli(cli_runner: CliRunner) -> InvokeCli:
+    from weaviate_cli.main import main
+
+    def invoke(
+        args: str | Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
+    ) -> Result:
+        return cli_runner.invoke(main, args, env=env, input=input)
+
+    return invoke
+
+
+@pytest.fixture
+def invoke_json(invoke_cli: InvokeCli) -> InvokeJson:
+    """Forwards `env` and `input` to `invoke_cli`. Asserts the exit code unless
+    `expect_exit` is None, and asserts empty stderr on expected success unless
+    `allow_stderr` is set.
+    """
+
+    def invoke(
+        args: str | Sequence[str],
+        *,
+        expect_exit: int | None = 0,
+        allow_stderr: bool = False,
+        **kwargs: Unpack[_InvokeOptions],
+    ) -> tuple[Result, dict[str, Any]]:
+        result = invoke_cli(args, **kwargs)
+        envelope = parse_envelope(result)
+        if expect_exit is not None:
+            assert result.exit_code == expect_exit, (result.stdout, result.stderr)
+        if expect_exit == 0 and not allow_stderr:
+            assert result.stderr == ""
+        return result, envelope
+
+    return invoke
+
+
 @pytest.fixture
 def mock_target(mock_client):
     with patch("weaviate_cli.main.ConfigManager") as factory:
@@ -47,6 +119,7 @@ def isolated_env(tmp_path):
     return isolate
 
 
+# Deprecated: migrate callers to mock_target + invoke_cli/invoke_json; removed in Phase 4.
 @pytest.fixture
 def cli_stdout(cli_runner):
     """Invoke the real command with a mocked SDK client and return successful stdout."""
@@ -63,6 +136,7 @@ def cli_stdout(cli_runner):
     return invoke
 
 
+# Deprecated: migrate callers to mock_target + invoke_cli/invoke_json; removed in Phase 4.
 def _mock_config_with_client(client: MagicMock) -> MagicMock:
     cfg = MagicMock()
     cfg.target_description = "https://demo.weaviate.cloud"
