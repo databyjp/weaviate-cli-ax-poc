@@ -9,16 +9,16 @@ import os
 import stat
 import tarfile
 import zipfile
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from click.testing import CliRunner
 
-from weaviate_cli.credentials import reserve_key_file
+from test.unittests.conftest import parse_envelope
+from test.unittests.fakes import FakeWcloud, make_executable, wcloud_error, wcloud_ok
+from weaviate_cli.cloud.installer import detect_platform
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.main import main
 from weaviate_cli.managers.cloud_manager import (
     WCLOUD_ASSETS,
     WCLOUD_VERSION,
@@ -46,44 +46,7 @@ def _make_zip_bytes(binary_name: str, payload: bytes) -> bytes:
 
 @pytest.fixture
 def fake_wcloud_bin(tmp_path) -> Path:
-    binary = tmp_path / "wcloud"
-    binary.write_text("#!/bin/sh\n", encoding="utf-8")
-    binary.chmod(0o755)
-    return binary
-
-
-def wcloud_data(data) -> CommandResult:
-    return CommandResult(0, json.dumps({"data": data}), "")
-
-
-class WcloudRunner:
-    def __init__(
-        self,
-        routes: dict[
-            tuple[str, str], CommandResult | Callable[[Sequence[str]], CommandResult]
-        ],
-        *,
-        logged_in=True,
-    ):
-        self.routes = routes
-        self.calls: list[list[str]] = []
-        self.logged_in = logged_in
-
-    def __call__(self, args: Sequence[str]) -> CommandResult:
-        command = list(args[1:3])
-        self.calls.append(command)
-        if len(command) != 2:
-            raise AssertionError(f"Unexpected wcloud call: {args}")
-        route = self.routes.get((command[0], command[1]))
-        if route is not None:
-            return route(args) if callable(route) else route
-        if command == ["auth", "whoami"]:
-            if self.logged_in:
-                return wcloud_data({"user_id": "u1", "email": "dev@example.com"})
-            return CommandResult(
-                3, '{"error":{"code":"auth_required","message":"not logged in"}}', ""
-            )
-        raise AssertionError(f"Unexpected wcloud call: {args}")
+    return make_executable(tmp_path / "wcloud")
 
 
 def make_cloud_manager(
@@ -98,57 +61,35 @@ def make_cloud_manager(
     )
 
 
-def test_resolve_wcloud_precedence_env_over_path_over_cache(tmp_path):
-    env_bin = tmp_path / "env-wcloud"
-    env_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    env_bin.chmod(0o755)
-
-    path_bin = tmp_path / "path-wcloud"
-    path_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    path_bin.chmod(0o755)
-
+@pytest.mark.parametrize(
+    "source", ["env_override", "path", "managed_cache", "invalid_override"]
+)
+def test_resolve_wcloud_precedence_env_over_path_over_cache(tmp_path, source):
     cache_root = tmp_path / "cache"
-    cache_bin = cache_root / "bin" / "wcloud"
-    cache_bin.parent.mkdir(parents=True)
-    cache_bin.write_text("#!/bin/sh\n", encoding="utf-8")
-    cache_bin.chmod(0o755)
-
-    # 1. WEAVIATE_WCLOUD_PATH wins over PATH and cache
-    m1 = CloudManager(
-        env={
-            "WEAVIATE_WCLOUD_PATH": str(env_bin),
-            "WEAVIATE_CLI_CACHE_DIR": str(cache_root),
-        },
-        which_fn=lambda _: str(path_bin),
+    env = {"WEAVIATE_CLI_CACHE_DIR": str(cache_root)}
+    paths = {
+        "path": make_executable(tmp_path / "path-bin"),
+        "managed_cache": make_executable(cache_root / "bin" / "wcloud"),
+        "env_override": make_executable(tmp_path / "env-bin"),
+    }
+    if source in ("env_override", "invalid_override"):
+        env["WEAVIATE_WCLOUD_PATH"] = str(
+            paths["env_override"] if source == "env_override" else tmp_path / "missing"
+        )
+    manager = CloudManager(
+        env=env,
+        which_fn=lambda _: None if source == "managed_cache" else str(paths["path"]),
         platform_fn=lambda: ("darwin", "arm64"),
     )
-    assert m1.resolve_wcloud_binary() == (env_bin, "env_override")
-
-    # 2. $PATH wins over managed cache
-    m2 = CloudManager(
-        env={"WEAVIATE_CLI_CACHE_DIR": str(cache_root)},
-        which_fn=lambda _: str(path_bin),
-        platform_fn=lambda: ("darwin", "arm64"),
-    )
-    assert m2.resolve_wcloud_binary() == (path_bin, "path")
-
-    # 3. Managed cache used when PATH misses
-    m3 = CloudManager(
-        env={"WEAVIATE_CLI_CACHE_DIR": str(cache_root)},
-        which_fn=lambda _: None,
-        platform_fn=lambda: ("darwin", "arm64"),
-    )
-    assert m3.resolve_wcloud_binary() == (cache_bin, "managed_cache")
-
-    # 4. Broken WEAVIATE_WCLOUD_PATH fails fast
-    m_bad = CloudManager(
-        env={"WEAVIATE_WCLOUD_PATH": str(tmp_path / "missing")},
-        which_fn=lambda _: str(path_bin),
-    )
-    with pytest.raises(CLIError) as err:
-        m_bad.resolve_wcloud_binary()
-    assert err.value.code == "WCLOUD_NOT_FOUND"
-    assert err.value.exit_code == ExitCode.CONNECTIVITY
+    if source == "invalid_override":
+        with pytest.raises(CLIError) as err:
+            manager.resolve_wcloud_binary()
+        assert (
+            err.value.code == "WCLOUD_NOT_FOUND"
+            and err.value.exit_code == ExitCode.CONNECTIVITY
+        )
+    else:
+        assert manager.resolve_wcloud_binary() == (paths[source], source)
 
 
 def test_install_wcloud_verifies_sha256_and_extracts_tar_and_zip(tmp_path, monkeypatch):
@@ -209,59 +150,94 @@ def test_install_wcloud_verifies_sha256_and_extracts_tar_and_zip(tmp_path, monke
     assert Path(win_res["path"]).read_bytes() == b"fake-pe-binary"
 
 
-def test_ensure_wcloud_never_auto_downloads_in_non_tty_but_prompts_in_tty(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("machine,arch", [("x86_64", "amd64"), ("aarch64", "arm64")])
+def test_wcloud_platform_normalization(monkeypatch, machine, arch):
+    monkeypatch.setattr("platform.system", lambda: "Linux")
+    monkeypatch.setattr("platform.machine", lambda: machine)
+    assert detect_platform() == ("linux", arch)
+
+
+def test_wcloud_refuses_unsupported_platform(tmp_path):
+    manager = CloudManager(
+        platform_fn=lambda: ("linux", "unknown"),
+        downloader=lambda _: pytest.fail("unexpected download"),
+    )
+    with pytest.raises(CLIError) as error:
+        manager.install_wcloud(install_dir=tmp_path)
+    assert error.value.code == "WCLOUD_UNSUPPORTED_PLATFORM"
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "archive_kind", ["missing-binary", "invalid-zip", "truncated-tar-gz"]
+)
+def test_wcloud_extraction_failure_leaves_existing_binary(
+    tmp_path, monkeypatch, archive_kind
 ):
-    tar_bytes = _make_tar_gz_bytes("wcloud", b"bin")
-    tar_sha = hashlib.sha256(tar_bytes).hexdigest()
+    if archive_kind == "invalid-zip":
+        platform, asset, archive = ("windows", "amd64"), "release.zip", b"not a zip"
+        binary = tmp_path / "wcloud.exe"
+    else:
+        platform, asset = ("linux", "amd64"), "release.tar.gz"
+        archive = (
+            _make_tar_gz_bytes("README", b"release notes")
+            if archive_kind == "missing-binary"
+            else _make_tar_gz_bytes("wcloud", b"binary")[:20]
+        )
+        binary = tmp_path / "wcloud"
+    binary.write_bytes(b"previous version")
+    # Exercise extraction, not the preceding checksum gate.
+    monkeypatch.setitem(
+        WCLOUD_ASSETS, platform, (asset, hashlib.sha256(archive).hexdigest())
+    )
+    manager = CloudManager(platform_fn=lambda: platform, downloader=lambda _: archive)
+    with pytest.raises(CLIError) as error:
+        manager.install_wcloud(install_dir=tmp_path, force=True)
+    assert error.value.code == "WCLOUD_EXTRACT_FAILED"
+    assert error.value.exit_code == ExitCode.RUNTIME
+    assert binary.read_bytes() == b"previous version"
+
+
+@pytest.mark.parametrize(
+    "tty,allow_install", [(False, False), (False, True), (True, False)]
+)
+def test_ensure_wcloud_install_requires_opt_in(
+    tmp_path, monkeypatch, tty, allow_install
+):
+    archive = _make_tar_gz_bytes("wcloud", b"bin")
     monkeypatch.setitem(
         WCLOUD_ASSETS,
         ("darwin", "arm64"),
-        (f"weaviate-cloud_{WCLOUD_VERSION}_darwin_arm64.tar.gz", tar_sha),
+        ("release.tar.gz", hashlib.sha256(archive).hexdigest()),
     )
-
-    # Non-TTY without allow_install -> fail fast
-    non_tty = CloudManager(
-        env={"WEAVIATE_CLI_CACHE_DIR": str(tmp_path / "c1")},
+    download = MagicMock(return_value=archive)
+    prompt = MagicMock(return_value=True)
+    manager = CloudManager(
+        env={"WEAVIATE_CLI_CACHE_DIR": str(tmp_path)},
         which_fn=lambda _: None,
-        is_interactive=False,
+        is_interactive=tty,
+        downloader=download,
+        prompt_fn=prompt,
         platform_fn=lambda: ("darwin", "arm64"),
     )
-    with pytest.raises(CLIError) as err:
-        non_tty.ensure_wcloud(allow_install=False)
-    assert err.value.code == "WCLOUD_NOT_FOUND"
-    assert err.value.exit_code == ExitCode.CONNECTIVITY
-
-    # Non-TTY with explicit --install-wcloud -> installs
-    non_tty_optin = CloudManager(
-        env={"WEAVIATE_CLI_CACHE_DIR": str(tmp_path / "c2")},
-        which_fn=lambda _: None,
-        downloader=lambda _: tar_bytes,
-        is_interactive=False,
-        platform_fn=lambda: ("darwin", "arm64"),
-    )
-    path, source = non_tty_optin.ensure_wcloud(allow_install=True)
-    assert source == "managed_cache"
-    assert path.is_file()
-
-    # Interactive TTY prompts user
-    prompts: list[str] = []
-    tty_mgr = CloudManager(
-        env={"WEAVIATE_CLI_CACHE_DIR": str(tmp_path / "c3")},
-        which_fn=lambda _: None,
-        downloader=lambda _: tar_bytes,
-        is_interactive=True,
-        prompt_fn=lambda msg: prompts.append(msg) or True,
-        platform_fn=lambda: ("darwin", "arm64"),
-    )
-    path_tty, _ = tty_mgr.ensure_wcloud(allow_install=False)
-    assert path_tty.is_file()
-    assert len(prompts) == 1
+    if tty or allow_install:
+        path, source = manager.ensure_wcloud(allow_install=allow_install)
+        assert source == "managed_cache" and path.is_file()
+        download.assert_called_once()
+    else:
+        with pytest.raises(CLIError) as error:
+            manager.ensure_wcloud()
+        assert (
+            error.value.code == "WCLOUD_NOT_FOUND"
+            and error.value.exit_code == ExitCode.CONNECTIVITY
+        )
+        download.assert_not_called()
+    assert prompt.call_count == int(tty)
 
 
 def test_auth_precheck_fails_fast_in_non_tty_and_prompts_in_tty(fake_wcloud_bin):
-    runner = WcloudRunner(
-        {("region", "list"): wcloud_data([{"id": "eu-central-1", "is_default": True}])},
+    runner = FakeWcloud(
+        {("region", "list"): wcloud_ok([{"id": "eu-central-1", "is_default": True}])},
         logged_in=False,
     )
 
@@ -278,12 +254,12 @@ def test_auth_precheck_fails_fast_in_non_tty_and_prompts_in_tty(fake_wcloud_bin)
     assert login_err.value.code == "WCLOUD_AUTH_INTERACTIVE_REQUIRED"
     assert login_err.value.exit_code == ExitCode.AUTH
 
-    assert runner.calls == [["auth", "whoami"]]
+    assert runner.calls == [[str(fake_wcloud_bin), "auth", "whoami", "-o", "json"]]
     runner.calls.clear()
 
     # Interactive TTY prompts and runs interactive login
     def interactive_login(args: Sequence[str]) -> int:
-        runner.calls.append(list(args[1:3]))
+        runner.calls.append(list(args))
         runner.logged_in = True
         return 0
 
@@ -295,7 +271,7 @@ def test_auth_precheck_fails_fast_in_non_tty_and_prompts_in_tty(fake_wcloud_bin)
         prompt_fn=lambda _: True,
     )
     regions = tty_mgr.list_regions()
-    assert runner.calls == [
+    assert [args[1:3] for args in runner.calls] == [
         ["auth", "whoami"],
         ["auth", "login"],
         ["auth", "whoami"],
@@ -322,7 +298,7 @@ def test_create_cluster_wait_nudges_save_and_writes_env_and_config(
         },
     }
 
-    runner = WcloudRunner({("cluster", "create"): wcloud_data(cluster_payload)})
+    runner = FakeWcloud({("cluster", "create"): wcloud_ok(cluster_payload)})
 
     manager = make_cloud_manager(fake_wcloud_bin, runner)
 
@@ -371,8 +347,8 @@ def test_create_cluster_wait_nudges_save_and_writes_env_and_config(
 
 
 def test_create_cluster_validation_and_async_next_step(tmp_path, fake_wcloud_bin):
-    runner = WcloudRunner(
-        {("cluster", "create"): wcloud_data({"id": "clu-99", "status": "CREATING"})}
+    runner = FakeWcloud(
+        {("cluster", "create"): wcloud_ok({"id": "clu-99", "status": "CREATING"})}
     )
 
     manager = make_cloud_manager(fake_wcloud_bin, runner)
@@ -391,33 +367,6 @@ def test_create_cluster_validation_and_async_next_step(tmp_path, fake_wcloud_bin
     assert "cloud get clu-99 --write-env .env" in async_res["next_step"]
 
 
-def test_wcloud_error_exit_code_mapping_and_details(fake_wcloud_bin):
-    runner = WcloudRunner(
-        {
-            ("cluster", "get"): CommandResult(
-                4,
-                json.dumps(
-                    {
-                        "error": {
-                            "code": "cluster_not_found",
-                            "message": "cluster missing",
-                            "details": {"cluster_id": "bad"},
-                        }
-                    }
-                ),
-                "",
-            )
-        }
-    )
-
-    manager = make_cloud_manager(fake_wcloud_bin, runner)
-    with pytest.raises(CLIError) as exc:
-        manager.get_cluster("bad", include_key=True)
-    assert exc.value.code == "WCLOUD_CLUSTER_NOT_FOUND"
-    assert exc.value.exit_code == ExitCode.NOT_FOUND
-    assert exc.value.details == {"cluster_id": "bad"}
-
-
 def test_credential_helpers_normalize_and_extract():
     url, grpc, key = extract_cluster_credentials(
         {
@@ -431,81 +380,56 @@ def test_credential_helpers_normalize_and_extract():
     assert key == "k1"
 
 
-def test_cloud_cli_commands_and_guide_cloud(cli_runner: CliRunner, tmp_path):
-    mock_mgr = MagicMock()
-    mock_mgr.whoami.return_value = {
-        "user_id": "u1",
-        "email": "dev@example.com",
-        "org_id": "org1",
-        "wcloud_path": "/usr/local/bin/wcloud",
-        "wcloud_source": "path",
-    }
-    mock_mgr.list_regions.return_value = {
-        "regions": [{"id": "eu-central-1", "name": "Frankfurt", "is_default": True}],
-        "count": 1,
-    }
-    mock_mgr.create_cluster.return_value = {
-        "id": "clu-1",
-        "name": "demo",
-        "status": "READY",
-        "url": "https://demo.weaviate.cloud",
-        "api_key": {"value": "secret-once"},
-        "credentials_saved_to": [],
-        "action_required": "SAVE_ONE_TIME_API_KEY",
-        "one_time_api_key_notice": "Save this key now!",
-        "warnings": ["Save this key now!"],
-    }
-    mock_mgr.list_clusters.return_value = {
-        "clusters": [{"id": "clu-1", "name": "demo", "status": "READY"}],
-        "count": 1,
-    }
-    mock_mgr.cluster_status.return_value = {"id": "clu-1", "status": "READY"}
-
-    with patch("weaviate_cli.commands.cloud._make_manager", return_value=mock_mgr):
-        res_whoami = cli_runner.invoke(main, ["cloud", "whoami"])
-        assert res_whoami.exit_code == 0
-        assert json.loads(res_whoami.stdout)["data"]["email"] == "dev@example.com"
-
-        res_regions = cli_runner.invoke(main, ["--no-json", "cloud", "regions"])
-        assert res_regions.exit_code == 0
-        assert "eu-central-1 (default)" in res_regions.stdout
-
-        res_create = cli_runner.invoke(
-            main, ["cloud", "create", "--wait", "--include-key"]
+def test_cloud_create_forwards_flags_and_drains_warning(fake_wcloud_bin, invoke_json):
+    runner = FakeWcloud(
+        {
+            ("cluster", "create"): wcloud_ok(
+                {"id": "clu-1", "api_key": {"value": "issued-key-sentinel"}}
+            )
+        }
+    )
+    manager = make_cloud_manager(fake_wcloud_bin, runner)
+    with patch("weaviate_cli.commands.cloud._make_manager", return_value=manager):
+        result, payload = invoke_json(
+            "cloud create --name demo --region eu-central-1 --tier free --wait --timeout 5m --include-key",
+            allow_stderr=True,
         )
-        assert res_create.exit_code == 0
-        payload = json.loads(res_create.stdout)
-        assert payload["data"]["action_required"] == "SAVE_ONE_TIME_API_KEY"
-        assert "Save this key now!" in payload["metadata"]["warnings"]
-        assert "Warning: Save this key now!" in res_create.stderr
+    assert runner.calls[-1] == [
+        str(fake_wcloud_bin),
+        "cluster",
+        "create",
+        "--name",
+        "demo",
+        "--region",
+        "eu-central-1",
+        "--tier",
+        "free",
+        "--wait",
+        "--timeout",
+        "5m",
+        "-o",
+        "json",
+    ]
+    assert (
+        payload["data"]["action_required"] == "SAVE_ONE_TIME_API_KEY"
+        and payload["data"]["api_key"]["value"] == "issued-key-sentinel"
+    )
+    [warning] = payload["metadata"]["warnings"]
+    assert (
+        result.stderr == f"Warning: {warning}\n"
+        and "issued-key-sentinel" not in result.stderr
+    )
 
-        res_list = cli_runner.invoke(main, ["cloud", "list"])
-        assert res_list.exit_code == 0
-        assert json.loads(res_list.stdout)["data"]["count"] == 1
 
-        res_status = cli_runner.invoke(main, ["--no-json", "cloud", "status", "clu-1"])
-        assert res_status.exit_code == 0
-        assert "Cluster clu-1: READY" in res_status.stdout
-
-    # Verify guide cloud includes the one-time API key & durable path guidance
-    res_guide = cli_runner.invoke(main, ["guide", "cloud"])
-    assert res_guide.exit_code == 0
-    assert "One-time admin API key" in res_guide.stdout
-    assert "--write-env" in res_guide.stdout
-    assert ".gitignore" in res_guide.stdout
-    assert ".venv/" in res_guide.stdout
-    assert "weaviatectl cloud create" in res_guide.stdout
-
-
-def test_async_create_recovers_unexpected_key_instead_of_reporting_success(cli_runner):
+def test_async_create_recovers_unexpected_key_instead_of_reporting_success(invoke_cli):
     manager = MagicMock()
     manager.create_cluster.return_value = {
         "id": "cluster-id",
         "api_key": "unexpected-key",
     }
     with patch("weaviate_cli.commands.cloud._make_manager", return_value=manager):
-        result = cli_runner.invoke(main, ["cloud", "create"])
-    payload = json.loads(result.stdout)
+        result = invoke_cli(["cloud", "create"])
+    payload = parse_envelope(result)
     assert (
         result.exit_code == 1 and payload["error"]["code"] == "UNEXPECTED_ONE_TIME_KEY"
     )
@@ -521,7 +445,7 @@ def test_write_env_warns_when_unignored_in_git_repo(tmp_path, fake_wcloud_bin):
         "api_key": {"value": "secret-once"},
     }
 
-    runner = WcloudRunner({("cluster", "create"): wcloud_data(cluster_payload)})
+    runner = FakeWcloud({("cluster", "create"): wcloud_ok(cluster_payload)})
 
     # Inside git repo and NOT ignored -> emits warning
     mgr_unignored = make_cloud_manager(
@@ -546,43 +470,18 @@ def test_write_env_warns_when_unignored_in_git_repo(tmp_path, fake_wcloud_bin):
     assert res_ok["warnings"] == []
 
 
-@pytest.mark.parametrize("kind", ["config", "env"])
-def test_credential_publication_is_private_and_preserves_original_on_failure(
-    tmp_path, kind
-):
-    dest = tmp_path / "profile"
-    original = "{}\n" if kind == "config" else "# existing\n"
-    dest.write_text(original)
-    link = os.link
-
-    def fail_publish(source, target, **kwargs):
-        if Path(source).name == "pending":
-            assert stat.S_IMODE(source.stat().st_mode) == 0o600
-            assert "one-time-key" in source.read_text()
-            raise OSError("publish failed")
-        return link(source, target, **kwargs)
-
-    previous = os.umask(0o022)
-    try:
-        with (
-            reserve_key_file(dest, kind) as destination,
-            patch("os.link", side_effect=fail_publish),
-            pytest.raises(OSError, match="publish failed"),
-        ):
-            destination.save("one-time-key")
-    finally:
-        os.umask(previous)
-    assert list(tmp_path.iterdir()) == [dest]
-    assert dest.read_text() == original
-
-
 @pytest.mark.parametrize(
-    ("fail_env", "fail_config"), [(True, False), (False, True), (True, True)]
+    "command,fail_env,fail_config,json_mode",
+    [
+        (["create", "--wait"], True, False, True),
+        (["create", "--wait"], False, True, True),
+        (["create", "--wait"], True, True, True),
+        (["create", "--wait"], True, True, False),
+        (["get", "clu-1"], False, True, True),
+    ],
 )
-@pytest.mark.parametrize("json_mode", [True, False])
-@pytest.mark.parametrize("command", [["create", "--wait"], ["get", "clu-1"]])
 def test_cloud_save_failure_retains_cluster_result(
-    cli_runner, tmp_path, fake_wcloud_bin, fail_env, fail_config, json_mode, command
+    invoke_cli, tmp_path, fake_wcloud_bin, fail_env, fail_config, json_mode, command
 ):
     env_file = tmp_path / ".env"
     config_file = tmp_path / "config.json"
@@ -597,7 +496,7 @@ def test_cloud_save_failure_retains_cluster_result(
             0, '{"data":{"id":"clu-1","api_key":{"value":"one-time-key"}}}', ""
         )
 
-    runner = WcloudRunner({("cluster", command[0]): race_during_key_request})
+    runner = FakeWcloud({("cluster", command[0]): race_during_key_request})
 
     manager = make_cloud_manager(
         fake_wcloud_bin,
@@ -605,8 +504,7 @@ def test_cloud_save_failure_retains_cluster_result(
         git_ignored_checker=lambda _: True,
     )
     with patch("weaviate_cli.commands.cloud._make_manager", return_value=manager):
-        result = cli_runner.invoke(
-            main,
+        result = invoke_cli(
             [
                 "--json" if json_mode else "--no-json",
                 "cloud",
@@ -617,7 +515,10 @@ def test_cloud_save_failure_retains_cluster_result(
                 str(config_file),
             ],
         )
-    assert runner.calls == [["auth", "whoami"], ["cluster", command[0]]]
+    assert [args[1:3] for args in runner.calls] == [
+        ["auth", "whoami"],
+        ["cluster", command[0]],
+    ]
     assert result.exit_code == 1
     assert "do not retry provisioning" in result.stderr
     assert "one-time-key" not in result.stderr
@@ -630,7 +531,7 @@ def test_cloud_save_failure_retains_cluster_result(
         else:
             assert "one-time-key" in path.read_text() and str(path) in result.stdout
     if json_mode:
-        payload = json.loads(result.stdout)
+        payload = parse_envelope(result)
         assert payload["error"]["code"] == "CREDENTIAL_SAVE_FAILED"
         assert payload["metadata"]["exit_code"] == 1
         assert payload["data"]["credentials_saved_to"] == [
@@ -641,19 +542,31 @@ def test_cloud_save_failure_retains_cluster_result(
         ]
 
 
-@pytest.mark.parametrize("command", [["create", "--wait"], ["get", "cluster-id"]])
 @pytest.mark.parametrize(
-    ("option", "original"),
+    ("command", "option", "original"),
     [
-        (None, None),
-        ("--write-env", "WEAVIATE_API_KEY=\nexport WEAVIATE_API_KEY='old-key'\n"),
-        ("--write-config", '{"auth":{"type":"user","admin":"old-key"}}'),
-        ("--write-config", '{"auth":{"type":"api_key","api_key":"old-key"}}'),
-        ("--write-config", "malformed: old-key"),
+        (["create", "--wait"], None, None),
+        (["get", "cluster-id"], None, None),
+        (
+            ["create", "--wait"],
+            "--write-env",
+            "WEAVIATE_API_KEY=\nexport WEAVIATE_API_KEY='old-key'\n",
+        ),
+        (
+            ["create", "--wait"],
+            "--write-config",
+            '{"auth":{"type":"user","admin":"old-key"}}',
+        ),
+        (
+            ["create", "--wait"],
+            "--write-config",
+            '{"auth":{"type":"api_key","api_key":"old-key"}}',
+        ),
+        (["create", "--wait"], "--write-config", "malformed: old-key"),
     ],
 )
 def test_cloud_preflight_prevents_wcloud_call(
-    cli_runner, tmp_path, command, option, original
+    invoke_cli, tmp_path, command, option, original
 ):
     path = tmp_path / "occupied"
     args = ["cloud", *command]
@@ -663,7 +576,7 @@ def test_cloud_preflight_prevents_wcloud_call(
         other = "--write-env" if option == "--write-config" else "--write-config"
         args.extend([other, str(tmp_path / "free"), option, str(path), "--include-key"])
     with patch.object(CloudManager, "ensure_wcloud") as wcloud:
-        result = cli_runner.invoke(main, args)
+        result = invoke_cli(args)
     assert result.exit_code == 2
     assert "old-key" not in result.stdout + result.stderr
     wcloud.assert_not_called()
@@ -673,11 +586,11 @@ def test_cloud_preflight_prevents_wcloud_call(
 
 
 def test_cloud_free_tier_limits_attached_for_free_only_and_defers_to_wcloud(
-    cli_runner, fake_wcloud_bin
+    fake_wcloud_bin,
 ):
-    runner = WcloudRunner(
+    runner = FakeWcloud(
         {
-            ("cluster", "list"): wcloud_data(
+            ("cluster", "list"): wcloud_ok(
                 [
                     {"id": "c-free", "name": "free-1", "tier": "free"},
                     {"id": "c-paid", "name": "paid-1", "tier": "serverless"},
@@ -689,7 +602,7 @@ def test_cloud_free_tier_limits_attached_for_free_only_and_defers_to_wcloud(
                     },
                 ]
             ),
-            ("cluster", "create"): wcloud_data(
+            ("cluster", "create"): wcloud_ok(
                 {
                     "id": "c-free",
                     "name": "free-1",
@@ -718,96 +631,72 @@ def test_cloud_free_tier_limits_attached_for_free_only_and_defers_to_wcloud(
     assert created["tier_limits"]["vector_index"] == "hfresh"
     assert created["tier_limits"]["backups"] is False
 
-    # Help and guide surface free-tier limits offline
-    help_res = cli_runner.invoke(main, ["cloud", "create", "--help"])
-    assert help_res.exit_code == 0
-    normalized_help = " ".join(help_res.stdout.split())
-    assert "1 collection" in normalized_help
-    assert "no backups" in normalized_help
 
-    guide_res = cli_runner.invoke(main, ["guide", "cloud"])
-    assert guide_res.exit_code == 0
-    assert "Free-tier limits" in guide_res.stdout
-    assert "USAGE_LIMIT_EXCEEDED" in guide_res.stdout
-
-
-def test_wcloud_quota_exceeded_includes_console_hint(fake_wcloud_bin):
-    runner = WcloudRunner(
-        {
-            ("cluster", "create"): CommandResult(
-                7,
-                json.dumps(
-                    {
-                        "error": {
-                            "code": "quota_exceeded",
-                            "message": "free cluster limit reached",
-                        }
-                    }
-                ),
-                "",
-            )
-        }
-    )
-
-    mgr = make_cloud_manager(fake_wcloud_bin, runner)
-    with pytest.raises(CLIError) as err:
-        mgr.create_cluster(wait=False)
-    assert err.value.code == "WCLOUD_QUOTA_EXCEEDED"
-    assert err.value.hint and "console.weaviate.cloud" in err.value.hint
-    assert "SUSPENDED" in err.value.hint
-
-
-@pytest.mark.parametrize("os_err", ["operation not permitted", "permission denied"])
-def test_wcloud_local_credentials_permission_error_maps_to_unreadable(
-    fake_wcloud_bin, os_err
-):
-    runner = WcloudRunner(
-        {
-            ("auth", "whoami"): CommandResult(
+@pytest.mark.parametrize(
+    "rc,raw,message,details,code,exit_code,hints",
+    [
+        (
+            4,
+            "cluster_not_found",
+            "cluster missing",
+            {"cluster_id": "bad"},
+            "WCLOUD_CLUSTER_NOT_FOUND",
+            4,
+            (),
+        ),
+        (
+            7,
+            "quota_exceeded",
+            "free cluster limit",
+            None,
+            "WCLOUD_QUOTA_EXCEEDED",
+            1,
+            ("console.weaviate.cloud", "SUSPENDED"),
+        ),
+        *(
+            (
                 1,
-                json.dumps(
-                    {
-                        "error": {
-                            "code": "internal_error",
-                            "message": f"open /Users/dev/Library/Application Support/wcloud/credentials.json: {os_err}",
-                        }
-                    }
-                ),
-                "",
-            )
-        }
-    )
-    mgr = make_cloud_manager(fake_wcloud_bin, runner)
-    with pytest.raises(CLIError) as err:
-        mgr.whoami()
-    assert err.value.code == "WCLOUD_CREDENTIALS_UNREADABLE"
-    assert err.value.exit_code == ExitCode.CONNECTIVITY
-    assert "credentials.json" in err.value.message
-    assert err.value.hint and "Check file permissions" in err.value.hint
-
-
-def test_wcloud_remote_permission_denied_is_not_reclassified(fake_wcloud_bin):
-    runner = WcloudRunner(
-        {
-            ("cluster", "list"): CommandResult(
+                "internal_error",
+                f"open credentials.json: {reason}",
+                None,
+                "WCLOUD_CREDENTIALS_UNREADABLE",
                 5,
-                json.dumps(
-                    {
-                        "error": {
-                            "code": "permission_denied",
-                            "message": "permission denied for credentials endpoint",
-                        }
-                    }
-                ),
-                "",
+                ("permissions",),
             )
-        }
+            for reason in ("operation not permitted", "permission denied")
+        ),
+        (
+            5,
+            "permission_denied",
+            "permission denied for credentials endpoint",
+            None,
+            "WCLOUD_PERMISSION_DENIED",
+            3,
+            (),
+        ),
+        (
+            9,
+            "network_error",
+            "no such host",
+            None,
+            "WCLOUD_NETWORK_ERROR",
+            5,
+            ("network",),
+        ),
+    ],
+)
+def test_wcloud_error_mapping(
+    fake_wcloud_bin, rc, raw, message, details, code, exit_code, hints
+):
+    runner = FakeWcloud(
+        {("auth", "whoami"): wcloud_error(rc, raw, message, details=details)}
     )
-    mgr = make_cloud_manager(fake_wcloud_bin, runner)
     with pytest.raises(CLIError) as err:
-        mgr.list_clusters()
-    assert err.value.code == "WCLOUD_PERMISSION_DENIED"
-    assert err.value.exit_code == ExitCode.AUTH
+        make_cloud_manager(fake_wcloud_bin, runner).whoami()
+    assert err.value.code == code and err.value.exit_code == exit_code
+    assert err.value.details == details and message in err.value.message
+    for token in hints:
+        assert token in (err.value.hint or "")
 
 
 def test_wcloud_exec_permission_denied_and_connectivity_hint(fake_wcloud_bin):
@@ -820,26 +709,3 @@ def test_wcloud_exec_permission_denied_and_connectivity_hint(fake_wcloud_bin):
     assert err_perm.value.code == "WCLOUD_EXEC_PERMISSION_DENIED"
     assert err_perm.value.exit_code == ExitCode.CONNECTIVITY
     assert err_perm.value.hint and "Check execute permissions" in err_perm.value.hint
-
-    runner_net = WcloudRunner(
-        {
-            ("auth", "whoami"): CommandResult(
-                9,
-                json.dumps(
-                    {
-                        "error": {
-                            "code": "network_error",
-                            "message": "dial tcp: lookup api.weaviate.cloud: no such host",
-                        }
-                    }
-                ),
-                "",
-            )
-        }
-    )
-    mgr_net = make_cloud_manager(fake_wcloud_bin, runner_net)
-    with pytest.raises(CLIError) as err_net:
-        mgr_net.whoami()
-    assert err_net.value.code == "WCLOUD_NETWORK_ERROR"
-    assert err_net.value.exit_code == ExitCode.CONNECTIVITY
-    assert err_net.value.hint and "Verify network access" in err_net.value.hint

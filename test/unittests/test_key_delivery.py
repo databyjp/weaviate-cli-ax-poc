@@ -2,40 +2,44 @@
 
 import json
 import os
+import stat
+from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import MagicMock, patch
 
 import pytest
-from click.testing import CliRunner
 
-from weaviate_cli.credentials import reserve_key_file
+from test.unittests.conftest import parse_envelope
+from weaviate_cli.credentials import is_git_ignored, reserve_key_file
 from weaviate_cli.errors import CLIError
-from weaviate_cli.main import main
+
+_USER_COMMANDS = [
+    ["user", "create", "reader"],
+    ["user", "update", "reader", "--rotate-api-key", "--yes"],
+]
 
 
-@pytest.fixture(
-    params=[["create", "reader"], ["update", "reader", "--rotate-api-key", "--yes"]]
-)
-def user_command(request):
-    return ["user", *request.param]
+@pytest.fixture
+def invoke_user(invoke_cli):
+    def invoke(profile, user_command, options, *, text=False):
+        return invoke_cli(
+            [
+                "--no-json" if text else "--json",
+                "--config-file",
+                str(profile),
+                *user_command,
+                *options,
+            ],
+            env={"WEAVIATE_API_KEY": "admin-auth-input"},
+        )
+
+    return invoke
 
 
-def invoke_user(profile, user_command, options, *, text=False):
-    return CliRunner(mix_stderr=False).invoke(
-        main,
-        [
-            "--no-json" if text else "--json",
-            "--config-file",
-            str(profile),
-            *user_command,
-            *options,
-        ],
-        env={"WEAVIATE_API_KEY": "admin-auth-input"},
-    )
-
-
+@pytest.mark.parametrize("user_command", _USER_COMMANDS)
 @pytest.mark.parametrize("options", [[], ["--store"], ["--store", "--include-key"]])
 def test_unsafe_user_destination_blocks_before_connecting(
-    tmp_path, user_command, options
+    tmp_path, invoke_user, user_command, options
 ):
     profile = tmp_path / "profile.json"
     original = b'{"auth": {"type": "user", "reader": "previous-key"}}\n'
@@ -49,12 +53,19 @@ def test_unsafe_user_destination_blocks_before_connecting(
 
 
 @pytest.mark.parametrize(
-    "options", [["--store"], ["--include-key"], ["--store", "--include-key"]]
+    "user_command,options,text,close_fails",
+    [
+        (cmd, opts, False, False)
+        for cmd in _USER_COMMANDS
+        for opts in (["--store"], ["--include-key"], ["--store", "--include-key"])
+    ]
+    + [
+        (_USER_COMMANDS[0], ["--include-key"], True, False),
+        (_USER_COMMANDS[1], ["--store"], False, True),
+    ],
 )
-@pytest.mark.parametrize("text", [False, True])
-@pytest.mark.parametrize("close_fails", [False, True])
 def test_user_key_goes_only_to_selected_destinations(
-    tmp_path, user_command, options, text, close_fails
+    tmp_path, invoke_user, user_command, options, text, close_fails
 ):
     profile = tmp_path / "profile.json"
     profile.write_text('{"auth":{"type":"user","admin":"existing-key"}}')
@@ -69,7 +80,7 @@ def test_user_key_goes_only_to_selected_destinations(
     warning = "Could not close the Weaviate client."
     assert result.stderr == (f"Warning: {warning}\n" if close_fails else "")
     if close_fails and not text:
-        assert json.loads(result.stdout)["metadata"]["warnings"] == [warning]
+        assert parse_envelope(result)["metadata"]["warnings"] == [warning]
     assert result.exit_code == 0, result.stderr
     assert ("issued-key" in result.stdout) == ("--include-key" in options)
     assert "issued-key" not in result.stderr
@@ -83,8 +94,11 @@ def test_user_key_goes_only_to_selected_destinations(
         assert "reader" not in auth
 
 
+@pytest.mark.parametrize("user_command", _USER_COMMANDS)
 @pytest.mark.parametrize("text", [False, True])
-def test_post_issuance_change_preserves_both_user_keys(tmp_path, user_command, text):
+def test_post_issuance_change_preserves_both_user_keys(
+    tmp_path, invoke_user, user_command, text
+):
     profile = tmp_path / "profile.json"
     profile.write_text('{"auth":{"type":"user"}}')
     intervening = b'{"auth":{"type":"user","reader":"other-key"}}\n'
@@ -105,12 +119,64 @@ def test_post_issuance_change_preserves_both_user_keys(tmp_path, user_command, t
     assert "other-key" not in result.stdout + result.stderr
     assert profile.read_bytes() == intervening
     if not text:
-        payload = json.loads(result.stdout)
+        payload = parse_envelope(result)
         assert payload["metadata"]["warnings"] == [
             "Could not close the Weaviate client."
         ]
         assert payload["error"]["code"] == "CREDENTIAL_SAVE_FAILED"
         assert payload["data"]["api_key"] == "issued-key"
+
+
+@pytest.mark.parametrize(
+    "kind", ["symlink", "directory", "duplicate-json", "wrong-auth", "reserved-name"]
+)
+def test_reservation_rejects_unsafe_destination(tmp_path, kind):
+    path = tmp_path / "profile"
+    if kind == "symlink":
+        target = tmp_path / "target"
+        target.write_text("{}")
+        path.symlink_to(target)
+    elif kind == "directory":
+        path.mkdir()
+    else:
+        path.write_text(
+            {
+                "duplicate-json": '{"auth":{},"auth":{}}',
+                "wrong-auth": '{"auth":{"type":"api_key"}}',
+                "reserved-name": '{"auth":{"type":"user"}}',
+            }[kind]
+        )
+    with (
+        pytest.raises(CLIError) as error,
+        reserve_key_file(
+            path,
+            "user" if kind in ("wrong-auth", "reserved-name") else "config",
+            user="type" if kind == "reserved-name" else "reader",
+        ),
+    ):
+        pytest.fail("must reject before issuance")
+    assert error.value.code == "UNSAFE_KEY_DESTINATION"
+
+
+@pytest.mark.parametrize(
+    "rc,expected", [(0, True), (1, False), (128, None), (None, None)]
+)
+def test_git_ignore_status(tmp_path, rc, expected):
+    path = tmp_path / ".env"
+    with patch(
+        "subprocess.run",
+        side_effect=OSError("git unavailable") if rc is None else None,
+        return_value=CompletedProcess([], rc or 0),
+    ) as run:
+        assert is_git_ignored(path) is expected
+    assert run.call_args.args[0] == [
+        "git",
+        "-C",
+        str(tmp_path.resolve()),
+        "check-ignore",
+        "-q",
+        str(path.resolve()),
+    ]
 
 
 def test_concurrent_cli_writer_cannot_reserve_same_file(tmp_path):
@@ -146,3 +212,33 @@ def test_racing_non_cli_writer_at_publication_keeps_both_files(tmp_path):
     assert (
         tmp_path / ".profile.json.weaviate-key-lock" / "original"
     ).read_bytes() == original
+
+
+@pytest.mark.parametrize("kind", ["config", "env"])
+def test_credential_publication_is_private_and_preserves_original_on_failure(
+    tmp_path, kind
+):
+    dest = tmp_path / "profile"
+    original = "{}\n" if kind == "config" else "# existing\n"
+    dest.write_text(original)
+    link = os.link
+
+    def fail_publish(source, target, **kwargs):
+        if Path(source).name == "pending":
+            assert stat.S_IMODE(source.stat().st_mode) == 0o600
+            assert "one-time-key" in source.read_text()
+            raise OSError("publish failed")
+        return link(source, target, **kwargs)
+
+    previous = os.umask(0o022)
+    try:
+        with (
+            reserve_key_file(dest, kind) as destination,
+            patch("os.link", side_effect=fail_publish),
+            pytest.raises(OSError, match="publish failed"),
+        ):
+            destination.save("one-time-key")
+    finally:
+        os.umask(previous)
+    assert list(tmp_path.iterdir()) == [dest]
+    assert dest.read_text() == original

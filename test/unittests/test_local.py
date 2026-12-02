@@ -1,76 +1,32 @@
-"""Unit tests for `weaviatectl local` Docker lifecycle manager and commands."""
+"""Local lifecycle ownership, readiness and CLI contracts, without a Docker daemon."""
 
-from __future__ import annotations
-
-import hashlib
 import json
-from collections.abc import Sequence
-from typing import Any
-from unittest.mock import MagicMock, patch
+from subprocess import CompletedProcess
+from unittest.mock import Mock, patch
 
 import pytest
-from click.testing import CliRunner
+import yaml
 
+from test.unittests.fakes import FakeDocker, container_entry
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.main import main
-from weaviate_cli.managers.local_manager import (
+from weaviate_cli.local import (
     COMPOSE_CONFIG_FILES_LABEL,
     COMPOSE_PROJECT_LABEL,
-    COMPOSE_SERVICE_LABEL,
     LOCAL_PROJECT_NAME,
     MANAGED_LABEL,
-    MODE_LABEL,
     SOURCE_FILE_LABEL,
     TRANSFORMERS_IMAGE,
     VECTORIZER_LABEL,
     WEAVIATE_LATEST_IMAGE,
     WEAVIATE_PINNED_IMAGE,
-    CommandResult,
+    WEAVIATE_PINNED_VERSION,
     LocalManager,
     redact_env,
     render_default_compose_yaml,
     render_template_compose_yaml,
 )
-
-
-def _container_inspect_entry(
-    *,
-    name: str,
-    service: str,
-    image: str,
-    running: bool = True,
-    http_port: int | None = None,
-    grpc_port: int | None = None,
-    mode: str = "default",
-    vectorizer: str | None = "transformers",
-    compose_file: str | None = None,
-    env: list[str] | None = None,
-) -> dict[str, Any]:
-    labels: dict[str, str] = {
-        COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME,
-        COMPOSE_SERVICE_LABEL: service,
-        MANAGED_LABEL: "true",
-    }
-    if mode == "default":
-        labels[MODE_LABEL] = "default"
-        if vectorizer is not None:
-            labels[VECTORIZER_LABEL] = vectorizer
-    if compose_file is not None:
-        labels[COMPOSE_CONFIG_FILES_LABEL] = compose_file
-
-    ports: dict[str, Any] = {}
-    if http_port is not None:
-        ports["8080/tcp"] = [{"HostIp": "127.0.0.1", "HostPort": str(http_port)}]
-    if grpc_port is not None:
-        ports["50051/tcp"] = [{"HostIp": "127.0.0.1", "HostPort": str(grpc_port)}]
-
-    return {
-        "Id": hashlib.sha256(name.encode()).hexdigest(),
-        "Name": f"/{name}",
-        "Config": {"Image": image, "Labels": labels, "Env": env or []},
-        "State": {"Status": "running" if running else "exited", "Running": running},
-        "NetworkSettings": {"Ports": ports},
-    }
+from weaviate_cli.local.docker_client import _default_command_runner
+from weaviate_cli.subprocess_runner import CommandResult
 
 
 @pytest.fixture(autouse=True)
@@ -79,970 +35,586 @@ def isolate_docker_context(monkeypatch):
     monkeypatch.delenv("DOCKER_HOST", raising=False)
 
 
-def _local_socket(runner, *, empty_storage=True):
-    host = "unix:///fixture/docker.sock"
-
-    def pinned(args, stdin_text):
-        if args[:3] == ["docker", "context", "inspect"]:
-            return CommandResult(0, host, "")
-        assert args[:3] == ["docker", "--host", host]
-        if empty_storage and args[3:5] in (["network", "ls"], ["volume", "ls"]):
-            return CommandResult(0, "", "")
-        return runner(["docker", *args[3:]], stdin_text)
-
-    return pinned
-
-
-class DockerHandshake:
-    def __init__(
-        self,
-        handler,
-        *,
-        docker_version="29.5.2",
-        compose_version: str | None = "Docker Compose version 5.6.0",
-    ):
-        self.handler = handler
-        self.docker_version = docker_version
-        self.compose_version = compose_version
-        self.calls: list[tuple[list[str], str | None]] = []
-
-    def __call__(self, args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        self.calls.append((cmd, stdin_text))
-        if cmd == ["docker", "info", "--format", "{{.ServerVersion}}"]:
-            return CommandResult(0, self.docker_version, "")
-        if self.compose_version is not None and cmd == ["docker", "compose", "version"]:
-            return CommandResult(0, self.compose_version, "")
-        result = self.handler(cmd, stdin_text)
-        if result is None:
-            raise AssertionError(f"Unexpected docker call: {cmd}")
-        return result
-
-
-def make_local_manager(
-    runner,
-    *,
-    port_checker=lambda _: False,
-    http_ready_checker=lambda _: 200,
-    mcp_probe=lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True},
-    sleep_fn=lambda _: None,
-    **overrides,
-) -> LocalManager:
-    return LocalManager(
-        runner=runner,
-        port_checker=port_checker,
-        http_ready_checker=http_ready_checker,
-        mcp_probe=mcp_probe,
-        sleep_fn=sleep_fn,
-        **overrides,
+def make_local_manager(docker, **options):
+    options.setdefault("port_checker", lambda _: False)
+    options.setdefault("http_ready_checker", lambda _: 200)
+    options.setdefault(
+        "mcp_probe", lambda url, _: {"endpoint": f"{url}/v1/mcp", "available": True}
     )
+    options.setdefault("sleep_fn", lambda _: None)
+    return LocalManager(runner=docker, **options)
+
+
+def after_compose_up(docker, *containers):
+    def publish(command):
+        if "up" in command:
+            docker.containers = list(containers)
+
+    docker.on_call = publish
+
+
+def storage(name):
+    return {
+        "Id": "e" * 64,
+        "Name": name,
+        "Labels": {COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME, MANAGED_LABEL: "true"},
+    }
 
 
 @pytest.mark.parametrize("source", ["active-context", "DOCKER_CONTEXT", "DOCKER_HOST"])
 @pytest.mark.parametrize("operation", ["start", "stop", "destroy"])
 def test_local_mutations_refuse_remote_daemon(monkeypatch, source, operation):
-    remote = "ssh://fixture.test"
+    docker = FakeDocker(remote_host="ssh://fixture.test")
     if source == "DOCKER_HOST":
-        monkeypatch.setenv(source, remote)
+        monkeypatch.setenv(source, docker.remote_host)
     elif source == "DOCKER_CONTEXT":
         monkeypatch.setenv("DOCKER_HOST", "unix:///fixture/docker.sock")
         monkeypatch.setenv(source, "remote")
+    with pytest.raises(CLIError) as error:
+        getattr(make_local_manager(docker), operation)()
+    assert error.value.code == "NONLOCAL_DOCKER_ENDPOINT"
+    if source == "DOCKER_HOST":
+        assert not docker.calls
+    else:
+        [(args, _)] = docker.calls
+        assert "inspect" in args and (source != "DOCKER_CONTEXT" or "remote" in args)
 
-    def runner(args, stdin_text):
-        assert source != "DOCKER_HOST" and args[:3] == ["docker", "context", "inspect"]
-        if source == "DOCKER_CONTEXT":
-            assert args[-1] == "remote"
-        return CommandResult(0, remote, "")
 
-    with pytest.raises(CLIError, match="local Docker socket"):
-        getattr(LocalManager(runner=runner), operation)()
+def test_pinned_runner_overrides_ambient_docker_context(monkeypatch):
+    host = "unix:///selected.sock"
+    monkeypatch.setenv("DOCKER_CONTEXT", "other")
+    monkeypatch.setenv("DOCKER_HOST", "ssh://other")
+    with patch("subprocess.run", return_value=CompletedProcess([], 0, "ok", "")) as run:
+        _default_command_runner(["docker", "--host", host, "compose", "version"])
+    env = run.call_args.kwargs["env"]
+    assert env["DOCKER_HOST"] == host and "DOCKER_CONTEXT" not in env
 
 
-def test_template_and_default_compose_yaml_contents():
-    tpl = render_template_compose_yaml()
-    assert f"image: {WEAVIATE_PINNED_IMAGE}" in tpl
-    assert "docs.weaviate.io/weaviate/release-notes" in tpl
-    assert f"image: {TRANSFORMERS_IMAGE}" in tpl
-    assert 'AUTOSCHEMA_ENABLED: "false"' in tpl
-    assert 'MCP_SERVER_ENABLED: "true"' in tpl
-    assert 'MCP_SERVER_WRITE_ACCESS_ENABLED: "true"' in tpl
-    assert 'ENABLE_API_BASED_MODULES: "true"' in tpl
-    assert 'DEFAULT_VECTORIZER_MODULE: "' not in tpl
-    assert '# ASYNC_INDEXING: "true"' in tpl
-    assert '# DEFAULT_QUANTIZATION: "rq-8"' in tpl
-    assert '# LIMIT_RESOURCES: "true"' in tpl
-    assert '# OBJECTS_TTL_DELETE_SCHEDULE: "@every 1h"' in tpl
-    assert '# AUTHENTICATION_APIKEY_ENABLED: "true"' in tpl
-    assert '# AUTHENTICATION_DB_USERS_ENABLED: "true"' in tpl
-    assert '# AUTHORIZATION_RBAC_ENABLED: "true"' in tpl
-    assert '# AUTHORIZATION_RBAC_ROOT_USERS: "admin"' in tpl
-
-    default_tf = render_default_compose_yaml(vectorizer="transformers")
-    assert f"image: {WEAVIATE_LATEST_IMAGE}" in default_tf
-    assert f"image: {TRANSFORMERS_IMAGE}" in default_tf
-    assert 'DEFAULT_VECTORIZER_MODULE: "' not in default_tf
-    assert f'{VECTORIZER_LABEL}: "transformers"' in default_tf
-    assert "depends_on:" in default_tf
-
-    default_none = render_default_compose_yaml(vectorizer="none")
-    assert f"image: {WEAVIATE_LATEST_IMAGE}" in default_none
-    assert TRANSFORMERS_IMAGE not in default_none
-    assert "  vectorizer:" not in default_none
-    assert f'{VECTORIZER_LABEL}: "none"' in default_none
-    assert (
-        f'networks:\n  default:\n    labels:\n      {MANAGED_LABEL}: "true"'
-        in default_none
+@pytest.mark.parametrize("mode", ["template", "transformers", "none"])
+def test_compose_model(mode):
+    text = (
+        render_template_compose_yaml()
+        if mode == "template"
+        else render_default_compose_yaml(vectorizer=mode)
     )
-    assert (
-        f'volumes:\n  weaviate_data:\n    labels:\n      {MANAGED_LABEL}: "true"'
-        in default_none
+    model = yaml.safe_load(text)
+    services = model["services"]
+    db = services["weaviate"]
+    assert db["image"] == (
+        WEAVIATE_PINNED_IMAGE if mode == "template" else WEAVIATE_LATEST_IMAGE
     )
+    env = db["environment"]
+    for key in (
+        "MCP_SERVER_ENABLED",
+        "MCP_SERVER_WRITE_ACCESS_ENABLED",
+        "ENABLE_API_BASED_MODULES",
+    ):
+        assert env[key] == "true"
+    assert "DEFAULT_VECTORIZER_MODULE" not in env
+    if mode == "none":
+        assert set(services) == {"weaviate"} and not db.get("depends_on")
+    else:
+        assert set(services) == {"weaviate", "vectorizer"}
+        assert services["vectorizer"]["image"] == TRANSFORMERS_IMAGE
+        assert db["depends_on"] == ["vectorizer"]
+    if mode == "template":
+        assert env["AUTOSCHEMA_ENABLED"] == "false"
+        assert "docs.weaviate.io/weaviate/release-notes" in text
+    else:
+        for service in services.values():
+            assert service["labels"][VECTORIZER_LABEL] == mode
+            assert service["labels"][MANAGED_LABEL] == "true"
+        for resource in (
+            model["networks"]["default"],
+            model["volumes"]["weaviate_data"],
+        ):
+            assert resource["labels"][MANAGED_LABEL] == "true"
 
 
-def test_local_start_fresh_default_pulls_missing_images_and_waits():
-    progress: list[str] = []
-    created = False
+def test_template_keeps_commented_examples():
+    text = render_template_compose_yaml()
+    for key, value in {
+        "RUNTIME_OVERRIDES_ENABLED": "true",
+        "ASYNC_INDEXING": "true",
+        "DEFAULT_QUANTIZATION": "rq-8",
+        "LIMIT_RESOURCES": "true",
+        "OBJECTS_TTL_DELETE_SCHEDULE": "@every 1h",
+        "AUTHENTICATION_APIKEY_ENABLED": "true",
+        "AUTHENTICATION_DB_USERS_ENABLED": "true",
+        "AUTHORIZATION_RBAC_ENABLED": "true",
+        "AUTHORIZATION_RBAC_ROOT_USERS": "admin",
+    }.items():
+        assert f'# {key}: "{value}"' in text
 
-    def handle(cmd, stdin_text):
-        nonlocal created
-        if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
-            if any(a.startswith("publish=") for a in cmd):
-                return CommandResult(0, "", "")
-            if created:
-                return CommandResult(0, "c1\nc2\n", "")
-            return CommandResult(0, "", "")
-        if cmd[:3] == ["docker", "image", "inspect"]:
-            # Simulate weaviate cached, transformers missing
-            if cmd[3] == WEAVIATE_LATEST_IMAGE:
-                return CommandResult(0, "[]", "")
-            return CommandResult(1, "", "No such image")
-        if cmd[:2] == ["docker", "pull"]:
-            return CommandResult(0, "Pulled\n", "")
-        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
-            created = True
-            assert stdin_text is not None
-            assert WEAVIATE_LATEST_IMAGE in stdin_text
-            assert TRANSFORMERS_IMAGE in stdin_text
-            return CommandResult(0, "", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            entries = [
-                _container_inspect_entry(
-                    name="weaviate-cli-local-weaviate-1",
-                    service="weaviate",
-                    image=WEAVIATE_LATEST_IMAGE,
-                    http_port=8080,
-                    grpc_port=50051,
-                ),
-                _container_inspect_entry(
-                    name="weaviate-cli-local-vectorizer-1",
-                    service="vectorizer",
-                    image=TRANSFORMERS_IMAGE,
-                ),
-            ]
-            return CommandResult(0, json.dumps(entries), "")
 
-    ready_attempts = iter([None, 503, 200, 200])
-    runner = DockerHandshake(handle)
-    manager = make_local_manager(
-        _local_socket(runner),
-        http_ready_checker=lambda _: next(ready_attempts),
+@pytest.mark.parametrize(
+    "mode,refresh", [("transformers", False), ("none", False), ("none", True)]
+)
+def test_start_default_pulls_images_and_waits(mode, refresh):
+    db = container_entry(vectorizer=mode)
+    docker = FakeDocker(
+        cached_images={WEAVIATE_LATEST_IMAGE}, containers=[db] if refresh else []
+    )
+    entries = [db]
+    if mode == "transformers":
+        entries.append(
+            container_entry(
+                "sidecar",
+                service="vectorizer",
+                image=TRANSFORMERS_IMAGE,
+                http_port=None,
+                grpc_port=None,
+            )
+        )
+    after_compose_up(docker, *entries)
+    progress = []
+    ready = iter([None, 503, 200, 200])
+    result = make_local_manager(
+        docker,
+        http_ready_checker=lambda _: next(ready),
         progress_callback=progress.append,
+    ).start(vectorizer=mode, pull=refresh)
+    assert result["action"] == ("updated" if refresh else "created")
+    assert (
+        result["state"] == "running"
+        and result["mode"] == "default"
+        and result["vectorizer"] == mode
     )
-    result = manager.start(vectorizer="transformers")
+    assert (
+        result["url"] == "http://127.0.0.1:8080"
+        and result["grpc_url"] == "127.0.0.1:50051"
+    )
+    assert (
+        result["ready"]
+        and result["mcp"]["available"]
+        and len(result["services"]) == len(entries)
+    )
+    pulled = [cmd[-1] for cmd, _ in docker.calls if "pull" in cmd]
+    assert pulled == (
+        [WEAVIATE_LATEST_IMAGE]
+        if refresh
+        else [TRANSFORMERS_IMAGE]
+        if mode == "transformers"
+        else []
+    )
+    assert all(
+        any(img in msg and "Pulling" in msg for msg in progress) for img in pulled
+    )
+    if refresh:
+        assert all("image" not in cmd for cmd, _ in docker.calls)
+    assert docker.last_compose_stdin == render_default_compose_yaml(vectorizer=mode)
 
+
+@pytest.mark.parametrize(
+    "running,sidecar", [(True, False), (False, False), (False, True)]
+)
+def test_existing_default_only_starts_stopped_containers(running, sidecar):
+    target = container_entry(
+        "target", running=running, service="vectorizer" if sidecar else "weaviate"
+    )
+    docker = FakeDocker(containers=[target, container_entry()] if sidecar else [target])
+    result = make_local_manager(docker, port_checker=lambda _: True).start()
     assert result["state"] == "running"
-    assert result["action"] == "created"
-    assert result["mode"] == "default"
-    assert result["vectorizer"] == "transformers"
-    assert result["url"] == "http://127.0.0.1:8080"
-    assert result["grpc_url"] == "127.0.0.1:50051"
-    assert result["ready"] is True
-    assert result["mcp"]["available"] is True
-    assert len(result["services"]) == 2
-    assert any("Pulling" in msg and TRANSFORMERS_IMAGE in msg for msg in progress)
-    # Weaviate was cached so only transformers should have been pulled
-    pull_cmds = [c for c, _ in runner.calls if c[:2] == ["docker", "pull"]]
-    assert pull_cmds == [["docker", "pull", TRANSFORMERS_IMAGE]]
-
-
-def test_local_start_vectorizer_none_skips_sidecar():
-    created = False
-
-    def handle(cmd, stdin_text):
-        nonlocal created
-        if cmd[:2] == ["docker", "ps"]:
-            if any(a.startswith("publish=") for a in cmd):
-                return CommandResult(0, "", "")
-            return CommandResult(0, "c1\n" if created else "", "")
-        if cmd[:3] == ["docker", "image", "inspect"]:
-            assert cmd[3] == WEAVIATE_LATEST_IMAGE
-            return CommandResult(0, "[]", "")
-        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
-            created = True
-            assert stdin_text is not None
-            assert TRANSFORMERS_IMAGE not in stdin_text
-            return CommandResult(0, "", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            entries = [
-                _container_inspect_entry(
-                    name="weaviate-cli-local-weaviate-1",
-                    service="weaviate",
-                    image=WEAVIATE_LATEST_IMAGE,
-                    http_port=8080,
-                    grpc_port=50051,
-                    vectorizer="none",
-                )
-            ]
-            return CommandResult(0, json.dumps(entries), "")
-
-    manager = make_local_manager(
-        _local_socket(DockerHandshake(handle)),
-    )
-    result = manager.start(vectorizer="none")
-    assert result["vectorizer"] == "none"
-    assert len(result["services"]) == 1
-
-
-def test_local_start_idempotent_when_already_running_and_restarts_when_stopped():
-    running_flag = True
-    docker_start_called = False
-
-    def handle(cmd, stdin_text):
-        nonlocal running_flag, docker_start_called
-        if cmd[:2] == ["docker", "ps"]:
-            if any(a.startswith("publish=") for a in cmd):
-                return CommandResult(0, "", "")
-            return CommandResult(0, "c1\n", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        _container_inspect_entry(
-                            name="weaviate-cli-local-weaviate-1",
-                            service="weaviate",
-                            image=WEAVIATE_LATEST_IMAGE,
-                            running=running_flag,
-                            http_port=8080,
-                            grpc_port=50051,
-                            vectorizer="none",
-                        )
-                    ]
-                ),
-                "",
-            )
-        if cmd[:2] == ["docker", "start"]:
-            docker_start_called = True
-            running_flag = True
-            return CommandResult(0, "weaviate-cli-local-weaviate-1\n", "")
-
-    manager = make_local_manager(
-        _local_socket(DockerHandshake(handle)),
+    assert result["action"] == ("already_running" if running else "started")
+    assert [cmd for cmd, _ in docker.calls if "start" in cmd] == (
+        []
+        if running
+        else [["docker", "--host", docker.remote_host, "start", target["Id"]]]
     )
 
-    res_running = manager.start(vectorizer="none")
-    assert res_running["action"] == "already_running"
-    assert not docker_start_called
 
-    running_flag = False
-    res_restarted = manager.start(vectorizer="none")
-    assert res_restarted["action"] == "started"
-    assert docker_start_called
+@pytest.mark.parametrize("reason", ["vectorizer", "mode", "compose-file"])
+def test_config_mismatch_never_mutates(reason, tmp_path):
+    path = tmp_path / "new.yml"
+    path.write_text("services: {}\n")
+    db = (
+        container_entry(mode="compose", compose_file=str(tmp_path / "old.yml"))
+        if reason == "compose-file"
+        else container_entry()
+    )
+    docker = FakeDocker(containers=[db])
+    with pytest.raises(CLIError) as exc:
+        manager = make_local_manager(docker)
+        if reason == "vectorizer":
+            manager.start(vectorizer="none")
+        else:
+            manager.start(compose_file=str(path))
+    assert (
+        exc.value.code == "LOCAL_CONFIG_MISMATCH"
+        and exc.value.exit_code == ExitCode.NOT_FOUND
+    )
+    assert "destroy" not in (exc.value.hint or "")
+    if reason == "vectorizer":
+        assert "--vectorizer transformers" in (exc.value.hint or "")
+    assert not docker.mutations
 
 
-def test_degraded_default_start_only_restarts_stopped_vectorizer():
-    sidecar_running = False
+@pytest.fixture
+def custom_stack(tmp_path):
+    path = tmp_path / "custom$stack.yml"
+    path.write_text("services: {}\n")
+    model = {
+        "services": {"weaviate": {}, "vectorizer": {}},
+        "networks": {"default": {}, "shared": {"external": True}},
+        "volumes": {"data": {}, "shared": {"external": True}},
+    }
+    return path, FakeDocker(compose_config_output=json.dumps(model))
 
-    def handle(cmd, stdin_text):
-        nonlocal sidecar_running
-        if cmd[1] == "ps":
-            return CommandResult(0, "c1\nc2", "")
-        if cmd[1] == "inspect":
-            entries = [
-                _container_inspect_entry(
-                    name="db",
-                    service="weaviate",
-                    image=WEAVIATE_LATEST_IMAGE,
-                    http_port=8080,
-                    grpc_port=50051,
-                ),
-                _container_inspect_entry(
-                    name="vectorizer",
-                    service="transformers",
-                    image=TRANSFORMERS_IMAGE,
-                    running=sidecar_running,
-                ),
-            ]
-            return CommandResult(0, json.dumps(entries), "")
-        assert cmd == [
-            "docker",
-            "start",
-            hashlib.sha256(b"vectorizer").hexdigest(),
+
+def test_custom_compose_overlay_labels_only_owned_resources(custom_stack):
+    path, docker = custom_stack
+    make_local_manager(docker).start(compose_file=str(path), pull=True)
+    assert docker.mutations == [
+        [
+            "compose",
+            "-p",
+            LOCAL_PROJECT_NAME,
+            "-f",
+            str(path.resolve()),
+            "-f",
+            "-",
+            "up",
+            "-d",
+            "--pull",
+            "always",
         ]
-        sidecar_running = True
-        return CommandResult(0, "vectorizer", "")
+    ]
+    overlay = json.loads(docker.last_compose_stdin)
+    assert set(overlay["services"]) == {"weaviate", "vectorizer"}
+    for service in overlay["services"].values():
+        assert service["labels"][SOURCE_FILE_LABEL] == str(path.resolve()).replace(
+            "$", "$$"
+        )
+        assert service["labels"][MANAGED_LABEL] == "true"
+    assert overlay["networks"] == {"default": {"labels": {MANAGED_LABEL: "true"}}}
+    assert overlay["volumes"] == {"data": {"labels": {MANAGED_LABEL: "true"}}}
 
-    manager = make_local_manager(
-        _local_socket(DockerHandshake(handle)),
-        port_checker=lambda _: True,
-        mcp_probe=lambda *_: {},
+
+@pytest.mark.parametrize("http_port,grpc_port", [(8099, 50099), (None, None)])
+def test_custom_compose_discovers_published_ports(custom_stack, http_port, grpc_port):
+    path, docker = custom_stack
+    db = container_entry(
+        mode="compose",
+        compose_file=str(path.resolve()),
+        http_port=http_port,
+        grpc_port=grpc_port,
     )
-    result = manager.start()
-    assert result["action"] == "started" and result["state"] == "running"
-
-
-def test_local_start_detects_config_mismatch_across_modes_and_vectorizers(tmp_path):
-    compose_path = tmp_path / "docker-compose.yml"
-    compose_path.write_text("services: {}\n", encoding="utf-8")
-
-    def handle(cmd, stdin_text):
-        if cmd[:2] == ["docker", "ps"]:
-            return CommandResult(0, "c1\n", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        _container_inspect_entry(
-                            name="weaviate-cli-local-weaviate-1",
-                            service="weaviate",
-                            image=WEAVIATE_LATEST_IMAGE,
-                            vectorizer="transformers",
-                        )
-                    ]
-                ),
-                "",
-            )
-
-    manager = make_local_manager(_local_socket(DockerHandshake(handle)))
-
-    with pytest.raises(CLIError) as vec_err:
-        manager.start(vectorizer="none")
-    assert vec_err.value.code == "LOCAL_CONFIG_MISMATCH"
-    assert vec_err.value.exit_code == ExitCode.NOT_FOUND
-    assert "--vectorizer transformers" in (vec_err.value.hint or "")
-    assert "destroy" not in (vec_err.value.hint or "")
-
-    with pytest.raises(CLIError) as mode_err:
-        manager.start(compose_file=str(compose_path))
-    assert mode_err.value.code == "LOCAL_CONFIG_MISMATCH"
-    assert mode_err.value.exit_code == ExitCode.NOT_FOUND
-    assert "destroy" not in (mode_err.value.hint or "")
-
-
-def test_local_start_custom_compose_discovers_custom_ports(tmp_path):
-    compose_path = tmp_path / "custom.yml"
-    compose_path.write_text(render_template_compose_yaml(), encoding="utf-8")
-    created = False
-    checked_urls: list[str] = []
-    overlay: dict[str, Any] = {}
-    removals = []
-
-    def handle(cmd, stdin_text):
-        nonlocal created, overlay
-        if cmd[:2] == ["docker", "ps"]:
-            return CommandResult(0, "c1\n" if created else "", "")
-        if cmd[-3:] == ["config", "--format", "json"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    {
-                        "services": {"weaviate": {}, "vectorizer": {}},
-                        "networks": {"default": {}, "shared": {"external": True}},
-                        "volumes": {"weaviate_data": {}, "shared": {"external": True}},
-                    }
-                ),
-                "",
-            )
-        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
-            created = True
-            assert cmd[-6:] == [
-                "-f",
-                str(compose_path.resolve()),
-                "-f",
-                "-",
-                "up",
-                "-d",
-            ]
-            assert stdin_text is not None
-            overlay = json.loads(stdin_text)
-            assert set(overlay["services"]) == {"weaviate", "vectorizer"}
-            for service in overlay["services"].values():
-                assert service["labels"][MANAGED_LABEL] == "true"
-                assert service["labels"][SOURCE_FILE_LABEL] == str(
-                    compose_path.resolve()
-                )
-            assert overlay["networks"] == {
-                "default": {"labels": {MANAGED_LABEL: "true"}}
-            }
-            assert overlay["volumes"] == {
-                "weaviate_data": {"labels": {MANAGED_LABEL: "true"}}
-            }
-            return CommandResult(0, "", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            entry = _container_inspect_entry(
-                name="weaviate-cli-local-weaviate-1",
-                service="weaviate",
-                image=WEAVIATE_PINNED_IMAGE,
-                http_port=8099,
-                grpc_port=50099,
-                mode="compose",
-            )
-            entry["Config"]["Labels"] = {
-                COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME,
-                COMPOSE_SERVICE_LABEL: "weaviate",
-                COMPOSE_CONFIG_FILES_LABEL: f"{compose_path},-",
-                **overlay["services"]["weaviate"]["labels"],
-            }
-            return CommandResult(0, json.dumps([entry]), "")
-        if cmd[1] in ("network", "volume"):
-            kind, op = cmd[1:3]
-            name = "default" if kind == "network" else "weaviate_data"
-            if op == "ls":
-                resource_id = "e" * 64 if kind == "network" else name
-                return CommandResult(0, resource_id if created else "", "")
-            if op == "inspect":
-                labels = {
-                    COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME,
-                    **overlay[kind + "s"][name]["labels"],
-                }
-                return CommandResult(
-                    0,
-                    json.dumps([{"Name": name, "Id": "e" * 64, "Labels": labels}]),
-                    "",
-                )
-        if "rm" in cmd:
-            removals.append(cmd)
-            return CommandResult(0, "", "")
-
-    def ready_check(url: str) -> int:
-        checked_urls.append(url)
-        return 200
-
-    manager = make_local_manager(
-        _local_socket(DockerHandshake(handle), empty_storage=False),
-        http_ready_checker=ready_check,
-        mcp_probe=lambda url, _: {
-            "endpoint": f"{url}/v1/mcp",
-            "available": True,
-            "auth_required": True,
-        },
+    db["Config"]["Labels"][COMPOSE_CONFIG_FILES_LABEL] = f"{path},-"
+    after_compose_up(docker, db)
+    probe = Mock(return_value=200)
+    result = make_local_manager(docker, http_ready_checker=probe).start(
+        compose_file=str(path)
     )
-    res = manager.start(compose_file=str(compose_path))
-    assert res["mode"] == "compose"
-    assert res["url"] == "http://127.0.0.1:8099"
-    assert res["grpc_url"] == "127.0.0.1:50099"
-    assert res["compose_file"] == str(compose_path.resolve())
-    assert "http://127.0.0.1:8099/v1/.well-known/ready" in checked_urls
-    assert manager.destroy()["destroyed"] is True
-    assert len(removals) == 3
-    assert removals[-1] == ["docker", "volume", "rm", "--", "weaviate_data"]
+    assert result["mode"] == "compose" and result["compose_file"] == str(path.resolve())
+    assert result["state"] == "running" and result["action"] == "created"
+    if http_port:
+        assert (
+            result["url"] == "http://127.0.0.1:8099"
+            and result["grpc_url"] == "127.0.0.1:50099"
+        )
+        probe.assert_called_with("http://127.0.0.1:8099/v1/.well-known/ready")
+    else:
+        assert result["url"] is None and not result["ready"]
+        probe.assert_not_called()
 
 
-def test_local_start_fails_fast_on_unmanaged_port_conflict_without_touching_it():
-    def handle(cmd, stdin_text):
-        if cmd[:2] == ["docker", "ps"]:
-            if "publish=8080" in cmd:
-                return CommandResult(0, "sandpit-weaviate-1\tsandpit\n", "")
-            return CommandResult(0, "", "")
-
-    manager = make_local_manager(
-        _local_socket(DockerHandshake(handle)), port_checker=lambda p: p == 8080
-    )
-    with pytest.raises(CLIError) as exc:
-        manager.start()
-    assert exc.value.code == "PORT_IN_USE"
-    assert exc.value.exit_code == ExitCode.CONNECTIVITY
-    assert "sandpit-weaviate-1" in exc.value.message
-    assert "local template" in (exc.value.hint or "")
-
-
-def test_local_start_docker_unavailable_and_compose_missing():
-    def missing_docker(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        raise FileNotFoundError("docker")
-
-    manager_missing = LocalManager(runner=missing_docker)
-    with pytest.raises(CLIError) as err1:
-        manager_missing.status()
-    assert err1.value.code == "DOCKER_UNAVAILABLE"
-    assert err1.value.exit_code == ExitCode.CONNECTIVITY
-
-    def no_compose(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:3] == ["docker", "compose", "version"]:
-            return CommandResult(1, "", "unknown command: compose")
-        raise AssertionError(cmd)
-
-    manager_no_compose = LocalManager(runner=_local_socket(no_compose))
-    with pytest.raises(CLIError) as err2:
-        manager_no_compose.start()
-    assert err2.value.code == "DOCKER_COMPOSE_UNAVAILABLE"
-    assert err2.value.exit_code == ExitCode.CONNECTIVITY
+@pytest.mark.parametrize("operation", ["start", "status", "destroy"])
+def test_external_container_is_never_touched(operation):
+    docker = FakeDocker(published_ports={8080: "sandpit-db\tsandpit"})
+    manager = make_local_manager(docker)
+    if operation == "start":
+        with pytest.raises(CLIError) as exc:
+            manager.start()
+        assert (
+            exc.value.code == "PORT_IN_USE"
+            and exc.value.exit_code == ExitCode.CONNECTIVITY
+        )
+        assert "sandpit-db" in exc.value.message and "local template" in (
+            exc.value.hint or ""
+        )
+    else:
+        result = getattr(manager, operation)()
+        assert any("sandpit-db" in msg for msg in result["warnings"])
+        if operation == "status":
+            assert result["state"] == "not_created" and result["services"] == []
+        else:
+            assert result["already_absent"] and not result["destroyed"]
+    assert not docker.mutations
 
 
-def test_local_start_attaches_logs_on_timeout():
-    created = False
-    now = 0.0
-
-    def fake_monotonic() -> float:
-        nonlocal now
-        now += 5.0
-        return now
-
-    def handle(cmd, stdin_text):
-        nonlocal created
-        if cmd[:2] == ["docker", "ps"]:
-            if any(a.startswith("publish=") for a in cmd):
-                return CommandResult(0, "", "")
-            return CommandResult(0, "c1\n" if created else "", "")
-        if cmd[:3] == ["docker", "image", "inspect"]:
-            return CommandResult(0, "[]", "")
-        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
-            created = True
-            return CommandResult(0, "", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        _container_inspect_entry(
-                            name="weaviate-cli-local-weaviate-1",
-                            service="weaviate",
-                            image=WEAVIATE_LATEST_IMAGE,
-                            http_port=8080,
-                            grpc_port=50051,
-                            vectorizer="none",
-                        )
-                    ]
-                ),
-                "",
-            )
-        if cmd[:2] == ["docker", "logs"]:
-            return CommandResult(0, "", "booting weaviate...")
-
-    manager = make_local_manager(
-        _local_socket(DockerHandshake(handle)),
-        http_ready_checker=lambda _: None,
-        ready_timeout=10.0,
-        monotonic_fn=fake_monotonic,
-    )
-    with pytest.raises(CLIError) as exc:
-        manager.start(vectorizer="none")
-    assert exc.value.code == "LOCAL_STARTUP_TIMEOUT"
-    assert exc.value.exit_code == ExitCode.CONNECTIVITY
-    assert exc.value.details == {"logs": {"weaviate": "booting weaviate..."}}
-
-
-def test_local_status_warns_about_unmanaged_container_without_touching_it():
-    def handle(cmd, stdin_text):
-        if cmd[:2] == ["docker", "ps"]:
-            if "publish=8080" in cmd:
-                return CommandResult(0, "sandpit-weaviate-1\tsandpit\n", "")
-            return CommandResult(0, "", "")
-
-    manager = make_local_manager(
-        DockerHandshake(handle, compose_version=None), port_checker=lambda _: True
-    )
-    res = manager.status()
-    assert res["state"] == "not_created"
-    assert res["services"] == []
-    assert any("sandpit-weaviate-1" in w for w in res["warnings"])
-
-
-def test_local_status_warns_and_start_fails_fast_when_ready_probe_hits_eperm():
-    def handle(cmd, stdin_text):
-        if cmd[:2] == ["docker", "ps"]:
-            return CommandResult(0, "c1\n", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        _container_inspect_entry(
-                            name="weaviate-cli-local-weaviate-1",
-                            service="weaviate",
-                            image=WEAVIATE_LATEST_IMAGE,
-                            http_port=8080,
-                            grpc_port=50051,
-                            vectorizer="none",
-                        )
-                    ]
-                ),
-                "",
-            )
-        if cmd[:2] == ["docker", "start"]:
-            return CommandResult(0, "weaviate-cli-local-weaviate-1\n", "")
-
-    def deny_probe(_url: str) -> int | None:
-        raise PermissionError(1, "Operation not permitted")
-
-    status_mgr = make_local_manager(
-        DockerHandshake(handle, compose_version=None),
-        http_ready_checker=deny_probe,
-    )
-    status = status_mgr.status()
-    assert status["state"] == "running"
-    assert status["ready"] is False
-    assert any("Operation not permitted" in w for w in status["warnings"])
-
-    start_mgr = make_local_manager(
-        _local_socket(DockerHandshake(handle)),
-        http_ready_checker=deny_probe,
+@pytest.mark.parametrize("missing", ["docker", "compose"])
+def test_missing_docker_dependency(missing):
+    runner = (
+        Mock(side_effect=FileNotFoundError("docker"))
+        if missing == "docker"
+        else FakeDocker(
+            failures={("compose", "version"): CommandResult(1, "", "missing")}
+        )
     )
     with pytest.raises(CLIError) as err:
-        start_mgr._wait_for_ready(start_mgr._docker, 8080)
-    assert err.value.code == "LOCAL_READY_PROBE_BLOCKED"
+        make_local_manager(runner).start()
+    assert err.value.code == (
+        "DOCKER_UNAVAILABLE" if missing == "docker" else "DOCKER_COMPOSE_UNAVAILABLE"
+    )
     assert err.value.exit_code == ExitCode.CONNECTIVITY
-    assert err.value.hint and "sandbox" in err.value.hint
-
-
-def test_local_stop_logs_and_destroy_only_target_managed_project():
-    removed_calls: list[list[str]] = []
-
-    def runner(args: Sequence[str], stdin_text: str | None) -> CommandResult:
-        cmd = list(args)
-        if cmd[:2] == ["docker", "info"]:
-            return CommandResult(0, "29.5.2\n", "")
-        if cmd[:2] == ["docker", "ps"]:
-            assert cmd[3:5] == [
-                "--filter",
-                "label=com.docker.compose.project=weaviate-cli-local",
-            ]
-            return CommandResult(0, "c1\n", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        _container_inspect_entry(
-                            name="weaviate-cli-local-weaviate-1",
-                            service="weaviate",
-                            image=WEAVIATE_LATEST_IMAGE,
-                            http_port=8080,
-                            grpc_port=50051,
-                            vectorizer="none",
-                        )
-                    ]
-                ),
-                "",
-            )
-        if cmd[:2] == ["docker", "stop"]:
-            assert cmd[2:] == [
-                hashlib.sha256(b"weaviate-cli-local-weaviate-1").hexdigest()
-            ]
-            return CommandResult(0, "weaviate-cli-local-weaviate-1\n", "")
-        if cmd[:2] == ["docker", "logs"]:
-            return CommandResult(0, "ready\n", "")
-        if cmd[:3] == ["docker", "network", "ls"]:
-            assert cmd[3:5] == [
-                "--filter",
-                "label=com.docker.compose.project=weaviate-cli-local",
-            ]
-            assert "--no-trunc" in cmd and cmd[-1] == "{{.ID}}"
-            return CommandResult(0, "e" * 64, "")
-        if cmd[:3] == ["docker", "volume", "ls"]:
-            assert cmd[3:5] == [
-                "--filter",
-                "label=com.docker.compose.project=weaviate-cli-local",
-            ]
-            return CommandResult(0, "weaviate-cli-local_weaviate_data\n", "")
-        if cmd[1:3] in (["network", "inspect"], ["volume", "inspect"]):
-            entry = {
-                "Name": "weaviate-cli-local_default"
-                if cmd[1] == "network"
-                else cmd[-1],
-                "Id": "e" * 64,
-                "Labels": {
-                    COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME,
-                    MANAGED_LABEL: "true",
-                },
-            }
-            return CommandResult(0, json.dumps([entry]), "")
-        if cmd[:2] in (["docker", "rm"], ["docker", "network"], ["docker", "volume"]):
-            removed_calls.append(cmd)
-            return CommandResult(0, "", "")
-        raise AssertionError(cmd)
-
-    manager = LocalManager(runner=runner)
-
-    stop_res = LocalManager(runner=_local_socket(runner)).stop()
-    assert stop_res["action"] == "stopped"
-    assert stop_res["stopped_services"] == ["weaviate"]
-
-    log_res = manager.logs(service="weaviate", tail=50)
-    assert log_res["logs"] == "ready"
-
-    with pytest.raises(CLIError) as bad_svc:
-        manager.logs(service="missing")
-    assert bad_svc.value.code == "LOCAL_SERVICE_NOT_FOUND"
-    assert bad_svc.value.exit_code == ExitCode.NOT_FOUND
-
-    destroy_res = LocalManager(
-        runner=_local_socket(runner, empty_storage=False)
-    ).destroy()
-    assert destroy_res["destroyed"] is True
-    assert destroy_res["removed_containers"] == ["weaviate-cli-local-weaviate-1"]
-    assert destroy_res["removed_networks"] == ["weaviate-cli-local_default"]
-    assert destroy_res["removed_volumes"] == ["weaviate-cli-local_weaviate_data"]
-    container_id = hashlib.sha256(b"weaviate-cli-local-weaviate-1").hexdigest()
-    assert removed_calls[0] == ["docker", "rm", "-f", container_id]
-    assert removed_calls[1:] == [
-        ["docker", "network", "rm", "--", "e" * 64],
-        ["docker", "volume", "rm", "--", "weaviate-cli-local_weaviate_data"],
-    ]
 
 
 @pytest.mark.parametrize(
-    ("failure", "message"),
+    "timing,code",
     [
-        (("network", "ls"), "list local networks"),
-        (("volume", "ls"), "list local volumes"),
-        (("network", "rm"), "remove local networks"),
+        ("during-probe", "LOCAL_STARTUP_FAILED"),
+        ("before-first-inspect", "LOCAL_STARTUP_FAILED"),
+        ("timeout", "LOCAL_STARTUP_TIMEOUT"),
     ],
 )
-def test_destroy_reports_discovery_and_cleanup_failures(failure, message):
-    def runner(args, stdin_text):
-        if tuple(args[1:3]) == failure:
-            return CommandResult(1, "", "docker refused")
-        if args[1] in ("info", "ps"):
-            return CommandResult(0, "", "")
-        if args[1:3] == ["network", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        {
-                            "Name": "managed-net",
-                            "Id": "e" * 64,
-                            "Labels": {
-                                COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME,
-                                MANAGED_LABEL: "true",
-                            },
-                        }
-                    ]
-                ),
-                "",
-            )
-        assert args[2:5] == [
-            "ls",
-            "--filter",
-            "label=com.docker.compose.project=weaviate-cli-local",
-        ]
-        return CommandResult(0, "e" * 64 if args[1] == "network" else "", "")
+def test_local_start_reports_readiness_failure_with_logs(timing, code):
+    docker = FakeDocker(logs={"db": "startup diagnostics"})
+    exited = container_entry(
+        running=False, http_port=None, grpc_port=None, vectorizer="none"
+    )
+    after_compose_up(
+        docker,
+        exited
+        if timing == "before-first-inspect"
+        else container_entry(vectorizer="none"),
+    )
 
-    with pytest.raises(CLIError, match=message) as err:
-        LocalManager(runner=_local_socket(runner, empty_storage=False)).destroy()
-    assert err.value.code == "DOCKER_ERROR" and err.value.exit_code == ExitCode.RUNTIME
-    assert "docker refused" in err.value.message
+    def unavailable(_url):
+        if timing == "during-probe":
+            docker.containers = [exited]
+        return None
+
+    with pytest.raises(CLIError) as error:
+        make_local_manager(
+            docker, http_ready_checker=unavailable, ready_timeout=0
+        ).start(vectorizer="none")
+    assert error.value.code == code and error.value.exit_code == ExitCode.CONNECTIVITY
+    assert error.value.details == {"logs": {"weaviate": "startup diagnostics"}}
+
+
+def test_ready_probe_permission_denied():
+    docker = FakeDocker(containers=[container_entry()])
+    manager = make_local_manager(
+        docker, http_ready_checker=Mock(side_effect=PermissionError("denied"))
+    )
+    status = manager.status()
+    assert status["state"] == "running" and not status["ready"]
+    assert any("Operation not permitted" in msg for msg in status["warnings"])
+    with pytest.raises(CLIError) as error:
+        manager.start(pull=True)
+    assert (
+        error.value.code == "LOCAL_READY_PROBE_BLOCKED"
+        and error.value.exit_code == ExitCode.CONNECTIVITY
+    )
+    assert "sandbox" in (error.value.hint or "")
+
+
+@pytest.mark.parametrize("state", ["missing", "stopped", "running"])
+def test_stop_only_owned_running_containers(state):
+    db = container_entry(running=state == "running")
+    docker = FakeDocker(containers=[] if state == "missing" else [db])
+    manager = make_local_manager(docker)
+    if state == "missing":
+        with pytest.raises(CLIError) as error:
+            manager.stop()
+        assert error.value.code == "LOCAL_NOT_FOUND"
+    else:
+        result = manager.stop()
+        assert result["action"] == (
+            "already_stopped" if state == "stopped" else "stopped"
+        )
+        assert result["stopped_services"] == (
+            [] if state == "stopped" else ["weaviate"]
+        )
+    assert docker.mutations == ([["stop", db["Id"]]] if state == "running" else [])
+
+
+def test_nested_stop_does_not_redirect_inflight_stop(monkeypatch):
+    first = FakeDocker(
+        containers=[container_entry("first")], remote_host="unix:///first.sock"
+    )
+    second = FakeDocker(
+        containers=[container_entry("second")], remote_host="unix:///second.sock"
+    )
+    stops = []
+
+    def runner(args, stdin_text):
+        _, flag, host, *cmd = args
+        assert flag == "--host"
+        docker = {first.remote_host: first, second.remote_host: second}[host]
+        if docker is first and cmd[0] == "inspect":
+            monkeypatch.setenv("DOCKER_HOST", second.remote_host)
+            manager.stop()
+        if cmd[0] == "stop":
+            stops.append((host, cmd))
+        return docker(args, stdin_text)
+
+    monkeypatch.setenv("DOCKER_HOST", first.remote_host)
+    manager = make_local_manager(runner)
+    manager.stop()
+    assert stops == [
+        (d.remote_host, ["stop", d.containers[0]["Id"]]) for d in (second, first)
+    ]
+
+
+def test_logs_target_requested_service():
+    manager = make_local_manager(
+        FakeDocker(containers=[container_entry()], logs={"db": "ready"})
+    )
+    assert manager.logs(tail=50)["logs"] == "ready"
+    with pytest.raises(CLIError) as error:
+        manager.logs(service="missing")
+    assert (
+        error.value.code == "LOCAL_SERVICE_NOT_FOUND"
+        and error.value.exit_code == ExitCode.NOT_FOUND
+    )
+
+
+def test_destroy_uses_inspected_ids_and_volume_names():
+    db, net, vol = container_entry(), storage("default"), storage("data")
+    docker = FakeDocker(containers=[db], networks=[net], volumes=[vol])
+    result = make_local_manager(docker).destroy()
+    assert result["destroyed"] and result["removed_containers"] == ["db"]
+    assert result["removed_networks"] == ["default"] and result["removed_volumes"] == [
+        "data"
+    ]
+    assert docker.mutations == [
+        ["rm", "-f", db["Id"]],
+        ["network", "rm", "--", net["Id"]],
+        ["volume", "rm", "--", "data"],
+    ]
 
 
 @pytest.mark.parametrize(
-    ("action", "unmarked"),
-    [
-        (action, kind)
-        for action in ("start", "destroy")
-        for kind in ("container", "network", "volume")
-    ]
+    "failure", [("network", "ls"), ("volume", "ls"), ("network", "rm")]
+)
+def test_destroy_reports_discovery_and_cleanup_failures(failure):
+    docker = FakeDocker(
+        networks=[storage("net")],
+        failures={failure: CommandResult(1, "", "docker refused")},
+    )
+    with pytest.raises(CLIError) as error:
+        make_local_manager(docker).destroy()
+    assert (
+        error.value.code == "DOCKER_ERROR" and error.value.exit_code == ExitCode.RUNTIME
+    )
+    assert failure[0] in error.value.message and "docker refused" in error.value.message
+
+
+@pytest.mark.parametrize(
+    "action,kind",
+    [(a, k) for a in ("start", "destroy") for k in ("container", "network", "volume")]
     + [("stop", "container")],
 )
-def test_unmarked_project_resource_blocks_all_mutation(action, unmarked, tmp_path):
-    path = tmp_path / "custom.yml"
-    path.write_text("services: {}")
-    owner = {COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME, MANAGED_LABEL: "true"}
-
-    def runner(args, stdin_text):
-        if args[1] == "info" or args[1:] == ["compose", "version"]:
-            return CommandResult(0, "ok", "")
-        if args[1] == "ps":
-            assert args[3:5] == [
-                "--filter",
-                "label=com.docker.compose.project=weaviate-cli-local",
-            ]
-            return CommandResult(0, "c1\nc2", "")
-        if args[1] == "inspect":
-            entries = [
-                _container_inspect_entry(
-                    name=name, service=name, image="fixture", mode="compose"
-                )
-                for name in ("one", "two")
-            ]
-            if unmarked == "container":
-                del entries[1]["Config"]["Labels"][MANAGED_LABEL]
-            return CommandResult(0, json.dumps(entries), "")
-        if args[1] in ("network", "volume"):
-            kind = args[1]
-            if args[2] == "ls":
-                assert args[3:5] == [
-                    "--filter",
-                    "label=com.docker.compose.project=weaviate-cli-local",
-                ]
-                return CommandResult(0, "a" * 64 if kind == "network" else kind, "")
-            if args[2] == "inspect":
-                labels = (
-                    {COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME}
-                    if kind == unmarked
-                    else owner
-                )
-                return CommandResult(
-                    0,
-                    json.dumps([{"Name": kind, "Id": "a" * 64, "Labels": labels}]),
-                    "",
-                )
-        pytest.fail(f"Unexpected Docker call before ownership was established: {args}")
-
-    manager = LocalManager(runner=_local_socket(runner, empty_storage=False))
+def test_unmarked_project_resource_blocks_all_mutation(action, kind, custom_stack):
+    path, docker = custom_stack
+    docker.containers = [container_entry("one"), container_entry("two")]
+    docker.networks = [storage("net")]
+    docker.volumes = [storage("data")]
+    del {
+        "container": docker.containers[1]["Config"],
+        "network": docker.networks[0],
+        "volume": docker.volumes[0],
+    }[kind]["Labels"][MANAGED_LABEL]
     with pytest.raises(CLIError) as error:
+        manager = make_local_manager(docker)
         if action == "start":
             manager.start(compose_file=str(path))
         else:
             getattr(manager, action)()
-    assert error.value.code == "LOCAL_OWNERSHIP_UNVERIFIED"
-    assert error.value.exit_code == ExitCode.NOT_FOUND
-    assert unmarked in error.value.message
-    assert "manually" in (error.value.hint or "")
-
-
-def test_local_cli_template_outputs_raw_yaml_without_docker(cli_runner: CliRunner):
-    with patch("weaviate_cli.commands.local.LocalManager") as mock_mgr:
-        result = cli_runner.invoke(main, ["local", "template"])
-        assert result.exit_code == 0, result.stderr
-        assert result.stderr == ""
-        assert f"image: {WEAVIATE_PINNED_IMAGE}" in result.stdout
-        assert "# AUTHORIZATION_RBAC_ENABLED" in result.stdout
-
-        json_res = cli_runner.invoke(main, ["local", "template", "--json"])
-        assert json_res.exit_code == 0, json_res.stderr
-        payload = json.loads(json_res.stdout)
-        assert payload["data"]["pinned_version"] == "1.41.0"
-        assert f"image: {WEAVIATE_PINNED_IMAGE}" in payload["data"]["template"]
-        mock_mgr.assert_not_called()
-
-
-def test_local_cli_start_rejects_conflicting_compose_and_vectorizer(
-    cli_runner: CliRunner, tmp_path
-):
-    compose = tmp_path / "compose.yml"
-    compose.write_text("services: {}\n", encoding="utf-8")
-
-    result = cli_runner.invoke(
-        main,
-        [
-            "local",
-            "start",
-            "--compose-file",
-            str(compose),
-            "--vectorizer",
-            "none",
-        ],
+    assert (
+        error.value.code == "LOCAL_OWNERSHIP_UNVERIFIED"
+        and error.value.exit_code == ExitCode.NOT_FOUND
     )
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    assert payload["error"]["code"] == "CONFLICTING_OPTIONS"
+    assert kind in error.value.message and not docker.mutations
 
 
-def test_local_cli_destroy_requires_yes_and_emits_envelope(cli_runner: CliRunner):
-    with patch("weaviate_cli.commands.local.LocalManager") as mock_cls:
-        blocked = cli_runner.invoke(main, ["local", "destroy"])
-        assert blocked.exit_code == 2
-        assert json.loads(blocked.stdout)["error"]["code"] == "CONFIRMATION_REQUIRED"
-        mock_cls.assert_not_called()
-
-        mock_mgr = MagicMock()
-        mock_mgr.destroy.return_value = {
-            "project": LOCAL_PROJECT_NAME,
-            "destroyed": True,
-            "already_absent": False,
-            "removed_containers": ["weaviate-cli-local-weaviate-1"],
-            "removed_networks": ["weaviate-cli-local_default"],
-            "removed_volumes": ["weaviate-cli-local_weaviate_data"],
-            "warnings": [],
+def test_template_is_file_ready_unless_json_explicit(invoke_cli, invoke_json):
+    with patch("weaviate_cli.commands.local.LocalManager") as manager:
+        raw = invoke_cli("local template")
+        assert (
+            raw.exit_code == 0
+            and raw.stderr == ""
+            and raw.stdout == render_template_compose_yaml()
+        )
+        _, envelope = invoke_json("local template --json")
+        assert envelope["data"] == {
+            "pinned_version": WEAVIATE_PINNED_VERSION,
+            "template": raw.stdout,
         }
-        mock_cls.return_value = mock_mgr
+        manager.assert_not_called()
 
-        allowed = cli_runner.invoke(main, ["local", "destroy", "--yes"])
-        assert allowed.exit_code == 0, allowed.stdout
-        payload = json.loads(allowed.stdout)
-        assert payload["data"]["destroyed"] is True
-        assert payload["metadata"]["command"] == "local destroy"
 
-        text_res = cli_runner.invoke(main, ["--no-json", "local", "destroy", "--yes"])
-        assert text_res.exit_code == 0
-        assert "Destroyed local Weaviate cluster" in text_res.stdout
+def test_local_start_conflicting_options(invoke_json, tmp_path):
+    path = tmp_path / "compose.yml"
+    path.write_text("services: {}\n")
+    _, envelope = invoke_json(
+        ["local", "start", "--compose-file", str(path), "--vectorizer", "none"],
+        expect_exit=2,
+    )
+    assert envelope["error"]["code"] == "CONFLICTING_OPTIONS"
+
+
+def test_destroy_confirmation(invoke_cli, invoke_json):
+    with patch("weaviate_cli.commands.local.LocalManager") as manager:
+        _, blocked = invoke_json("local destroy", expect_exit=2)
+        assert blocked["error"]["code"] == "CONFIRMATION_REQUIRED"
+        manager.assert_not_called()
+        manager.return_value.destroy.return_value = {"destroyed": True, "warnings": []}
+        _, allowed = invoke_json("local destroy --yes")
+        assert (
+            allowed["data"]["destroyed"]
+            and allowed["metadata"]["command"] == "local destroy"
+        )
+        text = invoke_cli("--no-json local destroy --yes")
+        assert text.exit_code == 0 and "Destroyed" in text.stdout
 
 
 def test_redact_env_masks_secrets_but_preserves_toggles_and_users():
-    raw = {
-        "AUTHENTICATION_APIKEY_ENABLED": "true",
-        "AUTHENTICATION_APIKEY_ALLOWED_KEYS": "super-secret-key",
-        "AUTHENTICATION_APIKEY_USERS": "admin",
-        "AUTHENTICATION_DB_USERS_ENABLED": "true",
-        "AUTHORIZATION_RBAC_ENABLED": "true",
-        "OPENAI_APIKEY": "sk-1234",
-        "AWS_SECRET_ACCESS_KEY": "aws-secret",
-        "AZURE_STORAGE_CONNECTION_STRING": "storage-sentinel",
-        "CUSTOM_ENDPOINT": "storage-sentinel",
-        "CUSTOM_AUTH_TOKEN": "tok-xyz",
-        "DB_PASSWORD": "pw",
-        "CLUSTER_HOSTNAME": "node1",
+    public = {
+        k: "true"
+        for k in (
+            "AUTHENTICATION_APIKEY_ENABLED",
+            "AUTHENTICATION_DB_USERS_ENABLED",
+            "AUTHORIZATION_RBAC_ENABLED",
+        )
     }
-    redacted = redact_env(raw)
-    assert redacted["AUTHENTICATION_APIKEY_ENABLED"] == "true"
-    assert redacted["AUTHENTICATION_APIKEY_USERS"] == "admin"
-    assert redacted["AUTHENTICATION_DB_USERS_ENABLED"] == "true"
-    assert redacted["AUTHORIZATION_RBAC_ENABLED"] == "true"
-    assert redacted["CLUSTER_HOSTNAME"] == "node1"
-    assert redacted["AUTHENTICATION_APIKEY_ALLOWED_KEYS"] == "***REDACTED***"
-    assert redacted["OPENAI_APIKEY"] == "***REDACTED***"
-    assert redacted["AWS_SECRET_ACCESS_KEY"] == "***REDACTED***"
-    assert redacted["CUSTOM_AUTH_TOKEN"] == "***REDACTED***"
-    assert redacted["DB_PASSWORD"] == "***REDACTED***"
-    assert "storage-sentinel" not in redacted.values()
+    public.update(AUTHENTICATION_APIKEY_USERS="admin", CLUSTER_HOSTNAME="node1")
+    secrets = dict.fromkeys(
+        (
+            "AUTHENTICATION_APIKEY_ALLOWED_KEYS",
+            "OPENAI_APIKEY",
+            "AWS_SECRET_ACCESS_KEY",
+            "AZURE_STORAGE_CONNECTION_STRING",
+            "CUSTOM_ENDPOINT",
+            "CUSTOM_AUTH_TOKEN",
+            "DB_PASSWORD",
+        ),
+        "sentinel",
+    )
+    assert redact_env({**public, **secrets}) == {
+        **public,
+        **dict.fromkeys(secrets, "***REDACTED***"),
+    }
 
 
 def test_local_status_extracts_config_summary_and_optional_redacted_env():
-    def handle(cmd, stdin_text):
-        if cmd[:2] == ["docker", "ps"]:
-            return CommandResult(0, "c1\n", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(
-                0,
-                json.dumps(
-                    [
-                        _container_inspect_entry(
-                            name="weaviate-cli-local-weaviate-1",
-                            service="weaviate",
-                            image=WEAVIATE_PINNED_IMAGE,
-                            http_port=8080,
-                            grpc_port=50051,
-                            mode="compose",
-                            vectorizer=None,
-                            env=[
-                                "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=false",
-                                "AUTHENTICATION_APIKEY_ENABLED=true",
-                                "AUTHENTICATION_APIKEY_ALLOWED_KEYS=top-secret",
-                                "AUTHENTICATION_APIKEY_USERS=admin",
-                                "AUTHENTICATION_DB_USERS_ENABLED=true",
-                                "AUTHORIZATION_RBAC_ENABLED=true",
-                                "MCP_SERVER_ENABLED=true",
-                                "MCP_SERVER_WRITE_ACCESS_ENABLED=false",
-                                "ENABLE_API_BASED_MODULES=true",
-                                "ENABLE_MODULES=text2vec-transformers,reranker-transformers",
-                                "DEFAULT_VECTORIZER_MODULE=text2vec-transformers",
-                            ],
-                        )
-                    ]
-                ),
-                "",
-            )
-
-    manager = make_local_manager(
-        DockerHandshake(handle, compose_version=None),
-    )
-
-    res_default = manager.status()
-    assert res_default["config"] == {
+    env = [
+        "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=false",
+        "AUTHENTICATION_APIKEY_ENABLED=true",
+        "AUTHENTICATION_APIKEY_ALLOWED_KEYS=top-secret",
+        "AUTHENTICATION_APIKEY_USERS=admin",
+        "AUTHENTICATION_DB_USERS_ENABLED=true",
+        "AUTHORIZATION_RBAC_ENABLED=true",
+        "MCP_SERVER_ENABLED=true",
+        "MCP_SERVER_WRITE_ACCESS_ENABLED=false",
+        "ENABLE_API_BASED_MODULES=true",
+        "ENABLE_MODULES=text2vec-transformers,reranker-transformers",
+        "DEFAULT_VECTORIZER_MODULE=text2vec-transformers",
+    ]
+    manager = make_local_manager(FakeDocker(containers=[container_entry(env=env)]))
+    result = manager.status()
+    assert result["config"] == {
         "anonymous_access": False,
         "apikey_auth": True,
         "db_users": True,
@@ -1053,207 +625,59 @@ def test_local_status_extracts_config_summary_and_optional_redacted_env():
         "default_vectorizer": "text2vec-transformers",
         "enable_modules": ["text2vec-transformers", "reranker-transformers"],
     }
-    assert "env" not in res_default["services"][0]
-
-    res_env = manager.status(show_env=True)
-    svc_env = res_env["services"][0]["env"]
-    assert svc_env["AUTHENTICATION_DB_USERS_ENABLED"] == "true"
-    assert svc_env["AUTHENTICATION_APIKEY_ENABLED"] == "true"
-    assert svc_env["AUTHENTICATION_APIKEY_ALLOWED_KEYS"] == "***REDACTED***"
-
-
-def test_local_cli_status_and_logs_json_and_text(cli_runner: CliRunner):
-    mock_mgr = MagicMock()
-    mock_mgr.status.return_value = {
-        "project": LOCAL_PROJECT_NAME,
-        "state": "running",
-        "mode": "default",
-        "vectorizer": "transformers",
-        "compose_file": None,
-        "url": "http://127.0.0.1:8080",
-        "grpc_url": "127.0.0.1:50051",
-        "ready": True,
-        "mcp": {"endpoint": "http://127.0.0.1:8080/v1/mcp", "available": True},
-        "config": {
-            "anonymous_access": True,
-            "apikey_auth": False,
-            "db_users": False,
-            "rbac": False,
-            "mcp_enabled": True,
-            "mcp_write_access": True,
-            "api_based_modules": True,
-            "default_vectorizer": "text2vec-transformers",
-            "enable_modules": ["text2vec-transformers"],
-        },
-        "services": [
-            {
-                "service": "weaviate",
-                "container": "weaviate-cli-local-weaviate-1",
-                "image": WEAVIATE_LATEST_IMAGE,
-                "state": "running",
-                "ports": {"8080/tcp": 8080, "50051/tcp": 50051},
-                "env": {"AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED": "true"},
-            }
-        ],
-        "warnings": [],
-    }
-    mock_mgr.logs.return_value = {
-        "project": LOCAL_PROJECT_NAME,
-        "service": "weaviate",
-        "container": "weaviate-cli-local-weaviate-1",
-        "tail": 50,
-        "logs": "line1\nline2",
-    }
-
-    with patch("weaviate_cli.commands.local.LocalManager", return_value=mock_mgr):
-        st_json = cli_runner.invoke(main, ["local", "status", "--show-env"])
-        assert st_json.exit_code == 0
-        mock_mgr.status.assert_called_with(show_env=True)
-        payload = json.loads(st_json.stdout)["data"]
-        assert payload["url"] == "http://127.0.0.1:8080"
-        assert payload["config"]["db_users"] is False
-
-        st_text = cli_runner.invoke(
-            main, ["--no-json", "local", "status", "--show-env"]
-        )
-        assert st_text.exit_code == 0
-        assert "State:       running" in st_text.stdout
-        assert (
-            "Auth/RBAC:   anonymous=true, api_key=false, db_users=false, rbac=false"
-            in st_text.stdout
-        )
-        assert "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true" in st_text.stdout
-        assert "Native MCP:  available" in st_text.stdout
-
-        lg_json = cli_runner.invoke(main, ["local", "logs", "--tail", "50"])
-        assert lg_json.exit_code == 0
-        assert json.loads(lg_json.stdout)["data"]["logs"] == "line1\nline2"
-
-        lg_text = cli_runner.invoke(
-            main, ["--no-json", "local", "logs", "--tail", "50"]
-        )
-        assert lg_text.exit_code == 0
-        assert "line1\nline2" in lg_text.stdout
-
-
-def test_local_start_pull_refreshes_cached_default_and_running_stack():
-    progress: list[str] = []
-    running = [
-        _container_inspect_entry(
-            name="weaviate-cli-local-weaviate-1",
-            service="weaviate",
-            image=WEAVIATE_LATEST_IMAGE,
-            running=True,
-            http_port=8080,
-            grpc_port=50051,
-            vectorizer="none",
-        )
-    ]
-
-    def handle(cmd, stdin_text):
-        if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
-            return CommandResult(0, "c1\n", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            return CommandResult(0, json.dumps(running), "")
-        if cmd[:2] == ["docker", "pull"]:
-            return CommandResult(0, "pulled", "")
-        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
-            assert stdin_text is not None
-            assert WEAVIATE_LATEST_IMAGE in stdin_text
-            return CommandResult(0, "", "")
-        return None
-
-    docker = DockerHandshake(handle)
-    mgr = make_local_manager(_local_socket(docker), progress_callback=progress.append)
-    result = mgr.start(vectorizer="none", pull=True)
-
-    assert result["action"] == "updated"
-    assert any(c == ["docker", "pull", WEAVIATE_LATEST_IMAGE] for c, _ in docker.calls)
-    assert not any(c[:3] == ["docker", "image", "inspect"] for c, _ in docker.calls)
-    assert any("Pulling latest" in line for line in progress)
-
-
-def test_local_start_pull_passes_pull_always_for_compose_file(tmp_path):
-    compose_path = tmp_path / "docker-compose.yml"
-    compose_path.write_text(render_template_compose_yaml(), encoding="utf-8")
-    created = False
-
-    def handle(cmd, stdin_text):
-        nonlocal created
-        if cmd[:2] == ["docker", "ps"] and "--filter" in cmd:
-            return CommandResult(0, "c1\n" if created else "", "")
-        if cmd[:2] == ["docker", "inspect"]:
-            entries = [
-                _container_inspect_entry(
-                    name="weaviate-cli-local-weaviate-1",
-                    service="weaviate",
-                    image=WEAVIATE_PINNED_IMAGE,
-                    running=True,
-                    http_port=8080,
-                    grpc_port=50051,
-                    mode="compose",
-                    vectorizer=None,
-                    compose_file=str(compose_path.resolve()),
-                )
-            ]
-            return CommandResult(0, json.dumps(entries), "")
-        if cmd[:2] == ["docker", "compose"] and "config" in cmd:
-            return CommandResult(
-                0,
-                json.dumps(
-                    {
-                        "services": {"weaviate": {}},
-                        "volumes": {"weaviate_data": {}},
-                    }
-                ),
-                "",
-            )
-        if cmd[:2] == ["docker", "compose"] and "up" in cmd:
-            assert "--pull" in cmd and "always" in cmd
-            created = True
-            return CommandResult(0, "", "")
-        return None
-
-    docker = DockerHandshake(handle)
-    mgr = make_local_manager(_local_socket(docker))
-    result = mgr.start(compose_file=str(compose_path), pull=True)
-    assert result["action"] == "created"
-
-
-def test_local_cli_start_pull_and_status_omits_unset_default_vectorizer(
-    cli_runner: CliRunner,
-):
-    mock_mgr = MagicMock()
-    mock_mgr.start.return_value = {
-        "project": LOCAL_PROJECT_NAME,
-        "state": "running",
-        "action": "created",
-        "mode": "default",
-        "vectorizer": "transformers",
-        "compose_file": None,
-        "url": "http://127.0.0.1:8080",
-        "grpc_url": "127.0.0.1:50051",
-        "ready": True,
-        "mcp": {"endpoint": "http://127.0.0.1:8080/v1/mcp", "available": True},
-        "config": {
-            "anonymous_access": True,
-            "apikey_auth": False,
-            "db_users": False,
-            "rbac": False,
-            "mcp_enabled": True,
-            "mcp_write_access": True,
-            "api_based_modules": True,
-            "default_vectorizer": None,
-            "enable_modules": ["text2vec-transformers"],
-        },
-        "services": [],
-        "warnings": [],
-    }
-    with patch("weaviate_cli.commands.local.LocalManager", return_value=mock_mgr):
-        res = cli_runner.invoke(main, ["--no-json", "local", "start", "--pull"])
-    assert res.exit_code == 0, res.stderr
-    mock_mgr.start.assert_called_once_with(
-        vectorizer="transformers", compose_file=None, pull=True
+    assert "env" not in result["services"][0]
+    service = manager.status(show_env=True)["services"][0]
+    assert service["container"] == "db" and service["ports"]["8080/tcp"] == 8080
+    assert (
+        service["env"]["AUTHENTICATION_DB_USERS_ENABLED"]
+        == service["env"]["AUTHENTICATION_APIKEY_ENABLED"]
+        == "true"
     )
-    assert "modules=text2vec-transformers" in res.stdout
-    assert "default_vectorizer=" not in res.stdout
+    assert service["env"]["AUTHENTICATION_APIKEY_ALLOWED_KEYS"] == "***REDACTED***"
+
+
+def test_local_cli_status_and_logs_json_and_text(invoke_cli, invoke_json):
+    docker = FakeDocker(
+        containers=[
+            container_entry(env=["AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true"])
+        ],
+        logs={"db": "line1\nline2"},
+    )
+    with patch(
+        "weaviate_cli.commands.local.LocalManager",
+        return_value=make_local_manager(docker),
+    ):
+        _, status = invoke_json("local status --show-env")
+        assert (
+            status["data"]["url"] == "http://127.0.0.1:8080"
+            and status["data"]["config"]["db_users"] is False
+        )
+        text = invoke_cli("--no-json local status --show-env")
+        assert text.exit_code == 0
+        for token in (
+            "running",
+            "anonymous=true",
+            "api_key=false",
+            "db_users=false",
+            "rbac=false",
+            "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true",
+            "available",
+        ):
+            assert token in text.stdout
+        _, logs = invoke_json("local logs --tail 50")
+        assert logs["data"]["logs"] == "line1\nline2" and logs["data"]["tail"] == 50
+        text = invoke_cli("--no-json local logs --tail 50")
+        assert text.exit_code == 0 and "line1\nline2" in text.stdout
+
+
+def test_local_cli_start_pull_and_status_omits_unset_default_vectorizer(invoke_cli):
+    with patch("weaviate_cli.commands.local.LocalManager") as manager:
+        manager.return_value.start.return_value = {
+            "config": {"enable_modules": ["text2vec-transformers"]}
+        }
+        text = invoke_cli("--no-json local start --pull")
+        manager.return_value.start.assert_called_once_with(
+            vectorizer="transformers", compose_file=None, pull=True
+        )
+    assert text.exit_code == 0 and "modules=text2vec-transformers" in text.stdout
+    assert "default_vectorizer=" not in text.stdout
