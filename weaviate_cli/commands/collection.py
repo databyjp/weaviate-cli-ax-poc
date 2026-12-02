@@ -898,10 +898,6 @@ def delete_property_index_cli(
             f"Dropping '{index_type}' index on property '{property_name}' of collection "
             f"'{collection}' is destructive and requires --yes."
         ),
-        hint=(
-            f"Re-run with 'weaviatectl collection delete-property-index {collection} "
-            f"{property_name} --index-type {index_type} --yes' after confirming."
-        ),
     )
 
     with app.sdk_client() as client:

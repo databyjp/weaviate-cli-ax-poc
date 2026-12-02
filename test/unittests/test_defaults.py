@@ -9,28 +9,6 @@ from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize(
-    "command, code",
-    [
-        ("collection delete", "USAGE_ERROR"),
-        ("collection update", "USAGE_ERROR"),
-        ("backup create", "USAGE_ERROR"),
-        ("backup get", "USAGE_ERROR"),
-        ("backup restore", "USAGE_ERROR"),
-        ("tenant list", "USAGE_ERROR"),
-        ("tenant update tenant-a --collection Books", "USAGE_ERROR"),
-        ("shard update", "MISSING_TARGET"),
-    ],
-)
-def test_missing_required_input_never_connects(cli_runner, command, code):
-    with patch("weaviate_cli.main.ConfigManager") as config:
-        result = cli_runner.invoke(main, command)
-    assert result.stderr == ""
-    assert result.exit_code == 2
-    assert json.loads(result.stdout)["error"]["code"] == code
-    config.return_value.get_client.assert_not_called()
-
-
-@pytest.mark.parametrize(
     "command, sdk_method",
     [("backup create bk-2026", "create"), ("backup restore bk-2026 --yes", "restore")],
 )

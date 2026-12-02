@@ -238,7 +238,6 @@ def delete_role_cli(app: CommandContext, role_name: str, yes: bool) -> None:
     app.require_confirmation(
         yes=yes,
         message=f"Deleting RBAC role '{role_name}' is destructive and requires --yes.",
-        hint=f"Re-run with 'weaviatectl role delete {role_name} --yes' after confirming.",
     )
 
     with app.sdk_client() as client:

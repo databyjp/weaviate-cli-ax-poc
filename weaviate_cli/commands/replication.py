@@ -352,7 +352,6 @@ def delete_replication_cli(
         app.require_confirmation(
             yes=yes,
             message="Deleting all replication operations is destructive and requires --yes.",
-            hint="Re-run with 'weaviatectl replication delete --all --yes' after confirming.",
         )
 
     with app.sdk_client() as client:
