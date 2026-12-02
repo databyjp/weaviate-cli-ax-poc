@@ -2,8 +2,9 @@ import json
 from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any, Protocol, TypedDict, Unpack
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import httpx
 import pytest
 from click.testing import CliRunner, Result
 
@@ -143,3 +144,51 @@ def _mock_config_with_client(client: MagicMock) -> MagicMock:
     cfg.source = "env"
     cfg.get_client.return_value = client
     return cfg
+
+
+@pytest.fixture
+def reads(mock_target):
+    # Only read methods exist. Accidentally taking a write path fails the invocation.
+    schema = SimpleNamespace(
+        properties=[],
+        references=[],
+        vector_config={},
+        vectorizer=None,
+        replication_config=SimpleNamespace(factor=1),
+        multi_tenancy_config=SimpleNamespace(
+            enabled=False, auto_tenant_creation=False, auto_tenant_activation=False
+        ),
+    )
+    config_get = Mock(return_value=schema)
+    collections = SimpleNamespace(
+        exists=Mock(return_value=True),
+        get=Mock(return_value=SimpleNamespace(config=SimpleNamespace(get=config_get))),
+    )
+    client = SimpleNamespace(
+        collections=collections,
+        get_meta=Mock(return_value={"version": "1.38.1", "modules": {}}),
+        close=Mock(),
+        alias=SimpleNamespace(get=Mock()),
+        _connection=SimpleNamespace(
+            get=Mock(return_value=httpx.Response(200, json={"class": "Books"}))
+        ),
+    )
+    mock_target.config.rest_base_url = "https://review.example:8443"
+    mock_target.config.get_client.return_value = client
+    yield SimpleNamespace(client=client, schema=schema, config_get=config_get)
+    client.close.assert_called_once()
+
+
+@pytest.fixture
+def invoke_preview(invoke_json):
+    def preview(*command, exit_code=0):
+        result, envelope = invoke_json([*command, "--dry-run"], expect_exit=exit_code)
+        assert result.stderr == ""
+        if exit_code:
+            return envelope["error"]
+        data = envelope["data"]
+        assert data["dry_run"] and data["cluster_checked"]
+        assert data["target"] == "https://review.example:8443"
+        return data
+
+    return preview

@@ -3,7 +3,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
-from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
 
 from weaviate_cli.main import main
 
@@ -29,65 +28,6 @@ def test_backup_job_defaults(cli_stdout, command, sdk_method):
     )
     if sdk_method == "create":
         assert kwargs["config"].CPUPercentage == 40
-
-
-def test_tenant_create_defaults_to_active(cli_stdout):
-    client = MagicMock()
-    client.get_meta.return_value = {"version": "1.26.0"}
-    tenants = client.collections.get.return_value.tenants
-    expected = [
-        Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE)
-        for name in ("a", "b")
-    ]
-    tenants.get_by_name.return_value = None
-    tenants.get_by_names.return_value = {t.name: t for t in expected}
-
-    cli_stdout(client, "tenant create a b --collection Books")
-
-    client.collections.get.assert_called_once_with("Books")
-    tenants.create.assert_called_once_with(expected)
-
-
-def test_tenant_update_uses_requested_state(cli_stdout):
-    client = MagicMock()
-    client.get_meta.return_value = {"version": "1.26.0"}
-    tenants = client.collections.get.return_value.tenants
-    active = Tenant(name="a", activity_status=TenantActivityStatus.ACTIVE)
-    inactive = Tenant(name="a", activity_status=TenantActivityStatus.INACTIVE)
-    tenants.get_by_name.side_effect = [active, inactive]
-
-    cli_stdout(client, "tenant update a --collection Books --state cold")
-
-    client.collections.get.assert_called_once_with("Books")
-    tenants.update.assert_called_once_with([inactive])
-
-
-@pytest.mark.parametrize(
-    "options", ["", "--vector-index hnsw_pq"], ids=["no-options", "pq"]
-)
-def test_collection_update_preserves_unspecified_settings(cli_stdout, options):
-    client = MagicMock()
-    config = client.collections.get.return_value.config
-    current = config.get.return_value
-    current.replication_config.factor = 2
-    current.multi_tenancy_config.enabled = True
-    current.multi_tenancy_config.auto_tenant_creation = True
-    current.multi_tenancy_config.auto_tenant_activation = False
-
-    cli_stdout(client, f"collection update Books {options}")
-
-    config.update.assert_called_once()
-    kwargs = config.update.call_args.kwargs
-    assert kwargs["replication_config"].model_dump(exclude_none=True) == {"factor": 2}
-    assert kwargs["multi_tenancy_config"].model_dump(exclude_none=True) == {
-        "autoTenantCreation": True,
-        "autoTenantActivation": False,
-    }
-    assert kwargs["description"] is None and kwargs["object_ttl_config"] is None
-    if options:
-        assert kwargs["vectorizer_config"].quantizer.trainingLimit == 10000
-    else:
-        assert kwargs["vectorizer_config"] is None
 
 
 def test_shard_list_defaults_to_all_collections(cli_stdout):

@@ -6,6 +6,8 @@ import json
 import pytest
 
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.managers.object_ttl import ttl_patch_from_flags
+from weaviate_cli.specs.async_replication import parse_async_replication_config
 from weaviate_cli.specs.collection import (
     extract_referenced_modules,
     get_collection_template,
@@ -155,41 +157,44 @@ def test_validate_cross_reference_and_nested_properties():
     assert issues[0].path == "properties[1].nestedProperties[1].dataType"
 
 
-def test_validate_vectorizer_and_vector_config_rules():
-    conflict_spec = {
-        "class": "Articles",
-        "vectorizer": "text2vec-weaviate",
-        "vectorConfig": {
-            "default": {
-                "vectorizer": {"text2vec-weaviate": {}},
-                "vectorIndexType": "hnsw",
-            }
-        },
-    }
-    _, conflict_issues = validate_collection_spec(conflict_spec)
-    assert any(
-        i.path == "vectorConfig" and i.code == "CONFLICTING_FIELDS"
-        for i in conflict_issues
-    )
-
-    string_vec_spec = {
-        "class": "Articles",
-        "vectorConfig": {
-            "default": {
-                "vectorizer": "text2vec-weaviate",
-                "vectorIndexType": "unknown_index",
-            }
-        },
-    }
-    _, vec_issues = validate_collection_spec(string_vec_spec)
-    assert any(
-        i.path == "vectorConfig.default.vectorizer" and i.code == "INVALID_TYPE"
-        for i in vec_issues
-    )
-    assert any(
-        i.path == "vectorConfig.default.vectorIndexType" and i.code == "INVALID_VALUE"
-        for i in vec_issues
-    )
+@pytest.mark.parametrize(
+    "fields,path,code",
+    [
+        *[
+            (
+                {**legacy, "vectorConfig": {"default": {"vectorizer": {"none": {}}}}},
+                "vectorConfig",
+                "CONFLICTING_FIELDS",
+            )
+            for legacy in (
+                {"vectorizer": "none"},
+                {"vectorizer": "text2vec-weaviate"},
+                {"vectorIndexType": "hnsw"},
+            )
+        ],
+        *[
+            (
+                {
+                    "vectorConfig": {
+                        "default": {
+                            "vectorizer": "text2vec-weaviate",
+                            "vectorIndexType": "unknown_index",
+                        }
+                    }
+                },
+                f"vectorConfig.default.{field}",
+                code,
+            )
+            for field, code in [
+                ("vectorizer", "INVALID_TYPE"),
+                ("vectorIndexType", "INVALID_VALUE"),
+            ]
+        ],
+    ],
+)
+def test_vector_config_schema_diagnostics(fields, path, code):
+    _, issues = validate_collection_spec({"class": "Articles", **fields})
+    assert (path, code) in [(i.path, i.code) for i in issues]
 
 
 def test_validate_multitenancy_sharding_and_replication():
@@ -234,28 +239,6 @@ def test_validate_cluster_available_modules():
         available_modules=["text2vec-weaviate"],
     )
     assert ok_issues == []
-
-
-def test_validate_rejects_vectorizer_none_and_index_with_vector_config():
-    spec_none = {
-        "class": "Articles",
-        "vectorizer": "none",
-        "vectorConfig": {"default": {"vectorizer": {"none": {}}}},
-    }
-    _, issues_none = validate_collection_spec(spec_none)
-    assert any(
-        i.path == "vectorConfig" and i.code == "CONFLICTING_FIELDS" for i in issues_none
-    )
-
-    spec_idx = {
-        "class": "Articles",
-        "vectorIndexType": "hnsw",
-        "vectorConfig": {"default": {"vectorizer": {"none": {}}}},
-    }
-    _, issues_idx = validate_collection_spec(spec_idx)
-    assert any(
-        i.path == "vectorConfig" and i.code == "CONFLICTING_FIELDS" for i in issues_idx
-    )
 
 
 def test_validate_surfaces_all_common_draft_errors_in_one_round():
@@ -511,3 +494,98 @@ def test_validate_collection_update_spec_object_ttl_required_and_valid_cases():
         }
     )
     assert ok_enable == []
+
+
+@pytest.mark.parametrize(
+    "section,camel,snake,value",
+    [
+        ("objectTtlConfig", "defaultTtl", "default_ttl", 10),
+        ("multiTenancyConfig", "autoTenantCreation", "auto_tenant_creation", False),
+        ("replicationConfig", "asyncEnabled", "async_enabled", True),
+        (
+            "invertedIndexConfig",
+            "cleanupIntervalSeconds",
+            "cleanup_interval_seconds",
+            60,
+        ),
+        ("vectorIndexConfig", "searchProbe", "search_probe", 4),
+    ],
+)
+def test_duplicate_alias_is_not_resolved_by_dict_order(section, camel, snake, value):
+    spec = {section: {snake: value, camel: value}}
+    _, issues = validate_collection_update_spec(spec)
+    assert (f"{section}.{camel}", "CONFLICTING_KEYS") in [
+        (i.path, i.code) for i in issues
+    ]
+
+
+def test_normalize_only_cli_owned_keys():
+    patch = {
+        "vectorConfig": {"title_vec": {"rq": {"rescore_limit": 4}}},
+        "generativeConfig": {"text_model": {"default_ttl": 2, "defaultTtl": 7}},
+        "propertyDescriptions": {"title_vec": "Title"},
+    }
+    prepared, issues = validate_collection_update_spec(patch)
+    assert not issues
+    assert prepared["vectorConfig"] == {"title_vec": {"rq": {"rescoreLimit": 4}}}
+    assert prepared["generativeConfig"] == patch["generativeConfig"]
+    assert prepared["propertyDescriptions"] == patch["propertyDescriptions"]
+    assert "rescore_limit" in patch["vectorConfig"]["title_vec"]["rq"]
+
+
+def test_ttl_usage_error_names_existing_flags():
+    with pytest.raises(CLIError) as exc:
+        ttl_patch_from_flags(
+            "property", seconds=10, property_name=None, filter_expired=None
+        )
+    assert "--object-ttl-property-name" in str(exc.value)
+    assert "--object-ttl-type" in str(exc.value)
+
+
+_ALL_KEYS = {
+    "max_workers": 1,
+    "hashtree_height": 2,
+    "frequency": 3,
+    "frequency_while_propagating": 4,
+    "alive_nodes_checking_frequency": 5,
+    "logging_frequency": 6,
+    "diff_batch_size": 7,
+    "diff_per_node_timeout": 8,
+    "pre_propagation_timeout": 9,
+    "propagation_timeout": 10,
+    "propagation_limit": 11,
+    "propagation_delay": 12,
+    "propagation_concurrency": 13,
+    "propagation_batch_size": 14,
+}
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        (None, None),
+        ((), None),
+        *(([reset], {}) for reset in ("reset", "Reset", "RESET", " reset ")),
+        (
+            ("max_workers=10", "frequency=60", "propagation_concurrency=4"),
+            {"max_workers": 10, "frequency": 60, "propagation_concurrency": 4},
+        ),
+        (tuple(f"{k}={v}" for k, v in _ALL_KEYS.items()), _ALL_KEYS),
+    ],
+)
+def test_parse_async_replication_config_valid(values, expected):
+    assert parse_async_replication_config(values) == expected
+
+
+@pytest.mark.parametrize(
+    "values,token",
+    [
+        (("invalid_key=10",), "Unknown"),
+        (("max_workers=abc",), "integer"),
+        (("max_workers",), "key=value"),
+        (("reset", "max_workers=10"), "key=value"),
+    ],
+)
+def test_parse_async_replication_config_invalid(values, token):
+    with pytest.raises(ValueError, match=token):
+        parse_async_replication_config(values)

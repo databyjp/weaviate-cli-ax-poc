@@ -464,8 +464,10 @@ class ConfiguredCommand(click.Command):
             if isinstance(ctx.obj, dict) and "load_config" in ctx.obj:
                 if self.requires_sdk:
                     prepare_sdk()
-                # Preview commands validate input before resolving a target in sdk_client.
-                if self.loads_config and not offline and not ctx.params.get("dry_run"):
+                # Templates and validation need no target. Previews resolve it in sdk_client().
+                if self.loads_config and not any(
+                    (offline, ctx.params.get("dry_run"), ctx.params.get("template"))
+                ):
                     ctx.obj["config"] = ctx.obj["load_config"]()
             return super().invoke(ctx)
         except (click.exceptions.Exit, click.Abort, click.UsageError):
