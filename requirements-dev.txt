@@ -2,6 +2,7 @@
 click==8.1.7
 twine
 pytest
+PyYAML
 semver==3.0.2
 build
 wheel

@@ -5,7 +5,6 @@ import json
 import click
 import httpx
 import pytest
-from click.testing import CliRunner
 from weaviate.exceptions import (
     AuthenticationFailedError,
     InsufficientPermissionsError,
@@ -65,7 +64,9 @@ def test_frame_resolves_output_mode_before_dispatch(cli_runner, leaf_json):
         (WeaviateConnectionError("offline"), "CONNECTION_FAILED", 5),
     ],
 )
-def test_frame_classifies_uncaught_callback_errors(exception, code, exit_code):
+def test_frame_classifies_uncaught_callback_errors(
+    cli_runner, exception, code, exit_code
+):
     @click.group(cls=AXGroup)
     def root():
         pass
@@ -78,7 +79,7 @@ def test_frame_classifies_uncaught_callback_errors(exception, code, exit_code):
     def lookup(app: CommandContext):
         raise exception
 
-    result = CliRunner(mix_stderr=False).invoke(root, ["resource", "lookup", "--json"])
+    result = cli_runner.invoke(root, ["resource", "lookup", "--json"])
     assert result.exit_code == exit_code
     assert result.stderr == ""
     envelope = json.loads(result.stdout)
@@ -89,115 +90,161 @@ def test_frame_classifies_uncaught_callback_errors(exception, code, exit_code):
     }
 
 
-def test_classify_auth_and_permission_errors():
-    auth_err = classify_exception(AuthenticationFailedError("bad key"))
-    assert auth_err.exit_code == ExitCode.AUTH
-    assert auth_err.code == "AUTH_FAILED"
-    assert auth_err.hint and "WEAVIATE_API_KEY" in auth_err.hint
-
-    perm_err = classify_exception(
-        InsufficientPermissionsError(
-            httpx.Response(403, json={"error": [{"message": "denied"}]})
-        )
+def _http_error(status, message="server message", *, permission=False):
+    response = httpx.Response(status, json={"error": [{"message": message}]})
+    return (
+        InsufficientPermissionsError(response)
+        if permission
+        else UnexpectedStatusCodeError("request", response)
     )
-    assert perm_err.exit_code == ExitCode.AUTH
-    assert perm_err.code == "FORBIDDEN"
 
 
-def test_classify_connection_error_hints():
-    default_err = classify_exception(
-        WeaviateConnectionError("refused"),
-        target="localhost:8080",
-        config_source="default_localhost",
-    )
-    assert default_err.exit_code == ExitCode.CONNECTIVITY
-    assert default_err.code == "CONNECTION_FAILED"
-    assert default_err.hint and "WEAVIATE_URL" in default_err.hint
-    assert "defaulted to localhost:8080" in default_err.hint
+def _blocked_connection():
+    exc = WeaviateConnectionError("offline")
+    exc.__cause__ = PermissionError(1, "Operation not permitted")
+    return exc
 
-    cloud_err = classify_exception(
-        WeaviateConnectionError("dns failed"),
-        target="https://demo.weaviate.cloud",
-        config_source="env",
-    )
-    assert cloud_err.exit_code == ExitCode.CONNECTIVITY
-    assert cloud_err.hint and "https://demo.weaviate.cloud" in cloud_err.hint
 
-    eperm_cause = PermissionError(1, "Operation not permitted")
-    sandbox_exc = WeaviateConnectionError("Connection to Weaviate failed.")
-    sandbox_exc.__cause__ = eperm_cause
-    sandbox_err = classify_exception(
-        sandbox_exc,
-        target="localhost:8080",
-        config_source="default_localhost",
-    )
-    assert sandbox_err.exit_code == ExitCode.CONNECTIVITY
-    assert sandbox_err.code == "CONNECTION_FAILED"
-    assert sandbox_err.hint and "Operation not permitted" in sandbox_err.hint
-    assert "sandbox" in sandbox_err.hint
+_CLOUD = "https://demo.c0.eu-central-1.aws.weaviate.cloud"
 
 
 @pytest.mark.parametrize(
-    ("status_code", "expected_exit", "expected_code"),
+    "exception,target,code,exit_code,hints",
     [
-        (401, ExitCode.AUTH, "AUTH_FAILED"),
-        (403, ExitCode.AUTH, "FORBIDDEN"),
-        (404, ExitCode.NOT_FOUND, "NOT_FOUND"),
-        (409, ExitCode.NOT_FOUND, "CONFLICT"),
-        (422, ExitCode.USAGE, "SERVER_VALIDATION_ERROR"),
-        (500, ExitCode.RUNTIME, "SERVER_ERROR"),
+        (
+            AuthenticationFailedError("bad key"),
+            None,
+            "AUTH_FAILED",
+            3,
+            ("WEAVIATE_API_KEY",),
+        ),
+        (_http_error(403, permission=True), None, "FORBIDDEN", 3, ()),
+        (
+            _http_error(403, "forbidden backup create", permission=True),
+            _CLOUD,
+            "FORBIDDEN",
+            3,
+            ("free-tier",),
+        ),
+        (
+            WeaviateConnectionError("refused"),
+            "localhost:8080",
+            "CONNECTION_FAILED",
+            5,
+            ("WEAVIATE_URL", "localhost:8080"),
+        ),
+        (
+            WeaviateConnectionError("dns failed"),
+            _CLOUD,
+            "CONNECTION_FAILED",
+            5,
+            (_CLOUD,),
+        ),
+        (
+            _blocked_connection(),
+            "localhost:8080",
+            "CONNECTION_FAILED",
+            5,
+            ("Operation not permitted", "sandbox"),
+        ),
+        *(
+            (_http_error(status), None, code, rc, ())
+            for status, code, rc in [
+                (401, "AUTH_FAILED", 3),
+                (403, "FORBIDDEN", 3),
+                (404, "NOT_FOUND", 4),
+                (409, "CONFLICT", 4),
+                (422, "SERVER_VALIDATION_ERROR", 2),
+                (500, "SERVER_ERROR", 1),
+                (501, "NOT_IMPLEMENTED", 1),
+            ]
+        ),
+        (
+            _http_error(
+                422, "can't offload tenants, because offload-s3 module is not enabled"
+            ),
+            None,
+            "MODULE_NOT_ENABLED",
+            1,
+            ("status",),
+        ),
+        (
+            _http_error(429, "USAGE_LIMIT_EXCEEDED: max collections"),
+            _CLOUD,
+            "USAGE_LIMIT_EXCEEDED",
+            1,
+            ("1 collection",),
+        ),
+        (
+            _http_error(429, "too many requests"),
+            _CLOUD,
+            "RATE_LIMITED",
+            1,
+            ("rate-limited",),
+        ),
+        (
+            _http_error(429, "too many requests"),
+            "localhost:8080",
+            "RATE_LIMITED",
+            1,
+            ("rate-limited",),
+        ),
     ],
 )
-def test_classify_unexpected_status_codes(status_code, expected_exit, expected_code):
-    response = httpx.Response(
-        status_code, json={"error": [{"message": "server message"}]}
+def test_classify_exception(exception, target, code, exit_code, hints):
+    err = classify_exception(
+        exception,
+        target=target,
+        config_source="default_localhost" if target == "localhost:8080" else "env",
     )
-    exc = UnexpectedStatusCodeError("Create collection", response)
+    assert (err.code, err.exit_code) == (code, exit_code)
+    for token in hints:
+        assert token in (err.hint or "")
+    if code == "RATE_LIMITED":
+        assert "1 collection" not in (err.hint or "")
+    if code == "NOT_IMPLEMENTED":
+        assert err.details == {"status_code": 501}
 
-    classified = classify_exception(exc)
-    assert classified.exit_code == expected_exit
-    assert classified.code == expected_code
 
-
-def test_classify_429_usage_limit_and_cloud_backup_403_hints():
-    usage_resp = httpx.Response(
-        429, json={"error": [{"message": "USAGE_LIMIT_EXCEEDED: max collections"}]}
+@pytest.mark.parametrize(
+    "command,failure",
+    [
+        ("role list", None),
+        ("role delete viewer --yes", None),
+        ("collection list", None),
+        ("user list", None),
+        ("role list", "operation"),
+        ("role list", "acquire"),
+    ],
+)
+def test_sdk_client_close_warning_preserves_command_outcome(
+    mock_target, invoke_json, command, failure
+):
+    client = mock_target.client
+    client._connection.get.return_value.json.return_value = []
+    client.collections.list_all.return_value = {}
+    client.users.db.list_all.return_value = []
+    client.roles.exists.side_effect = [True, False]
+    client.close.side_effect = RuntimeError("private close details")
+    if failure == "acquire":
+        mock_target.config.get_client.side_effect = WeaviateConnectionError("offline")
+    elif failure == "operation":
+        client._connection.get.side_effect = WeaviateConnectionError("offline")
+    result, payload = invoke_json(
+        command, expect_exit=5 if failure else 0, allow_stderr=True
     )
-    usage_err = classify_exception(
-        UnexpectedStatusCodeError("Create collection", usage_resp),
-        target="https://demo.c0.eu-central-1.aws.weaviate.cloud",
-    )
-    assert usage_err.code == "USAGE_LIMIT_EXCEEDED"
-    assert usage_err.exit_code == ExitCode.RUNTIME
-    assert usage_err.hint and "1 collection" in usage_err.hint
-
-    rate_resp = httpx.Response(429, json={"error": [{"message": "too many requests"}]})
-    rate_err = classify_exception(
-        UnexpectedStatusCodeError("Request", rate_resp),
-        target="localhost:8080",
-    )
-    assert rate_err.code == "RATE_LIMITED"
-    assert rate_err.hint and "rate-limited" in rate_err.hint
-
-    cloud_rate_err = classify_exception(
-        UnexpectedStatusCodeError("Request", rate_resp),
-        target="https://paid.c0.eu-central-1.aws.weaviate.cloud",
-    )
-    assert cloud_rate_err.code == "RATE_LIMITED"
-    assert cloud_rate_err.hint and "rate-limited" in cloud_rate_err.hint
-    assert "1 collection" not in cloud_rate_err.hint
-
-    backup_403 = classify_exception(
-        InsufficientPermissionsError(
-            httpx.Response(
-                403, json={"error": [{"message": "forbidden backup create"}]}
-            )
-        ),
-        target="https://demo.c0.eu-central-1.aws.weaviate.cloud",
-    )
-    assert backup_403.code == "FORBIDDEN"
-    assert backup_403.exit_code == ExitCode.AUTH
-    assert backup_403.hint and "free-tier" in backup_403.hint
+    if failure:
+        assert (
+            payload["data"] is None and payload["error"]["code"] == "CONNECTION_FAILED"
+        )
+    if failure == "acquire":
+        client.close.assert_not_called()
+        assert not result.stderr and "warnings" not in payload["metadata"]
+    else:
+        client.close.assert_called_once_with()
+        [warning] = payload["metadata"]["warnings"]
+        assert "close" in warning and result.stderr == f"Warning: {warning}\n"
+        assert "private close details" not in result.stdout + result.stderr
 
 
 def test_emit_success_json_envelope_and_stderr_warnings(capsys):
@@ -215,8 +262,13 @@ def test_emit_success_json_envelope_and_stderr_warnings(capsys):
     assert payload["metadata"]["warnings"] == ["deprecated option"]
 
 
-def test_emit_error_json_mode_writes_envelope_to_stdout(capsys):
-    runtime = RuntimeContext(json_output=True)
+@pytest.mark.parametrize(
+    "json_output,exit_code", [(True, ExitCode.USAGE), (False, ExitCode.CONNECTIVITY)]
+)
+def test_emit_error_keeps_diagnostics_on_selected_stream(
+    capsys, json_output, exit_code
+):
+    runtime = RuntimeContext(json_output=json_output)
     err = CLIError(
         code="INVALID_COLLECTION_SPEC",
         message="Schema failed",
@@ -231,11 +283,25 @@ def test_emit_error_json_mode_writes_envelope_to_stdout(capsys):
         ],
         hint="Run --template",
     )
+    if not json_output:
+        err = CLIError(
+            "CONNECTION_FAILED",
+            "Could not reach Weaviate",
+            exit_code=exit_code,
+            hint="Set WEAVIATE_URL",
+        )
     with pytest.raises(SystemExit) as exc_info:
         emit_error(runtime, err, command="collection create")
 
-    assert exc_info.value.code == int(ExitCode.USAGE)
+    assert exc_info.value.code == int(exit_code)
     captured = capsys.readouterr()
+    if not json_output:
+        assert (
+            captured.out == ""
+            and "CONNECTION_FAILED" in captured.err
+            and "WEAVIATE_URL" in captured.err
+        )
+        return
     assert captured.err == ""
     payload = json.loads(captured.out)
     assert payload["data"] is None
@@ -244,43 +310,15 @@ def test_emit_error_json_mode_writes_envelope_to_stdout(capsys):
     assert payload["metadata"]["exit_code"] == 2
 
 
-def test_emit_error_text_mode_writes_strictly_to_stderr(capsys):
-    runtime = RuntimeContext(json_output=False)
-    err = CLIError(
-        code="CONNECTION_FAILED",
-        message="Could not reach Weaviate",
-        exit_code=ExitCode.CONNECTIVITY,
-        hint="Set WEAVIATE_URL",
-    )
-    with pytest.raises(SystemExit) as exc_info:
-        emit_error(runtime, err, command="collection list")
+def test_rbac001_user_warning_is_filtered():
+    import warnings
 
-    assert exc_info.value.code == int(ExitCode.CONNECTIVITY)
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "Error [CONNECTION_FAILED]: Could not reach Weaviate" in captured.err
-    assert "Hint: Set WEAVIATE_URL" in captured.err
+    from weaviate.warnings import _Warnings
 
+    from weaviate_cli.sdk_warnings import configure_warning_filters
 
-def test_classify_missing_module_422_and_not_implemented_501():
-    resp_422 = httpx.Response(
-        422,
-        json={
-            "error": [
-                {
-                    "message": "can't offload tenants, because offload-s3 module is not enabled"
-                }
-            ]
-        },
-    )
-    err_422 = classify_exception(UnexpectedStatusCodeError("Tenant update", resp_422))
-    assert err_422.code == "MODULE_NOT_ENABLED"
-    assert err_422.exit_code == ExitCode.RUNTIME
-    assert err_422.hint is not None
-    assert "status" in err_422.hint
-
-    resp_501 = httpx.Response(501, json={"error": [{"message": "Not Implemented"}]})
-    err_501 = classify_exception(UnexpectedStatusCodeError("Sharding state", resp_501))
-    assert err_501.code == "NOT_IMPLEMENTED"
-    assert err_501.exit_code == ExitCode.RUNTIME
-    assert err_501.details == {"status_code": 501}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        configure_warning_filters()
+        _Warnings.unknown_permission_encountered({"action": "manage_namespaces"})
+    assert caught == []

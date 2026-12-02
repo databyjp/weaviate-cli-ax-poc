@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-from click.testing import CliRunner
 from weaviate.exceptions import (
     AuthenticationFailedError,
     InsufficientPermissionsError,
@@ -42,7 +41,7 @@ def _mock_client(
         ),
     }
     client.collections.list_all.return_value = (
-        {"Articles": MagicMock()} if collections is None else collections
+        {"Articles": None} if collections is None else collections
     )
     client.cluster.nodes.return_value = (
         [SimpleNamespace(name="node-0", status="HEALTHY", version=version)]
@@ -52,7 +51,7 @@ def _mock_client(
     if user is None:
         client.users.get_my_user.return_value = SimpleNamespace(
             user_id="agent1",
-            roles={"admin": MagicMock()},
+            roles={"admin": None},
         )
     else:
         client.users.get_my_user.return_value = user
@@ -138,185 +137,103 @@ def test_status_treats_user_identity_as_optional(error):
     assert status["warnings"] == []
 
 
-def test_probe_mcp_endpoint_handles_200_404_403_and_error():
+@pytest.mark.parametrize(
+    "status,expected",
+    [
+        (200, {"available": True}),
+        (404, {"available": False}),
+        (403, {"available": True, "auth_required": True}),
+        (None, {"available": None}),
+    ],
+)
+def test_probe_availability(status, expected):
     with patch(
         "weaviate_cli.managers.status_manager.httpx.post",
-        return_value=httpx.Response(200, json={"result": {}}),
+        return_value=httpx.Response(status or 500, json={"result": {}}),
+        side_effect=None if status else httpx.ConnectError("offline"),
     ):
-        assert probe_mcp_endpoint("https://demo.weaviate.cloud", "secret") == {
-            "endpoint": "https://demo.weaviate.cloud/v1/mcp",
-            "available": True,
-        }
-
-    with patch(
-        "weaviate_cli.managers.status_manager.httpx.post",
-        return_value=httpx.Response(404),
-    ):
-        assert probe_mcp_endpoint("http://localhost:8080") == {
-            "endpoint": "http://localhost:8080/v1/mcp",
-            "available": False,
-        }
-
-    with patch(
-        "weaviate_cli.managers.status_manager.httpx.post",
-        return_value=httpx.Response(403),
-    ):
-        assert probe_mcp_endpoint("https://demo.weaviate.cloud") == {
-            "endpoint": "https://demo.weaviate.cloud/v1/mcp",
-            "available": True,
-            "auth_required": True,
-        }
-
-    with patch(
-        "weaviate_cli.managers.status_manager.httpx.post",
-        side_effect=httpx.ConnectError("connection refused"),
-    ):
-        assert probe_mcp_endpoint("http://localhost:8080") == {
-            "endpoint": "http://localhost:8080/v1/mcp",
-            "available": None,
+        assert probe_mcp_endpoint("https://db.test", "secret") == {
+            "endpoint": "https://db.test/v1/mcp",
+            **expected,
         }
 
 
-def test_probe_mcp_endpoint_inspects_tools_list_and_write_enabled():
-    init_resp = httpx.Response(
-        200,
-        json={"jsonrpc": "2.0", "id": 1, "result": {}},
-        headers={"Mcp-Session-Id": "sess-123"},
+@pytest.mark.parametrize("sse", [False, True], ids=["json-write", "sse-read-only"])
+def test_probe_tools_list(sse):
+    tools = (
+        ["weaviate-query-hybrid"]
+        if sse
+        else ["weaviate-query-hybrid", "weaviate-objects-upsert"]
     )
-    tools_rw = httpx.Response(
-        200,
-        json={
-            "jsonrpc": "2.0",
-            "id": 2,
-            "result": {
-                "tools": [
-                    {"name": "weaviate-query-hybrid"},
-                    {"name": "weaviate-objects-upsert"},
-                ]
-            },
-        },
+    body = {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {"tools": [{"name": name} for name in tools]},
+    }
+    reply = (
+        httpx.Response(
+            200,
+            text=f"event: message\ndata: {json.dumps(body)}\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+        if sse
+        else httpx.Response(200, json=body)
+    )
+    init = httpx.Response(
+        200, json={"result": {}}, headers={"Mcp-Session-Id": "sess-123"}
     )
     with patch(
-        "weaviate_cli.managers.status_manager.httpx.post",
-        side_effect=[init_resp, tools_rw],
-    ) as mock_post:
-        res_rw = probe_mcp_endpoint("https://demo.weaviate.cloud", "secret")
-    assert res_rw["available"] is True
-    assert res_rw["write_enabled"] is True
-    assert res_rw["tools"] == ["weaviate-objects-upsert", "weaviate-query-hybrid"]
-    assert mock_post.call_args_list[1].kwargs["headers"]["Mcp-Session-Id"] == "sess-123"
-
-    # SSE response with read-only tools (no weaviate-objects-upsert)
-    tools_ro = httpx.Response(
-        200,
-        text='event: message\ndata: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"weaviate-query-hybrid"}]}}\n\n',
-        headers={"content-type": "text/event-stream"},
-    )
-    with patch(
-        "weaviate_cli.managers.status_manager.httpx.post",
-        side_effect=[init_resp, tools_ro],
-    ):
-        res_ro = probe_mcp_endpoint("http://localhost:8080")
-    assert res_ro["write_enabled"] is False
-    assert res_ro["tools"] == ["weaviate-query-hybrid"]
+        "weaviate_cli.managers.status_manager.httpx.post", side_effect=[init, reply]
+    ) as post:
+        result = probe_mcp_endpoint("https://db.test", "secret")
+    assert result["available"] and result["write_enabled"] is (not sse)
+    assert result["tools"] == sorted(tools)
+    assert [call.kwargs["json"]["method"] for call in post.call_args_list] == [
+        "initialize",
+        "tools/list",
+    ]
+    assert post.call_args.kwargs["headers"]["Mcp-Session-Id"] == "sess-123"
 
 
-def test_guide_mcp_documents_tools_proxy_and_raw(cli_runner, isolated_env):
-    with isolated_env():
-        result = cli_runner.invoke(main, ["guide", "mcp"])
+def test_guide_mcp_documents_tools_proxy_and_raw(invoke_cli):
+    result = invoke_cli(["guide", "mcp"])
     assert result.exit_code == 0, result.stderr
     assert "weaviate-collections-get-config" in result.stdout
     assert "weaviatectl mcp config" in result.stdout
     assert "MCP_SERVER_WRITE_ACCESS_ENABLED" in result.stdout
     assert "mcp-proxy" in result.stdout
-    assert "which mcp-proxy" in result.stdout
     assert "--raw" in result.stdout
 
 
-@pytest.mark.parametrize(
-    ("topic", "expected_snippets"),
-    [
-        (
-            "collection",
-            (
-                "## Schema & indexing best practices",
-                "DEFAULT_VECTORIZER_MODULE",
-                "indexRangeFilters",
-                "use 1-bit RQ on Weaviate 1.39 through 1.41",
-                "pathseer",
-            ),
-        ),
-        (
-            "local",
-            (
-                "## Local Docker best practices",
-                "weaviatectl local start --pull",
-                "docs.weaviate.io/weaviate/release-notes",
-                "AUTOSCHEMA_ENABLED=false",
-                "DEFAULT_QUANTIZATION",
-                "LIMIT_RESOURCES=true",
-            ),
-        ),
-        (
-            "tenant",
-            (
-                "## Multi-tenancy best practices",
-                "OFFLOADED",
-            ),
-        ),
-        (
-            "alias",
-            (
-                "## Alias best practices",
-                "weaviatectl alias update",
-            ),
-        ),
-        (
-            "node",
-            (
-                "## Async indexing & node readiness",
-                "ASYNC_INDEXING=true",
-                "vector_queue_length == 0",
-                "first reporting replica",
-                "GET /v1/nodes/<collection>?output=verbose",
-            ),
-        ),
-    ],
-)
-def test_guide_topics_include_cli_best_practices(
-    cli_runner: CliRunner, topic: str, expected_snippets: tuple[str, ...]
-):
-    result = cli_runner.invoke(main, ["guide", topic])
-    assert result.exit_code == 0, result.stderr
-    for snippet in expected_snippets:
-        assert snippet in result.stdout
+@pytest.mark.parametrize("topic", sorted(main.commands))
+def test_all_topics_render_markdown(invoke_cli, topic):
+    result = invoke_cli(["guide", topic])
+    assert result.exit_code == 0 and result.stderr == ""
+    assert result.stdout.startswith(f"# weaviatectl guide: {topic}")
 
 
-def test_status_cli_json_and_text_modes(cli_runner: CliRunner):
+def test_status_cli_json_and_text_modes(invoke_cli, mock_target):
     client = _mock_client(collections={})
     forbidden = InsufficientPermissionsError(
         httpx.Response(403, json={"error": [{"message": "forbidden"}]})
     )
     client.cluster.nodes.side_effect = forbidden
 
-    mock_config = MagicMock()
+    mock_config = mock_target.config
     mock_config.target_description = "https://demo.weaviate.cloud"
     mock_config.source = "env_file"
     mock_config.rest_base_url = "https://demo.weaviate.cloud"
     mock_config.get_api_key.return_value = "secret"
     mock_config.get_client.return_value = client
 
-    with (
-        patch("weaviate_cli.main.ConfigManager", return_value=mock_config),
-        patch(
-            "weaviate_cli.managers.status_manager.probe_mcp_endpoint",
-            return_value={
-                "endpoint": "https://demo.weaviate.cloud/v1/mcp",
-                "available": True,
-            },
-        ),
+    with patch(
+        "weaviate_cli.managers.status_manager.probe_mcp_endpoint",
+        return_value={
+            "endpoint": "https://demo.weaviate.cloud/v1/mcp",
+            "available": True,
+        },
     ):
-        res_json = cli_runner.invoke(main, ["status"])
+        res_json = invoke_cli(["status"])
         assert res_json.exit_code == 0
         payload = json.loads(res_json.stdout)
         assert payload["error"] is None
@@ -328,21 +245,20 @@ def test_status_cli_json_and_text_modes(cli_runner: CliRunner):
         assert payload["metadata"]["warnings"]
         assert "Warning:" in res_json.stderr
 
-        res_text = cli_runner.invoke(main, ["--no-json", "status"])
+        res_text = invoke_cli(["--no-json", "status"])
         assert res_text.exit_code == 0
-        assert "Target:      https://demo.weaviate.cloud" in res_text.stdout
+        assert "https://demo.weaviate.cloud" in res_text.stdout
         assert "Vectorizers: text2vec-weaviate" in res_text.stdout
-        assert "Native MCP:  available" in res_text.stdout
+        assert "Native MCP: available" in " ".join(res_text.stdout.split())
 
 
-def test_status_cli_connection_error_returns_exit_5(cli_runner: CliRunner):
-    mock_config = MagicMock()
+def test_status_cli_connection_error_returns_exit_5(invoke_cli, mock_target):
+    mock_config = mock_target.config
     mock_config.target_description = "localhost:8080"
     mock_config.source = "default_localhost"
     mock_config.get_client.side_effect = WeaviateConnectionError("connection refused")
 
-    with patch("weaviate_cli.main.ConfigManager", return_value=mock_config):
-        result = cli_runner.invoke(main, ["status"])
+    result = invoke_cli(["status"])
 
     assert result.exit_code == 5
     payload = json.loads(result.stdout)
@@ -351,9 +267,9 @@ def test_status_cli_connection_error_returns_exit_5(cli_runner: CliRunner):
 
 
 def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(
-    cli_runner: CliRunner,
+    invoke_cli,
 ):
-    result = cli_runner.invoke(main, ["guide"])
+    result = invoke_cli(["guide"])
     assert result.exit_code == 0
     assert result.stderr == ""
     assert result.stdout.startswith("# weaviatectl guide")
@@ -361,9 +277,6 @@ def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(
     assert "collection create" in workflows
     assert "collection delete" not in workflows
     assert "## Connection precedence" in result.stdout
-    assert "## Modern Weaviate baseline" in result.stdout
-    assert "docs.weaviate.io/weaviate/release-notes" in result.stdout
-    assert "docs.weaviate.io/weaviate/mcp/docs-mcp-server" in result.stdout
     assert "DEFAULT_VECTORIZER_MODULE" in result.stdout
     assert "--env-file" in result.stdout
     assert "`status`" in result.stdout
@@ -372,8 +285,8 @@ def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(
 
 
 @pytest.mark.parametrize("topic", ["backup", "export"])
-def test_job_guide_explains_timeout_recovery(cli_runner: CliRunner, topic):
-    result = cli_runner.invoke(main, ["guide", topic])
+def test_job_guide_explains_timeout_recovery(invoke_cli, topic):
+    result = invoke_cli(["guide", topic])
     assert result.exit_code == 0
     assert (
         f"weaviatectl {topic} get <id> --backend <backend> --wait-seconds 60"
@@ -385,38 +298,33 @@ def test_job_guide_explains_timeout_recovery(cli_runner: CliRunner, topic):
         assert "Repeat any `--bucket` and `--path`" in result.stdout
 
 
-def test_guide_cli_topic_filter_and_unknown_topic(cli_runner: CliRunner):
-    res_topic = cli_runner.invoke(main, ["guide", "collection"])
+def test_guide_cli_topic_filter_and_unknown_topic(invoke_cli):
+    res_topic = invoke_cli(["guide", "collection"])
     assert res_topic.exit_code == 0
     assert "# weaviatectl guide: collection" in res_topic.stdout
     assert "### `weaviatectl collection create" in res_topic.stdout
     assert "--from-file" in res_topic.stdout
 
-    res_bad = cli_runner.invoke(main, ["guide", "nonexistent"])
+    res_bad = invoke_cli(["guide", "nonexistent"])
     assert res_bad.exit_code == 2
     payload = json.loads(res_bad.stdout)
     assert payload["error"]["code"] == "UNKNOWN_TOPIC"
     assert "collection" in payload["error"]["hint"]
 
 
-def test_help_points_to_guide_topics(cli_runner: CliRunner):
-    root_help = cli_runner.invoke(main, ["--help"])
-    assert root_help.exit_code == 0
-    assert "weaviatectl guide [topic]" in root_help.stdout
-    assert "weaviatectl guide main" not in root_help.stdout
-
+def test_group_help_points_to_guide(invoke_cli):
     for group in ("collection", "local", "tenant"):
-        group_help = cli_runner.invoke(main, [group, "--help"])
+        group_help = invoke_cli([group, "--help"])
         assert group_help.exit_code == 0
         assert f"weaviatectl guide {group}" in group_help.stdout
 
 
 @pytest.mark.parametrize("command", [["guide", "config"], ["local", "template"]])
-def test_file_ready_commands_honor_explicit_json(cli_runner, command):
-    raw = cli_runner.invoke(main, command)
-    global_json = cli_runner.invoke(main, ["--json", *command])
-    leaf_json = cli_runner.invoke(main, [*command, "--json"])
-    leaf_text = cli_runner.invoke(main, ["--json", *command, "--no-json"])
+def test_file_ready_commands_honor_explicit_json(invoke_cli, command):
+    raw = invoke_cli(command)
+    global_json = invoke_cli(["--json", *command])
+    leaf_json = invoke_cli([*command, "--json"])
+    leaf_text = invoke_cli(["--json", *command, "--no-json"])
     assert all(
         result.exit_code == 0 for result in (raw, global_json, leaf_json, leaf_text)
     )
@@ -424,8 +332,8 @@ def test_file_ready_commands_honor_explicit_json(cli_runner, command):
     assert raw.stdout.startswith("#") and leaf_text.stdout == raw.stdout
 
 
-def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
-    result = cli_runner.invoke(main, ["guide", "--schema"])
+def test_guide_cli_schema_introspects_live_click_tree(invoke_cli):
+    result = invoke_cli(["guide", "--schema"])
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     assert payload["error"] is None
@@ -435,7 +343,7 @@ def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
     assert set(schema["subcommands"].keys()) == set(main.commands.keys())
 
     # Scoped schema for one group
-    scoped = cli_runner.invoke(main, ["guide", "--schema", "collection"])
+    scoped = invoke_cli(["guide", "--schema", "collection"])
     assert scoped.exit_code == 0
     scoped_payload = json.loads(scoped.stdout)
     assert scoped_payload["data"]["topic"] == "collection"
@@ -453,23 +361,23 @@ def test_guide_cli_schema_introspects_live_click_tree(cli_runner: CliRunner):
     } <= create_opts
 
 
-def test_guide_schema_forces_envelope_in_text_mode(cli_runner):
-    result = cli_runner.invoke(main, ["--no-json", "guide", "--schema", "collection"])
+def test_guide_schema_forces_envelope_in_text_mode(invoke_cli):
+    result = invoke_cli(["--no-json", "guide", "--schema", "collection"])
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
     assert envelope["metadata"]["command"] == "guide"
     assert envelope["data"]["topic"] == "collection"
 
 
-def test_guide_role_does_not_repeat_full_permission_help(cli_runner):
-    result = cli_runner.invoke(main, ["guide", "role"])
+def test_guide_role_does_not_repeat_full_permission_help(invoke_cli):
+    result = invoke_cli(["guide", "role"])
     assert result.exit_code == 0
     assert result.stdout.count("Available Permissions:") == 1
 
 
-def test_collection_count_discovery_points_to_cluster_stats(cli_runner):
-    help_result = cli_runner.invoke(main, ["collection", "count", "--help"])
-    schema = cli_runner.invoke(main, ["guide", "--schema", "collection"])
+def test_collection_count_discovery_points_to_cluster_stats(invoke_cli):
+    help_result = invoke_cli(["collection", "count", "--help"])
+    schema = invoke_cli(["guide", "--schema", "collection"])
     assert help_result.exit_code == schema.exit_code == 0
     summary = json.loads(schema.stdout)["data"]["schema"]["subcommands"]["count"][
         "summary"

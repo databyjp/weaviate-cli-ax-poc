@@ -463,7 +463,6 @@ def delete_user_cli(app: CommandContext, user_name: str, yes: bool) -> None:
     app.require_confirmation(
         yes=yes,
         message=f"Deleting dynamic user '{user_name}' is destructive and requires --yes.",
-        hint=f"Re-run with 'weaviatectl user delete {user_name} --yes' after confirming.",
     )
 
     with app.sdk_client() as client:

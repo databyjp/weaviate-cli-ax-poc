@@ -128,7 +128,7 @@ def _extract_wcloud_binary(
                         extracted = tf.extractfile(member)
                         if extracted is not None:
                             return extracted.read()
-        except tarfile.TarError as exc:
+        except (tarfile.TarError, EOFError) as exc:
             raise CLIError(
                 code="WCLOUD_EXTRACT_FAILED",
                 message=f"Failed to extract '{asset_name}': {exc}",

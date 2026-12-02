@@ -146,14 +146,19 @@ class ExportManager:
             raise CLIError(
                 "MISSING_EXPORT_ID", "Export ID is required.", exit_code=ExitCode.USAGE
             )
-        if not self.client.export.cancel(
-            export_id=export_id, backend=_resolve_backend(backend)
-        ):
-            raise CLIError(
-                "EXPORT_CANCEL_FAILED",
-                f"Export '{export_id}' could not be canceled.",
-                exit_code=ExitCode.RUNTIME,
-            )
+        storage = _resolve_backend(backend)
+        if self.client.export.cancel(export_id=export_id, backend=storage):
+            return
+
+        message = f"Export '{export_id}' could not be canceled."
+        try:
+            result = self.client.export.get_status(export_id=export_id, backend=storage)
+        except Exception:
+            # A diagnostic read must not replace the cancellation error.
+            pass
+        else:
+            message += f" Current status: {result.status.value}."
+        raise CLIError("EXPORT_CANCEL_FAILED", message, exit_code=ExitCode.RUNTIME)
 
 
 def _export_status_data(result: ExportStatusReturn) -> dict:

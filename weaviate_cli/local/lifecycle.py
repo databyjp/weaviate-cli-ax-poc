@@ -172,6 +172,21 @@ class LocalManager:
                     hint="Verify network access to cr.weaviate.io and Docker registry settings.",
                 )
 
+    @staticmethod
+    def _check_startup_state(
+        docker: DockerClient, containers: list[ContainerSummary]
+    ) -> None:
+        primary = [c for c in containers if c.service == "weaviate"] or containers
+        if primary and all(not c.running for c in primary):
+            logs = docker.collect_recent_logs(containers)
+            raise CLIError(
+                code="LOCAL_STARTUP_FAILED",
+                message="Local Weaviate container exited before becoming ready.",
+                exit_code=ExitCode.CONNECTIVITY,
+                hint="Inspect startup errors with 'weaviatectl local logs'.",
+                details={"logs": logs} if logs else None,
+            )
+
     def _wait_for_ready(self, docker: DockerClient, http_port: int) -> None:
         ready_url = f"http://127.0.0.1:{http_port}/v1/.well-known/ready"
         deadline = self._monotonic() + self.ready_timeout
@@ -197,18 +212,7 @@ class LocalManager:
                 return
 
             containers = docker.inspect_project_containers()
-            weaviate_containers = [
-                c for c in containers if c.service == "weaviate"
-            ] or containers
-            if weaviate_containers and all(not c.running for c in weaviate_containers):
-                logs = docker.collect_recent_logs(containers)
-                raise CLIError(
-                    code="LOCAL_STARTUP_FAILED",
-                    message="Local Weaviate container exited before becoming ready.",
-                    exit_code=ExitCode.CONNECTIVITY,
-                    hint="Inspect startup errors with 'weaviatectl local logs'.",
-                    details={"logs": logs} if logs else None,
-                )
+            self._check_startup_state(docker, containers)
 
             if self._monotonic() >= deadline:
                 logs = docker.collect_recent_logs(containers)
@@ -445,6 +449,8 @@ class LocalManager:
                 docker.run_compose_up(compose_file=resolved_compose, pull=pull)
 
         containers = docker.inspect_project_containers()
+        # An exited container can lose its published ports before the first probe.
+        self._check_startup_state(docker, containers)
         http_port, _ = _extract_primary_ports(containers)
         if http_port is not None:
             self._wait_for_ready(docker, http_port)
