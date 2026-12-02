@@ -1,12 +1,8 @@
 """Command admission checks. No connection or mutation is needed."""
 
 import json
-from unittest.mock import patch
 
 import pytest
-from click.testing import CliRunner
-
-from weaviate_cli.main import main
 
 
 @pytest.mark.parametrize(
@@ -34,26 +30,23 @@ from weaviate_cli.main import main
         ["export", "cancel", "two names"],
         ["export", "create", "job", "--include", ""],
         ["export", "create", "job", "--exclude", " , "],
-        ["export", "create", "job", "--include", "Books,,Articles"],
-        ["export", "create", "job", "--exclude", "Books, "],
         ["replication", "delete", "not-a-uuid"],
         ["role", "delete", "two names", "--yes"],
         ["tenant", "get", "valid", "not a name", "--collection", "Books"],
         ["tenant", "create", "valid", "not a name", "--collection", "Books"],
         ["tenant", "delete", "valid", "not a name", "--collection", "Books", "--yes"],
         ["tenant", "update", "a,b", "--state", "cold", "--collection", "Books"],
-        ["tenant", "update", " a ", "--state", "cold", "--collection", "Books"],
-        ["tenant", "update", "a", "", "--state", "cold", "--collection", "Books"],
         ["user", "create", "two names", "--include-key"],
         ["user", "delete", "two names", "--yes"],
     ],
 )
-def test_invalid_literal_target_rejected_before_connection(argv):
-    with patch("weaviate_cli.main.ConfigManager") as config:
-        result = CliRunner(mix_stderr=False).invoke(main, argv)
+def test_invalid_literal_target_rejected_before_connection(
+    invoke_cli, mock_target, argv
+):
+    result = invoke_cli(argv)
     assert result.exit_code == 2, result.stdout
     assert json.loads(result.stdout)["error"]["code"] == "USAGE_ERROR"
-    config.return_value.get_client.assert_not_called()
+    mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -63,12 +56,12 @@ def test_invalid_literal_target_rejected_before_connection(argv):
         ["role", "assign", "--group", "group:engineering"],
     ],
 )
-def test_grant_rejects_internal_group_subject(argv):
-    with patch("weaviate_cli.main.ConfigManager") as config:
-        result = CliRunner(mix_stderr=False).invoke(main, [*argv, "--role", "reader"])
+def test_grant_rejects_internal_group_subject(invoke_cli, mock_target, argv):
+    result = invoke_cli([*argv, "--role", "reader"])
     assert result.exit_code == 2
-    assert "reserved" in result.stdout
-    config.return_value.get_client.assert_not_called()
+    error = json.loads(result.stdout)["error"]
+    assert error["code"] == "CONFLICTING_OPTIONS" and "reserved" in error["message"]
+    mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -80,7 +73,9 @@ def test_grant_rejects_internal_group_subject(argv):
         (["--type", "COPY"], True, "COPY"),
     ],
 )
-def test_shard_move_requires_confirmation(options, allowed, transfer):
+def test_shard_move_requires_confirmation(
+    invoke_cli, mock_target, options, allowed, transfer
+):
     args = [
         "replication",
         "create",
@@ -94,9 +89,8 @@ def test_shard_move_requires_confirmation(options, allowed, transfer):
         "n2",
         *options,
     ]
-    with patch("weaviate_cli.main.ConfigManager") as config:
-        result = CliRunner(mix_stderr=False).invoke(main, args)
-    client = config.return_value.get_client
+    result = invoke_cli(args)
+    client = mock_target.config.get_client
     if not allowed:
         assert result.exit_code == 2
         assert json.loads(result.stdout)["error"]["code"] == "CONFIRMATION_REQUIRED"

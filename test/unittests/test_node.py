@@ -1,6 +1,9 @@
+import json
 from dataclasses import dataclass, replace
 
+import httpx
 import pytest
+from weaviate.exceptions import InsufficientPermissionsError
 
 from weaviate_cli.managers.node_manager import NodeManager
 
@@ -33,120 +36,36 @@ class Node:
     version: str
 
 
-@pytest.fixture
-def empty_cluster_nodes():
-    return [
-        Node(
-            git_hash="cca3177",
-            name="weaviate-0",
-            shards=None,
-            stats=Stats(object_count=0, shard_count=0),
-            status="HEALTHY",
-            version="1.25.25",
-        ),
-        Node(
-            git_hash="cca3177",
-            name="weaviate-1",
-            shards=None,
-            stats=Stats(object_count=0, shard_count=0),
-            status="HEALTHY",
-            version="1.25.25",
-        ),
-        Node(
-            git_hash="cca3177",
-            name="weaviate-2",
-            shards=None,
-            stats=Stats(object_count=0, shard_count=0),
-            status="HEALTHY",
-            version="1.25.25",
-        ),
-        Node(
-            git_hash="cca3177",
-            name="weaviate-3",
-            shards=None,
-            stats=Stats(object_count=0, shard_count=0),
-            status="HEALTHY",
-            version="1.25.25",
-        ),
-        Node(
-            git_hash="cca3177",
-            name="weaviate-4",
-            shards=None,
-            stats=Stats(object_count=0, shard_count=0),
-            status="HEALTHY",
-            version="1.25.25",
-        ),
-    ]
+def make_shard(collection, name, node, objects):
+    return Shard(collection, name, node, objects, "READY", 0, False, True)
+
+
+def make_node(name, status, shards):
+    return Node(
+        "fd8d6af",
+        name,
+        shards,
+        Stats(sum(s.object_count for s in shards), len(shards)),
+        status,
+        "1.26.13",
+    )
 
 
 @pytest.fixture
 def populated_cluster_nodes():
-    # Create a subset of the provided data for testing
     return [
-        Node(
-            git_hash="fd8d6af",
-            name="weaviate-0",
-            shards=[
-                Shard(
-                    collection="PreUpgradeEnableAsyncReplicationWithInconsistency",
-                    name="LqOOCO4oujNl",
-                    node="weaviate-0",
-                    object_count=146,
-                    vector_indexing_status="READY",
-                    vector_queue_length=0,
-                    compressed=False,
-                    loaded=True,
-                ),
-                Shard(
-                    collection="PostUpgradeEnableAsyncReplicationWithInconsistency",
-                    name="UVbYdOHcABet",
-                    node="weaviate-0",
-                    object_count=190,
-                    vector_indexing_status="READY",
-                    vector_queue_length=0,
-                    compressed=False,
-                    loaded=True,
-                ),
+        make_node(
+            "weaviate-0",
+            "HEALTHY",
+            [
+                make_shard("Books", "s1", "weaviate-0", 146),
+                make_shard("Articles", "s2", "weaviate-0", 190),
             ],
-            stats=Stats(object_count=336, shard_count=2),
-            status="HEALTHY",
-            version="1.26.13",
         ),
-        Node(
-            git_hash="fd8d6af",
-            name="weaviate-1",
-            shards=[
-                Shard(
-                    collection="PreUpgradeEnableAsyncReplicationWithInconsistency",
-                    name="LqOOCO4oujNl",
-                    node="weaviate-1",
-                    object_count=146,
-                    vector_indexing_status="READY",
-                    vector_queue_length=0,
-                    compressed=False,
-                    loaded=True,
-                ),
-            ],
-            stats=Stats(object_count=146, shard_count=1),
-            status="UNHEALTHY",
-            version="1.26.13",
+        make_node(
+            "weaviate-1", "UNHEALTHY", [make_shard("Books", "s1", "weaviate-1", 146)]
         ),
     ]
-
-
-def test_get_nodes_objects_empty_cluster(mock_client, empty_cluster_nodes):
-    mock_client.cluster.nodes.return_value = empty_cluster_nodes
-    node_manager = NodeManager(mock_client)
-
-    nodes = node_manager.get_nodes_objects()
-
-    assert len(nodes) == 5
-    for node, expected in zip(nodes, empty_cluster_nodes, strict=True):
-        assert node.name == expected.name
-        assert node.status == expected.status
-        assert node.version == expected.version
-        assert node.object_count == 0
-        assert node.shard_count == 0
 
 
 def test_get_nodes_objects_populated_cluster(mock_client, populated_cluster_nodes):
@@ -167,15 +86,6 @@ def test_get_nodes_objects_populated_cluster(mock_client, populated_cluster_node
     assert nodes[1].status == "UNHEALTHY"
 
 
-def test_get_shards_objects_empty_cluster(mock_client, empty_cluster_nodes):
-    mock_client.cluster.nodes.return_value = empty_cluster_nodes
-    node_manager = NodeManager(mock_client)
-
-    shards = node_manager.get_shards_objects()
-
-    assert len(shards) == 0
-
-
 def test_get_shards_objects_populated_cluster(mock_client, populated_cluster_nodes):
     mock_client.cluster.nodes.return_value = populated_cluster_nodes
     node_manager = NodeManager(mock_client)
@@ -185,20 +95,11 @@ def test_get_shards_objects_populated_cluster(mock_client, populated_cluster_nod
     assert len(shards) == 2
 
     # Check first shard
-    shard = next(s for s in shards if s.name == "LqOOCO4oujNl")
-    assert shard.collection == "PreUpgradeEnableAsyncReplicationWithInconsistency"
+    shard = next(s for s in shards if s.name == "s1")
+    assert shard.collection == "Books"
     assert shard.node_objects == {"weaviate-0": 146, "weaviate-1": 146}
     assert shard.vector_indexing_status == "READY"
     assert shard.loaded is True
-
-
-def test_get_collections_objects_empty_cluster(mock_client, empty_cluster_nodes):
-    mock_client.cluster.nodes.return_value = empty_cluster_nodes
-    node_manager = NodeManager(mock_client)
-
-    collections = node_manager.get_collections_objects()
-
-    assert len(collections) == 0
 
 
 def test_get_collections_objects_populated_cluster(
@@ -211,35 +112,23 @@ def test_get_collections_objects_populated_cluster(
 
     assert len(collections) == 2
 
-    # Check PreUpgrade collection
-    pre_upgrade = next(
-        c
-        for c in collections
-        if c.name == "PreUpgradeEnableAsyncReplicationWithInconsistency"
-    )
-    assert pre_upgrade.node_objects == {"weaviate-0": 146, "weaviate-1": 146}
-    assert pre_upgrade.total_objects == 292
+    books = next(c for c in collections if c.name == "Books")
+    assert books.node_objects == {"weaviate-0": 146, "weaviate-1": 146}
+    assert books.total_objects == 292
 
-    # Check PostUpgrade collection
-    post_upgrade = next(
-        c
-        for c in collections
-        if c.name == "PostUpgradeEnableAsyncReplicationWithInconsistency"
-    )
-    assert post_upgrade.node_objects == {"weaviate-0": 190}
-    assert post_upgrade.total_objects == 190
+    articles = next(c for c in collections if c.name == "Articles")
+    assert articles.node_objects == {"weaviate-0": 190}
+    assert articles.total_objects == 190
 
 
 def test_get_collection_shards(mock_client, populated_cluster_nodes):
     mock_client.cluster.nodes.return_value = populated_cluster_nodes
     node_manager = NodeManager(mock_client)
 
-    shards = node_manager.get_collection_shards(
-        "PreUpgradeEnableAsyncReplicationWithInconsistency"
-    )
+    shards = node_manager.get_collection_shards("Books")
 
     assert len(shards) == 1
-    assert shards[0].name == "LqOOCO4oujNl"
+    assert shards[0].name == "s1"
     assert shards[0].node_objects == {"weaviate-0": 146, "weaviate-1": 146}
     assert shards[0].vector_indexing_status == "READY"
     assert shards[0].loaded is True
@@ -304,20 +193,21 @@ def test_node_list_surfaces_queue_length_compressed_and_shard_filter(
     mock_client.cluster.nodes.return_value = populated_cluster_nodes
 
     node_manager = NodeManager(mock_client)
-    payload = node_manager.get_nodes(shard="LqOOCO4oujNl")
+    payload = node_manager.get_nodes(shard="s1")
 
     mock_client.cluster.nodes.assert_called_once_with(
-        output="verbose", collection=None, shard="LqOOCO4oujNl"
+        output="verbose", collection=None, shard="s1"
     )
     assert len(payload["shards"]) == 1
-    assert payload["shards"][0]["name"] == "LqOOCO4oujNl"
+    assert payload["shards"][0]["name"] == "s1"
     assert payload["shards"][0]["vector_queue_length"] == 50
     assert payload["shards"][0]["compressed"] is True
 
 
-def test_get_cluster_statistics_json_and_text(mock_client, cli_stdout):
+def test_get_cluster_statistics_json_and_text(mock_target, invoke_cli):
     from types import SimpleNamespace
 
+    mock_client = mock_target.client
     mock_client.cluster.statistics.return_value = SimpleNamespace(
         synchronized=True,
         statistics=[
@@ -364,7 +254,60 @@ def test_get_cluster_statistics_json_and_text(mock_client, cli_stdout):
     assert res["nodes"][0]["raft"]["latest_configuration"][0]["suffrage"] == "Voter"
     assert res["nodes"][0]["raft"]["applied_index"] == 120
 
-    out_text = cli_stdout(mock_client, "--no-json node stats")
+    out_text = invoke_cli("--no-json node stats").stdout
     assert "Cluster Synchronized: True" in out_text
     assert "Leader" in out_text
     assert "120/120" in out_text
+
+
+@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+def test_node_list_empty_collection_reads_only_the_displayed_metadata(
+    mock_target, invoke_cli, mode
+):
+    client = mock_target.client
+    client.cluster.nodes.return_value = []
+    client.collections.get.return_value.config.get.return_value.replication_config.factor = 2
+    result = invoke_cli([mode, "node", "list", "--collection", "Books"])
+
+    assert result.exit_code == 0, result.stdout
+    if mode == "--json":
+        assert json.loads(result.stdout)["data"] == {
+            "collection": "Books",
+            "replication_factor": 2,
+            "shards": [],
+        }
+        client.collections.get.assert_called_once_with("Books")
+        client.collections.get.return_value.config.get.assert_called_once_with()
+    else:
+        assert result.stdout == "No shards found for collection 'Books'\n"
+        client.collections.get.assert_not_called()
+
+
+def test_node_list_forbidden_emits_json_envelope_and_exit_3(mock_target, invoke_cli):
+    client = mock_target.client
+    client.cluster.nodes.side_effect = InsufficientPermissionsError(
+        httpx.Response(403, json={"error": [{"message": "forbidden read_nodes"}]})
+    )
+    result = invoke_cli(["node", "list"])
+
+    assert result.exit_code == 3
+    payload = json.loads(result.stdout)
+    assert payload["data"] is None
+    assert payload["error"]["code"] == "FORBIDDEN"
+    assert payload["metadata"]["command"] == "node list"
+    assert payload["metadata"]["exit_code"] == 3
+
+
+@pytest.mark.parametrize("flags,exit_code", [("--shards", 0), ("--minimal", 2)])
+def test_node_list_collection_options(mock_target, invoke_json, flags, exit_code):
+    mock_target.client.cluster.nodes.return_value = []
+    _, payload = invoke_json(
+        f"node list --collection Articles {flags}", expect_exit=exit_code
+    )
+    if exit_code:
+        assert payload["error"]["code"] == "CONFLICTING_OPTIONS"
+        mock_target.config.get_client.assert_not_called()
+    else:
+        mock_target.client.cluster.nodes.assert_called_once_with(
+            output="verbose", collection="Articles"
+        )

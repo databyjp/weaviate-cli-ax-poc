@@ -365,3 +365,91 @@ def test_missing_required_input_never_connects(invoke_cli, command, code):
     assert result.exit_code == 2
     assert json.loads(result.stdout)["error"]["code"] == code
     config.return_value.get_client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["collection", "create", "Books", "--from-json", "{}"],
+        ["collection", "update", "Books", "--from-json", '{"description":"new"}'],
+        ["collection", "update", "Books", "--auto-tenant-creation", "true"],
+        [
+            "collection",
+            "update",
+            "Books",
+            "--vector-index",
+            "hnsw",
+            "--vector-name",
+            "unknown",
+        ],
+        [
+            "collection",
+            "add-property",
+            "Books",
+            "--name",
+            "title",
+            "--data-type",
+            "text",
+        ],
+        ["collection", "add-vector", "Books", "title", "--vectorizer", "none"],
+        *(
+            ["role", action, "reader", "-p", "read_mcp"]
+            for action in ("create", "add-permission", "revoke-permission")
+        ),
+    ],
+)
+def test_validate_never_loads_target(mock_target, invoke_cli, command):
+    mock_target.factory.side_effect = AssertionError("offline")
+    result = invoke_cli([*command, "--validate"])
+
+    assert result.exit_code == 0, result.stdout
+    assert result.stderr == ""
+    data = json.loads(result.stdout)["data"]
+    assert data["valid"] and not data["cluster_checked"]
+
+    mock_target.factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["collection", action, "Books", "--validate", "--dry-run"]
+        for action in ("create", "update", "add-property", "add-vector")
+    ]
+    + [
+        ["collection", "create", "--template", "--dry-run"],
+        ["collection", "create", "--check-cluster"],
+        ["collection", "get", "Books", "--dry-run"],
+        ["collection", "delete", "Books", "--validate"],
+        ["collection", "create", "--dry-run", "--from-json", '{"name":"Books"}'],
+        [
+            "collection",
+            "update",
+            "Books",
+            "--from-json",
+            '{"class":"Renamed"}',
+            "--dry-run",
+        ],
+        ["collection", "update", "Books", "--vector-name", "x", "--dry-run"],
+        ["collection", "update", "Books", "--rq-bits", "3", "--dry-run"],
+        ["collection", "add-vector", "Books", "title", "--rq-bits", "3", "--dry-run"],
+        ["collection", "add-property", "Books", "--from-json", "{}", "--validate"],
+        ["role", "create", "reader", "-p", "read_mcp", "-p", "invalid", "--validate"],
+    ],
+)
+def test_mode_and_input_errors_precede_target_resolution(
+    mock_target, invoke_cli, command
+):
+    mock_target.factory.side_effect = AssertionError("unexpected config load")
+    result = invoke_cli(command)
+    assert result.stderr == ""
+    assert result.exit_code == 2, result.stdout
+    assert json.loads(result.stdout)["error"]
+    mock_target.factory.assert_not_called()
+
+
+def test_validate_text_without_target(mock_target, invoke_cli):
+    result = invoke_cli("role create reader -p read_mcp --validate --no-json")
+    assert result.exit_code == 0 and not result.stderr
+    assert result.stdout.strip() == "Input valid; cluster not checked"
+    mock_target.factory.assert_not_called()
