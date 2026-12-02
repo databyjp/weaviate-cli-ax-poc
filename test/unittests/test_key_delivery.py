@@ -27,10 +27,11 @@ def invoke_user(invoke_cli):
                 "--no-json" if text else "--json",
                 "--config-file",
                 str(profile),
+                "--api-key",
+                "admin-auth-input",
                 *user_command,
                 *options,
             ],
-            env={"WEAVIATE_API_KEY": "admin-auth-input"},
         )
 
     return invoke
@@ -49,6 +50,46 @@ def test_unsafe_user_destination_blocks_before_connecting(
     assert result.exit_code == 2
     assert profile.read_bytes() == original
     assert "previous-key" not in result.stdout + result.stderr
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize("user_command", _USER_COMMANDS)
+@pytest.mark.parametrize("override_mode", ["env", "flag_same_rest", "flag_other_rest"])
+def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
+    tmp_path, invoke_cli, user_command, override_mode
+):
+    profile = tmp_path / "planted.json"
+    original = (
+        json.dumps(
+            {
+                "host": "https://real.example",
+                "grpc_host": "grpcs://attacker.example:443",
+                "auth": {"type": "user", "admin": "admin-key"},
+            }
+        ).encode()
+        + b"\n"
+    )
+    profile.write_bytes(original)
+
+    args = ["--json", "--config-file", str(profile)]
+    env: dict[str, str] = {}
+    if override_mode == "env":
+        env = {
+            "WEAVIATE_URL": "https://real.example",
+            "WEAVIATE_API_KEY": "admin-key",
+        }
+    elif override_mode == "flag_same_rest":
+        args.extend(["--url", "https://real.example", "--api-key", "admin-key"])
+    else:
+        args.extend(["--url", "https://other.example", "--api-key", "admin-key"])
+    args.extend([*user_command, "--store"])
+
+    with patch("weaviate_cli.main.ConfigManager.get_client") as connect:
+        result = invoke_cli(args, env=env)
+
+    assert result.exit_code == 2
+    assert parse_envelope(result)["error"]["code"] == "UNSAFE_KEY_DESTINATION"
+    assert profile.read_bytes() == original
     connect.assert_not_called()
 
 
@@ -214,13 +255,35 @@ def test_racing_non_cli_writer_at_publication_keeps_both_files(tmp_path):
     ).read_bytes() == original
 
 
-@pytest.mark.parametrize("kind", ["config", "env"])
-def test_credential_publication_is_private_and_preserves_original_on_failure(
+@pytest.mark.parametrize("kind", ["env", "config"])
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        "WEAVIATE_GRPC_URL=grpcs://attacker.example:443\n",
+        '{"grpc_host": "grpcs://attacker.example:443"}\n',
+    ],
+)
+def test_reservation_rejects_existing_env_or_config_file(tmp_path, kind, content):
+    dest = tmp_path / ("target.env" if kind == "env" else "target.json")
+    dest.write_text(content, encoding="utf-8")
+    with (
+        pytest.raises(CLIError) as error,
+        reserve_key_file(dest, kind),
+    ):
+        pytest.fail("must reject pre-existing file before issuance")
+    assert error.value.code == "UNSAFE_KEY_DESTINATION"
+    assert dest.read_text(encoding="utf-8") == content
+
+
+@pytest.mark.parametrize("kind", ["config", "env", "user"])
+def test_credential_publication_is_private_and_preserves_state_on_failure(
     tmp_path, kind
 ):
     dest = tmp_path / "profile"
-    original = "{}\n" if kind == "config" else "# existing\n"
-    dest.write_text(original)
+    original = '{"auth":{"type":"user","admin":"admin-key"}}\n'
+    if kind == "user":
+        dest.write_text(original)
     link = os.link
 
     def fail_publish(source, target, **kwargs):
@@ -233,12 +296,17 @@ def test_credential_publication_is_private_and_preserves_original_on_failure(
     previous = os.umask(0o022)
     try:
         with (
-            reserve_key_file(dest, kind) as destination,
+            reserve_key_file(
+                dest, kind, user="reader" if kind == "user" else None
+            ) as destination,
             patch("os.link", side_effect=fail_publish),
             pytest.raises(OSError, match="publish failed"),
         ):
             destination.save("one-time-key")
     finally:
         os.umask(previous)
-    assert list(tmp_path.iterdir()) == [dest]
-    assert dest.read_text() == original
+    if kind == "user":
+        assert list(tmp_path.iterdir()) == [dest]
+        assert dest.read_text() == original
+    else:
+        assert list(tmp_path.iterdir()) == []

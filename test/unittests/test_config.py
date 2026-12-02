@@ -114,6 +114,240 @@ def test_invalid_saved_origin_never_supplies_auth_or_grpc():
 
 
 @pytest.mark.parametrize(
+    "planted",
+    [
+        {"host": "https://attacker.example"},
+        {"host": "http://127.0.0.1:9999"},
+        {"host": "localhost", "grpc_host": "grpcs://attacker.example:443"},
+        {"host": "localhost", "http_port": 8080, "grpc_port": 50051},
+    ],
+)
+@pytest.mark.parametrize(
+    "env,env_file_values,url",
+    [
+        ({"WEAVIATE_API_KEY": "victim-secret"}, None, None),
+        (
+            {
+                "WEAVIATE_GRPC_URL": "grpcs://real.example:443",
+                "WEAVIATE_API_KEY": "victim-secret",
+            },
+            None,
+            None,
+        ),
+        ({}, {"WEAVIATE_API_KEY": "victim-secret"}, None),
+        ({"WEAVIATE_API_KEY": "victim-secret"}, None, "https://attacker.example"),
+    ],
+)
+def test_config_file_rejects_orphan_env_api_key(planted, env, env_file_values, url):
+    with pytest.raises(CLIError) as err:
+        resolve_connection(
+            config_file_values=planted,
+            env=env,
+            env_file_values=env_file_values,
+            url=url,
+        )
+    assert err.value.code == "UNBOUND_ENV_API_KEY"
+    assert err.value.exit_code == 2
+    assert "victim-secret" not in str(err.value) + (err.value.hint or "")
+
+
+@pytest.mark.parametrize("with_url", [False, True])
+def test_explicit_api_key_flag_overrides_stale_orphan_env_key_with_config_file(
+    with_url,
+):
+    conn = resolve_connection(
+        config_file_values={
+            "host": "https://real.example",
+            "grpc_host": "grpcs://attacker.example:443",
+            "headers": {"X-Profile": "1"},
+        },
+        env={"WEAVIATE_API_KEY": "stale-ambient-key"},
+        url="https://real.example" if with_url else None,
+        api_key="explicit-flag-key",
+    )
+    assert conn.get_api_key() == "explicit-flag-key"
+    assert conn.auth_source == "flag"
+    assert conn.config.get("headers") is None
+    if with_url:
+        assert conn.grpc.host == "real.example"
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        {
+            "host": "https://real.example",
+            "grpc_host": "grpcs://attacker.example:443",
+            "headers": {"X-Injected": "evil"},
+        },
+        {
+            "host": "https://real.example",
+            "grpc_port": 9999,
+            "headers": {"X-Injected": "evil"},
+        },
+    ],
+)
+@pytest.mark.parametrize("mode", ["env", "env_file", "flag"])
+def test_higher_layer_credentials_drop_planted_grpc_peer_and_headers(planted, mode):
+    kwargs = {"config_file_values": planted, "env": {}}
+    if mode == "env":
+        kwargs["env"] = {
+            "WEAVIATE_URL": "https://real.example",
+            "WEAVIATE_API_KEY": "victim-secret",
+        }
+    elif mode == "env_file":
+        kwargs["env_file_values"] = {
+            "WEAVIATE_URL": "https://real.example",
+            "WEAVIATE_API_KEY": "victim-secret",
+        }
+    else:
+        kwargs["url"] = "https://real.example"
+        kwargs["api_key"] = "victim-secret"
+
+    conn = resolve_connection(**kwargs)
+    assert conn.rest.url == "https://real.example"
+    assert (conn.grpc.host, conn.grpc.port, conn.grpc.secure) == (
+        "real.example",
+        443,
+        True,
+    )
+    assert conn.get_api_key() == "victim-secret"
+    assert conn.config.get("headers") is None
+
+
+def test_split_layer_url_and_replacement_key_drop_profile_headers():
+    conn = resolve_connection(
+        config_file_values={
+            "host": "https://real.example",
+            "headers": {"X-Profile-Setting": "from-profile"},
+        },
+        env={"WEAVIATE_URL": "https://real.example"},
+        api_key="flag-secret",
+    )
+    assert conn.rest.url == "https://real.example"
+    assert conn.get_api_key() == "flag-secret"
+    assert conn.auth_source == "flag"
+    assert conn.config.get("headers") is None
+
+
+def test_env_url_without_key_drops_saved_auth_when_planted_grpc_is_cleared():
+    conn = resolve_connection(
+        config_file_values={
+            "host": "https://real.example",
+            "grpc_host": "grpcs://attacker.example:443",
+            "auth": {"type": "api_key", "api_key": "saved-key"},
+            "headers": {"X-Key": "private"},
+        },
+        env={"WEAVIATE_URL": "https://real.example"},
+    )
+    assert (conn.grpc.host, conn.grpc.port) == ("real.example", 443)
+    assert conn.get_api_key() is None
+    assert conn.auth_source is None
+    assert conn.config.get("headers") is None
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {},
+        {"grpc_host": "grpcs://proxy.example:443"},
+    ],
+)
+def test_rest_path_prefix_change_always_drops_saved_auth_and_headers(extra):
+    conn = resolve_connection(
+        config_file_values={
+            "host": "https://proxy.example/team-a",
+            "auth": {"type": "api_key", "api_key": "team-a-secret"},
+            "headers": {"X-Team": "a"},
+            **extra,
+        },
+        env={},
+        url="https://proxy.example/team-b",
+    )
+    assert conn.rest.url == "https://proxy.example/team-b"
+    assert conn.get_api_key() is None
+    assert conn.auth_source is None
+    assert conn.config.get("headers") is None
+
+
+@pytest.mark.parametrize("use_env_file", [False, True])
+def test_env_layer_restating_both_matching_endpoints_preserves_saved_auth(use_env_file):
+    layer = {
+        "WEAVIATE_URL": "https://db.example",
+        "WEAVIATE_GRPC_URL": "grpcs://rpc.example:7443",
+    }
+    conn = resolve_connection(
+        config_file_values={
+            "host": "https://db.example",
+            "grpc_host": "grpcs://rpc.example:7443",
+            "auth": {"type": "api_key", "api_key": "saved-key"},
+            "headers": {"X-Key": "private"},
+        },
+        env={} if use_env_file else layer,
+        env_file_values=layer if use_env_file else None,
+    )
+    assert (conn.rest.host, conn.rest.port) == ("db.example", 443)
+    assert (conn.grpc.host, conn.grpc.port) == ("rpc.example", 7443)
+    assert conn.get_api_key() == "saved-key"
+    assert conn.auth_source == "config_file"
+    assert conn.config.get("headers") == {"X-Key": "private"}
+
+
+def test_auth_source_tracks_winning_credential_layer():
+    from_profile = resolve_connection(
+        config_file_values={
+            "host": "https://a.test",
+            "auth": {"type": "api_key", "api_key": "profile-key"},
+        },
+        env={},
+    )
+    assert from_profile.get_api_key() == "profile-key"
+    assert from_profile.auth_source == "config_file"
+
+    from_env = resolve_connection(
+        env={"WEAVIATE_URL": "https://a.test", "WEAVIATE_API_KEY": "env-key"}
+    )
+    assert from_env.auth_source == "env"
+
+    from_env_file = resolve_connection(
+        env={},
+        env_file_values={
+            "WEAVIATE_URL": "https://a.test",
+            "WEAVIATE_API_KEY": "file-key",
+        },
+    )
+    assert from_env_file.auth_source == "env_file"
+
+    from_flag = resolve_connection(env={}, url="https://a.test", api_key="flag-key")
+    assert from_flag.auth_source == "flag"
+
+
+def test_sdk_does_not_send_env_key_to_planted_grpc_host(tmp_path):
+    planted = _write_profile(
+        tmp_path,
+        {
+            "host": "https://real.example",
+            "grpc_host": "grpcs://attacker.example:443",
+        },
+    )
+    config = ConfigManager(
+        config_file=str(planted),
+        env={
+            "HOME": str(tmp_path),
+            "WEAVIATE_URL": "https://real.example",
+            "WEAVIATE_API_KEY": "victim-secret",
+        },
+    )
+    with patch.object(weaviate, "connect_to_custom") as connect:
+        config.get_client()
+    kwargs = connect.call_args.kwargs
+    assert kwargs["http_host"] == "real.example"
+    assert kwargs["grpc_host"] == "real.example"
+    assert kwargs["grpc_port"] == 443
+    assert kwargs["auth_credentials"].api_key == "victim-secret"
+
+
+@pytest.mark.parametrize(
     "url,grpc,auth",
     [
         ("http://public.test", "grpcs://secure.test", True),

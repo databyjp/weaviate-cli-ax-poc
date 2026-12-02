@@ -63,7 +63,7 @@ weaviatectl config show    # Show the resolved target with credentials redacted;
 weaviatectl status         # Inspect the live cluster
 ```
 
-Check **both** endpoints in `config show`. Changing the REST origin or gRPC peer drops inherited authentication and headers; supply the key for the new pair in the same configuration source or at higher precedence. When using credentials, both transports require TLS unless the respective endpoint is loopback. Use `grpcs://` for a TLS gRPC endpoint on a custom port.
+Check **both** endpoints in `config show`. Changing the REST origin, REST path, or gRPC peer drops inherited authentication and headers; supplying a replacement API key also drops lower-layer headers. With `--config-file`, a shell or `--env-file` `WEAVIATE_API_KEY` requires `WEAVIATE_URL` in the same source unless `--api-key` explicitly replaces it; overriding the REST URL with `WEAVIATE_URL` (or `--url` + `--api-key`) resets any lower-layer gRPC peer unless you also set `WEAVIATE_GRPC_URL` or `--grpc-url`. When using credentials, both transports require TLS unless the respective endpoint is loopback. Use `grpcs://` for a TLS gRPC endpoint on a custom port.
 
 **Need a local target?** With Docker and Compose v2 running, first run `weaviatectl local status`. If the CLI project `weaviate-cli-local` already exists, don't stop or reuse it without its owner's approval: changing directories does not create a separate stack. Otherwise, `weaviatectl local start --vectorizer none` starts an admin-only stack for this exercise. Check that `config show` points to the REST and gRPC endpoints reported by `local start` before continuing.
 

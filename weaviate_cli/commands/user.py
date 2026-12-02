@@ -47,7 +47,12 @@ def _reserve_user_destination(
     if not store:
         return None
     return app.click_ctx.with_resource(
-        reserve_key_file(app.config.config_path, "user", user=user_name)
+        reserve_key_file(
+            app.config.config_path,
+            "user",
+            user=user_name,
+            expected_target=app.config.target_key,
+        )
     )
 
 

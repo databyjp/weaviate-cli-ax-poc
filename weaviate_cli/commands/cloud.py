@@ -273,9 +273,9 @@ def cloud_regions(app: CommandContext, install_wcloud: bool) -> None:
         "  stdout on exit 1; do not retry provisioning.\n"
         "\b\n"
         "Examples:\n"
-        "  weaviatectl cloud create --name demo --region eu-central-1 --wait --write-env .env\n"
+        "  weaviatectl cloud create --name demo --region eu-central-1 --wait --write-env .env.cloud\n"
         "  weaviatectl cloud create --name demo\n"
-        "  weaviatectl cloud get <cluster-id> --write-env .env"
+        "  weaviatectl cloud get <cluster-id> --write-env .env.cloud"
     ),
 )
 @click.option(
@@ -318,14 +318,14 @@ def cloud_regions(app: CommandContext, install_wcloud: bool) -> None:
     "write_env",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Write WEAVIATE_URL and the one-time WEAVIATE_API_KEY to a .env file (mode 0600; requires --wait).",
+    help="Create a new .env file with WEAVIATE_URL and the one-time WEAVIATE_API_KEY (mode 0600; requires --wait).",
 )
 @click.option(
     "--write-config",
     "write_config",
     type=click.Path(dir_okay=False),
     default=None,
-    help="Write cluster URL and one-time API key to a JSON config file (mode 0600; requires --wait).",
+    help="Create a new JSON config file with the cluster URL and one-time API key (mode 0600; requires --wait).",
 )
 @_install_wcloud_option
 def cloud_create(
@@ -340,7 +340,7 @@ def cloud_create(
     write_config: str | None,
     install_wcloud: bool,
 ) -> None:
-    """Create a Weaviate Cloud cluster (use --wait --write-env .env to capture the one-time key)."""
+    """Create a Weaviate Cloud cluster (use --wait --write-env .env.cloud to capture the one-time key)."""
     manager = _make_manager(app.json_output)
     result = manager.create_cluster(
         name=name,
@@ -380,7 +380,7 @@ def cloud_list(app: CommandContext, install_wcloud: bool) -> None:
         "\b\n"
         "Examples:\n"
         "  weaviatectl cloud status <cluster-id>   # poll without consuming a key\n"
-        "  weaviatectl cloud get <cluster-id> --write-env .env"
+        "  weaviatectl cloud get <cluster-id> --write-env .env.cloud"
     ),
 )
 @click.argument("cluster_id")
@@ -394,14 +394,14 @@ def cloud_list(app: CommandContext, install_wcloud: bool) -> None:
     "write_env",
     type=click.Path(dir_okay=False),
     default=None,
-    help="If a one-time API key is returned, write WEAVIATE_URL and WEAVIATE_API_KEY to a .env file (mode 0600).",
+    help="Reserve a new .env file path. If a one-time API key is returned, save WEAVIATE_URL and WEAVIATE_API_KEY there (mode 0600).",
 )
 @click.option(
     "--write-config",
     "write_config",
     type=click.Path(dir_okay=False),
     default=None,
-    help="If a one-time API key is returned, write credentials to a JSON config file (mode 0600).",
+    help="Reserve a new JSON config file path. If a one-time API key is returned, save credentials there (mode 0600).",
 )
 @_install_wcloud_option
 def cloud_get(
