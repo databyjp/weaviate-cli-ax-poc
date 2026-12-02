@@ -120,32 +120,6 @@ def isolated_env(tmp_path):
     return isolate
 
 
-# Deprecated: migrate callers to mock_target + invoke_cli/invoke_json; removed in Phase 4.
-@pytest.fixture
-def cli_stdout(cli_runner):
-    """Invoke the real command with a mocked SDK client and return successful stdout."""
-    from weaviate_cli.main import main
-
-    def invoke(client, args: str) -> str:
-        with patch("weaviate_cli.main.ConfigManager") as config:
-            config.return_value.get_client.return_value = client
-            result = cli_runner.invoke(main, args)
-        assert result.exit_code == 0, (result.stdout, result.stderr, result.exception)
-        assert result.stderr == ""
-        return result.stdout
-
-    return invoke
-
-
-# Deprecated: migrate callers to mock_target + invoke_cli/invoke_json; removed in Phase 4.
-def _mock_config_with_client(client: MagicMock) -> MagicMock:
-    cfg = MagicMock()
-    cfg.target_description = "https://demo.weaviate.cloud"
-    cfg.source = "env"
-    cfg.get_client.return_value = client
-    return cfg
-
-
 @pytest.fixture
 def reads(mock_target):
     # Only read methods exist. Accidentally taking a write path fails the invocation.

@@ -56,8 +56,12 @@ When adding or changing commands or options, update the implementation, Click `-
 
 ## Testing
 
-- **Unit tests**: `test/unittests/` — `CliRunner(mix_stderr=False)` for CLI contract tests (`test_cli_contracts.py`, `test_cli_discovery.py`, `test_local.py`, `test_cloud.py`, `test_config_mcp.py`, etc.) and `MagicMock` for manager tests.
-- **Integration tests**: `test/integration/` — requires a running Weaviate cluster.
+- Run `make test` or `pytest test/unittests` for unit tests. Unscoped pytest can run live mutations and exports against the configured cluster. Use `pytest test/integration --collect-only` to check collection without executing them.
+- Keep unit tests flat by CLI resource, with separate files for shared contracts and lifecycle behavior. Keep a regression with the behavior it protects rather than in a one-off file.
+- Test parsing, schemas, and config precedence with direct parametrized cases. Test version gates, recovery, and error mapping on managers. Use CLI tests for flag dispatch, envelopes, and streams; combine flags only when their interaction matters.
+- Use `mock_target`, `invoke_cli`, and `invoke_json` from `test/unittests/conftest.py`. Use `FakeDocker`, `FakeWcloud`, or explicit data records from `test/unittests/fakes.py` rather than `MagicMock` for records. Use `tmp_path` instead of globally patching `Path.exists`.
+- Assert error and exit codes, structured payloads, and meaningful tokens such as flags, URLs, or IDs. Avoid assertions on incidental wording and table spacing.
+- Batch fresh-process checks in `test_cold_start_and_completion.py`. Inject clocks or mock sleeps so unit tests never wait for polling intervals.
 - **CI**: `make lint` + `make typecheck` + build check -> unit tests (Python 3.11–3.13) -> integration tests.
 
 ## Surface boundaries
