@@ -45,20 +45,18 @@ def test_collection_flag_choices_match_sdk(command, flag, sdk_values):
     ],
 )
 def test_lifecycle_command_skips_target_setup(
-    invoke_cli, tmp_path, command, manager, method
+    mock_target, invoke_json, tmp_path, command, manager, method
 ):
     with (
-        patch("weaviate_cli.main.ConfigManager") as config,
         patch("weaviate_cli.runtime.prepare_sdk") as sdk,
         patch(manager) as manager_cls,
     ):
         getattr(manager_cls.return_value, method).return_value = {"tested": True}
-        result = invoke_cli(
+        _, payload = invoke_json(
             ["--env-file", str(tmp_path / "missing.env"), *command, "--json"]
         )
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["data"] == {"tested": True}
-    config.assert_not_called()
+    assert payload["data"] == {"tested": True}
+    mock_target.factory.assert_not_called()
     sdk.assert_not_called()
 
 
@@ -279,17 +277,13 @@ def test_every_command_supports_short_help_and_json_flag():
         ["shard", "update", "--all", "--status", "READONLY"],
     ],
 )
-def test_destructive_operations_require_yes(invoke_cli, argv: list[str]):
-    with patch("weaviate_cli.main.ConfigManager") as mock_cfg:
-        result = invoke_cli(
-            ["--url", "https://stage.test", "--api-key", "sentinel", *argv]
-        )
-
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
+def test_destructive_operations_require_yes(mock_target, invoke_json, argv: list[str]):
+    result, payload = invoke_json(
+        ["--url", "https://stage.test", "--api-key", "sentinel", *argv], expect_exit=2
+    )
     assert payload["data"] is None
     assert payload["error"]["code"] == "CONFIRMATION_REQUIRED"
-    mock_cfg.return_value.get_client.assert_not_called()
+    mock_target.config.get_client.assert_not_called()
     hint = payload["error"]["hint"]
     assert "same invocation with --yes" in hint
     assert "sentinel" not in result.stdout + result.stderr
@@ -358,13 +352,11 @@ def test_local_destroy_accepts_short_y_confirmation(invoke_cli):
         ("shard update", "MISSING_TARGET"),
     ],
 )
-def test_missing_required_input_never_connects(invoke_cli, command, code):
-    with patch("weaviate_cli.main.ConfigManager") as config:
-        result = invoke_cli(command)
+def test_missing_required_input_never_connects(mock_target, invoke_json, command, code):
+    result, payload = invoke_json(command, expect_exit=2)
     assert result.stderr == ""
-    assert result.exit_code == 2
-    assert json.loads(result.stdout)["error"]["code"] == code
-    config.return_value.get_client.assert_not_called()
+    assert payload["error"]["code"] == code
+    mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize(

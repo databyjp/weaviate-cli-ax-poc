@@ -1,9 +1,10 @@
-from types import SimpleNamespace
-from unittest.mock import MagicMock, call
+from collections.abc import Collection, Sequence
+from unittest.mock import MagicMock, Mock, call
 
 import httpx
 import pytest
-from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
+from weaviate.collections.classes.tenants import Tenant
+from weaviate.collections.classes.tenants import TenantActivityStatus as State
 from weaviate.exceptions import InsufficientPermissionsError
 
 from test.unittests.fakes import fake_collection_config
@@ -11,33 +12,80 @@ from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.tenant_manager import TenantManager
 
 
-def _make_tenant(activity_status: TenantActivityStatus) -> SimpleNamespace:
-    return SimpleNamespace(activity_status=activity_status)
+class TenantStore:
+    def __init__(
+        self,
+        initial: dict[str, State] | None = None,
+        *,
+        lost: Collection[str] = (),
+        undeletable: Collection[str] = (),
+        observed: dict[str, State] | None = None,
+        denied: Collection[str] = (),
+    ):
+        self.rows: dict[str, Tenant] = {
+            name: Tenant(name=name, activity_status=state)
+            for name, state in (initial or {}).items()
+        }
+        self.lost = lost
+        self.undeletable = undeletable
+        self.observed = observed or {}
+        self.denied = denied
+
+    def get_by_name(self, name: str) -> Tenant | None:
+        if name in self.denied:
+            raise InsufficientPermissionsError(
+                httpx.Response(403, json={"error": [{"message": "denied"}]})
+            )
+        return self.rows.get(name)
+
+    def get(self) -> dict[str, Tenant]:
+        return self.rows.copy()
+
+    def get_by_names(self, names: Sequence[str]) -> dict[str, Tenant]:
+        return {name: self.rows[name] for name in names if name in self.rows}
+
+    def _save(self, tenant: Tenant) -> None:
+        name = tenant.name
+        if name in self.lost:
+            self.rows.pop(name, None)
+        elif name in self.observed:
+            self.rows[name] = Tenant(name=name, activity_status=self.observed[name])
+        else:
+            self.rows[name] = tenant
+
+    def create(self, tenants: Sequence[Tenant]) -> None:
+        for tenant in tenants:
+            assert tenant.name not in self.rows
+            self._save(tenant)
+
+    def update(self, tenants: Sequence[Tenant]) -> None:
+        for tenant in tenants:
+            assert tenant.name in self.rows
+            self._save(tenant)
+
+    def remove(self, names: Sequence[str]) -> None:
+        for name in names:
+            if name not in self.undeletable:
+                del self.rows[name]
 
 
 def _make_manager_and_collection(
     mock_client: MagicMock,
+    store: TenantStore | None = None,
     *,
     collection_exists: bool = True,
     mt_enabled: bool = True,
     version: str = "1.26.0",
-    collection_name: str = "TestCollection",
 ) -> tuple[TenantManager, MagicMock]:
-    """
-    Wire up mock_client and return (TenantManager, mock_collection).
-
-    The caller can further configure mock_collection.tenants.* to suit each
-    test scenario.
-    """
     mock_client.collections.exists.return_value = collection_exists
     mock_client.get_meta.return_value = {"version": version}
 
-    mock_collection = MagicMock()
-    mock_collection.name = collection_name
+    mock_collection = mock_client.collections.get.return_value
+    mock_collection.name = "TestCollection"
+    mock_collection.tenants = Mock(spec_set=TenantStore, wraps=store or TenantStore())
     mock_collection.config.get.return_value = fake_collection_config(
         mt_enabled=mt_enabled
     )
-    mock_client.collections.get.return_value = mock_collection
 
     return TenantManager(mock_client), mock_collection
 
@@ -78,26 +126,14 @@ def test_mutation_requires_mt_collection(
 @pytest.mark.parametrize("version", ["1.24.9", "1.25.0"])
 @pytest.mark.parametrize("observation", ["verified", "missing", "wrong-state"])
 def test_create_verifies_only_new_names(mock_client, version, observation):
-    manager, col = _make_manager_and_collection(mock_client, version=version)
     names = ["t1", "t2"]
-    expected = [
-        Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE) for name in names
-    ]
-    col.tenants.get_by_name.return_value = None
-    observed = dict(zip(names, expected, strict=True))
-    if observation == "missing":
-        del observed["t2"]
-    elif observation == "wrong-state":
-        observed["t2"] = Tenant(
-            name="t2", activity_status=TenantActivityStatus.INACTIVE
-        )
-    if version == "1.24.9":
-        col.tenants.get.return_value = {
-            **observed,
-            "unrelated": _make_tenant(TenantActivityStatus.INACTIVE),
-        }
-    else:
-        col.tenants.get_by_names.return_value = observed
+    expected = [Tenant(name=name, activity_status=State.ACTIVE) for name in names]
+    store = TenantStore(
+        {"unrelated": State.INACTIVE},
+        lost={"t2"} if observation == "missing" else (),
+        observed={"t2": State.INACTIVE} if observation == "wrong-state" else None,
+    )
+    manager, col = _make_manager_and_collection(mock_client, store, version=version)
 
     if observation == "verified":
         result = manager.create_tenants("Books", ["t1", "t2", "t1"], state="active")
@@ -119,32 +155,13 @@ def test_create_verifies_only_new_names(mock_client, version, observation):
 @pytest.mark.parametrize("version", ["1.24.9", "1.25.0"])
 @pytest.mark.parametrize("observation", ["verified", "missing", "wrong-state"])
 def test_update_verifies_only_requested_names(mock_client, version, observation):
-    manager, col = _make_manager_and_collection(mock_client, version=version)
-    names = ["t1", "t2"]
-    before = [
-        Tenant(name=n, activity_status=TenantActivityStatus.INACTIVE) for n in names
-    ]
-    expected = [
-        Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE) for n in names
-    ]
-    after = [
-        expected[0],
-        {"verified": expected[1], "missing": None, "wrong-state": before[1]}[
-            observation
-        ],
-    ]
-    if version == "1.24.9":
-        col.tenants.get_by_name.side_effect = {t.name: t for t in before}.get
-        col.tenants.get.return_value = {
-            "unrelated": before[0],
-            **{t.name: t for t in after if t},
-        }
-    else:
-        col.tenants.get_by_name.side_effect = lambda name: (
-            {t.name: t for t in after if t}
-            if col.tenants.update.called
-            else {t.name: t for t in before}
-        ).get(name)
+    expected = [Tenant(name=n, activity_status=State.ACTIVE) for n in ("t1", "t2")]
+    store = TenantStore(
+        dict.fromkeys(("t1", "t2", "unrelated"), State.INACTIVE),
+        lost={"t2"} if observation == "missing" else (),
+        observed={"t2": State.INACTIVE} if observation == "wrong-state" else None,
+    )
+    manager, col = _make_manager_and_collection(mock_client, store, version=version)
 
     if observation == "verified":
         result = manager.update_tenants("Books", ["t1", "t2", "t1"], state="active")
@@ -160,24 +177,11 @@ def test_update_verifies_only_requested_names(mock_client, version, observation)
 @pytest.mark.parametrize("version", ["1.24.9", "1.25.0"])
 @pytest.mark.parametrize("verified", [True, False])
 def test_delete_verifies_only_requested_names(mock_client, version, verified):
-    manager, col = _make_manager_and_collection(mock_client, version=version)
-    before = [
-        Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE)
-        for n in ["t1", "t2"]
-    ]
-    if version == "1.24.9":
-        col.tenants.get_by_name.side_effect = {t.name: t for t in before}.get
-        col.tenants.get.return_value = {"unrelated": before[0]}
-        if not verified:
-            col.tenants.get.return_value["t2"] = before[1]
-    else:
-        col.tenants.get_by_name.side_effect = lambda name: (
-            {t.name: t for t in before}
-            if not col.tenants.remove.called
-            else {}
-            if verified
-            else {"t2": before[1]}
-        ).get(name)
+    store = TenantStore(
+        dict.fromkeys(("t1", "t2", "unrelated"), State.ACTIVE),
+        undeletable=() if verified else {"t2"},
+    )
+    manager, col = _make_manager_and_collection(mock_client, store, version=version)
 
     if verified:
         result = manager.delete_tenants("Books", ["t1", "t2", "t1"])
@@ -204,11 +208,7 @@ def _assert_named_checks(col, version):
 def test_create_batches_only_missing_names(mock_client):
     manager, col = _make_manager_and_collection(mock_client)
     names = ["a", "b", "c"]
-    expected = [
-        Tenant(name=n, activity_status=TenantActivityStatus.ACTIVE) for n in names
-    ]
-    col.tenants.get_by_name.return_value = None
-    col.tenants.get_by_names.return_value = dict(zip(names, expected, strict=True))
+    expected = [Tenant(name=n, activity_status=State.ACTIVE) for n in names]
     manager.create_tenants("Books", names, tenant_batch_size=2, state="active")
     assert [c.args[0] for c in col.tenants.create.call_args_list] == [
         expected[:2],
@@ -218,16 +218,8 @@ def test_create_batches_only_missing_names(mock_client):
 
 def test_happy_path_all_tenants_result(mock_client: MagicMock) -> None:
     """get_tenants returns tenant rows and summary counts."""
-    manager, mock_collection = _make_manager_and_collection(mock_client)
-
-    active_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-    inactive_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
-
-    tenants = {
-        "Tenant-0": active_tenant,
-        "Tenant-1": inactive_tenant,
-    }
-    mock_collection.tenants.get.return_value = tenants
+    states = {"Tenant-0": State.ACTIVE, "Tenant-1": State.INACTIVE}
+    manager, _ = _make_manager_and_collection(mock_client, TenantStore(states))
 
     result = manager.get_tenants(
         collection="TestCollection",
@@ -235,8 +227,7 @@ def test_happy_path_all_tenants_result(mock_client: MagicMock) -> None:
     )
 
     assert result["tenants"] == [
-        {"name": name, "activity_status": tenant.activity_status.value}
-        for name, tenant in tenants.items()
+        {"name": name, "activity_status": state.value} for name, state in states.items()
     ]
 
     assert result["summary"]["total"] == 2
@@ -249,10 +240,7 @@ def test_happy_path_all_tenants_verbose_text_output(
     mock_client: MagicMock, mock_target, invoke_cli
 ) -> None:
     """get_tenants with verbose=True prints per-tenant rows."""
-    _, mock_collection = _make_manager_and_collection(mock_client)
-
-    t = _make_tenant(TenantActivityStatus.ACTIVE)
-    mock_collection.tenants.get.return_value = {"Tenant-0": t}
+    _make_manager_and_collection(mock_client, TenantStore({"Tenant-0": State.ACTIVE}))
 
     result = invoke_cli("--no-json tenant list --collection TestCollection --verbose")
 
@@ -266,16 +254,14 @@ def test_happy_path_all_tenants_summary_text_output(
     mock_client: MagicMock, mock_target, invoke_cli
 ) -> None:
     """get_tenants with verbose=False prints the summary row."""
-    _, mock_collection = _make_manager_and_collection(mock_client)
-
-    active_tenant = _make_tenant(TenantActivityStatus.ACTIVE)
-    inactive_tenant = _make_tenant(TenantActivityStatus.INACTIVE)
-    offloaded_tenant = _make_tenant(TenantActivityStatus.OFFLOADED)
-    mock_collection.tenants.get.return_value = {
-        "Tenant-0": active_tenant,
-        "Tenant-1": inactive_tenant,
-        "Tenant-2": offloaded_tenant,
-    }
+    store = TenantStore(
+        {
+            "Tenant-0": State.ACTIVE,
+            "Tenant-1": State.INACTIVE,
+            "Tenant-2": State.OFFLOADED,
+        }
+    )
+    _make_manager_and_collection(mock_client, store)
 
     result = invoke_cli("--no-json tenant list --collection TestCollection")
 
@@ -292,10 +278,9 @@ def test_happy_path_all_tenants_summary_text_output(
 
 def test_with_tenant_id_found(mock_client: MagicMock) -> None:
     """get_tenants returns the single tenant when tenant_id is given and found."""
-    manager, mock_collection = _make_manager_and_collection(mock_client)
-
-    t = _make_tenant(TenantActivityStatus.ACTIVE)
-    mock_collection.tenants.get_by_name.return_value = t
+    manager, mock_collection = _make_manager_and_collection(
+        mock_client, TenantStore({"Tenant-5": State.ACTIVE})
+    )
 
     result = manager.get_tenants(
         collection="TestCollection",
@@ -308,10 +293,9 @@ def test_with_tenant_id_found(mock_client: MagicMock) -> None:
 
 @pytest.mark.parametrize("operation", ["update", "delete"])
 def test_missing_name_refuses_entire_mutation(mock_client, operation):
-    manager, collection = _make_manager_and_collection(mock_client)
-    collection.tenants.get_by_name.side_effect = {
-        "visible": _make_tenant(TenantActivityStatus.ACTIVE)
-    }.get
+    manager, collection = _make_manager_and_collection(
+        mock_client, TenantStore({"visible": State.ACTIVE})
+    )
     with pytest.raises(CLIError, match="missing") as exc:
         if operation == "update":
             manager.update_tenants(
@@ -325,12 +309,8 @@ def test_missing_name_refuses_entire_mutation(mock_client, operation):
 
 
 def test_duplicate_names_and_pending_offload(mock_client):
-    manager, collection = _make_manager_and_collection(mock_client)
-    collection.tenants.get_by_name.side_effect = lambda name: _make_tenant(
-        TenantActivityStatus.OFFLOADING
-        if collection.tenants.update.called
-        else TenantActivityStatus.ACTIVE
-    )
+    store = TenantStore({"a": State.ACTIVE}, observed={"a": State.OFFLOADING})
+    manager, collection = _make_manager_and_collection(mock_client, store)
     result = manager.update_tenants(
         collection="Books", tenants=["a", "a"], state="offloaded"
     )
@@ -338,18 +318,16 @@ def test_duplicate_names_and_pending_offload(mock_client):
     assert result["pending"] == {"a": "OFFLOADING"}
     assert result["tenants_updated"] == 0
     collection.tenants.update.assert_called_once_with(
-        [Tenant(name="a", activity_status=TenantActivityStatus.OFFLOADED)]
+        [Tenant(name="a", activity_status=State.OFFLOADED)]
     )
 
 
 def test_create_tenants_checks_unique_names_without_full_scan(
     mock_client: MagicMock,
 ) -> None:
-    manager, mock_collection = _make_manager_and_collection(mock_client)
-    existing_t = _make_tenant(TenantActivityStatus.ACTIVE)
-    new_t = _make_tenant(TenantActivityStatus.ACTIVE)
-    mock_collection.tenants.get_by_name.side_effect = {"t-existing": existing_t}.get
-    mock_collection.tenants.get_by_names.return_value = {"t-new": new_t}
+    manager, mock_collection = _make_manager_and_collection(
+        mock_client, TenantStore({"t-existing": State.ACTIVE})
+    )
 
     result = manager.create_tenants(
         collection="TestCollection",
@@ -369,13 +347,15 @@ def test_create_tenants_checks_unique_names_without_full_scan(
 def test_get_tenants_filters_state_prefix_limit_and_transitional_counts(
     mock_client: MagicMock,
 ) -> None:
-    manager, mock_collection = _make_manager_and_collection(mock_client)
-    mock_collection.tenants.get.return_value = {
-        "acme-1": _make_tenant(TenantActivityStatus.ACTIVE),
-        "acme-2": _make_tenant(TenantActivityStatus.OFFLOADING),
-        "acme-3": _make_tenant(TenantActivityStatus.OFFLOADING),
-        "beta-1": _make_tenant(TenantActivityStatus.ONLOADING),
-    }
+    store = TenantStore(
+        {
+            "acme-1": State.ACTIVE,
+            "acme-2": State.OFFLOADING,
+            "acme-3": State.OFFLOADING,
+            "beta-1": State.ONLOADING,
+        }
+    )
+    manager, _ = _make_manager_and_collection(mock_client, store)
 
     result = manager.get_tenants(
         collection="TestCollection",
@@ -396,11 +376,8 @@ def test_get_tenants_filters_state_prefix_limit_and_transitional_counts(
 def test_get_tenants_multiple_ids_reports_missing_and_not_found(
     mock_client: MagicMock,
 ) -> None:
-    manager, mock_collection = _make_manager_and_collection(mock_client)
-    mock_collection.tenants.get_by_name.side_effect = {
-        "t1": _make_tenant(TenantActivityStatus.ACTIVE),
-        "t2": _make_tenant(TenantActivityStatus.ONLOADING),
-    }.get
+    store = TenantStore({"t1": State.ACTIVE, "t2": State.ONLOADING})
+    manager, _ = _make_manager_and_collection(mock_client, store)
 
     result = manager.get_tenants(
         collection="TestCollection",
@@ -430,15 +407,10 @@ def test_tenant_commands_require_explicit_names(
 
 
 def test_tenant_list_filters_multi_get_and_delete_yes_cli(invoke_json, mock_target):
-    _, col = _make_manager_and_collection(mock_target.client)
-    tenants = {
-        "acme-1": _make_tenant(TenantActivityStatus.ACTIVE),
-        "acme-2": _make_tenant(TenantActivityStatus.OFFLOADING),
-        "beta-1": _make_tenant(TenantActivityStatus.ONLOADING),
-    }
-    col.tenants.get.return_value = tenants
-    col.tenants.get_by_name.side_effect = tenants.get
-    col.tenants.remove.side_effect = lambda names: [tenants.pop(n) for n in names]
+    store = TenantStore(
+        {"acme-1": State.ACTIVE, "acme-2": State.OFFLOADING, "beta-1": State.ONLOADING}
+    )
+    _make_manager_and_collection(mock_target.client, store)
     _, listed = invoke_json(
         "tenant list --collection Docs --prefix acme- --state offloading --limit 1"
     )
@@ -472,16 +444,8 @@ def test_tenant_list_filters_multi_get_and_delete_yes_cli(invoke_json, mock_targ
 def test_named_tenant_denial_preserved_before_mutation(
     mock_target, invoke_json, action, flags
 ):
-    _, col = _make_manager_and_collection(mock_target.client)
-
-    def lookup(name):
-        if name == "denied":
-            raise InsufficientPermissionsError(
-                httpx.Response(403, json={"error": [{"message": "denied"}]})
-            )
-        return _make_tenant(TenantActivityStatus.ACTIVE)
-
-    col.tenants.get_by_name.side_effect = lookup
+    store = TenantStore({"allowed": State.ACTIVE}, denied={"denied"})
+    _, col = _make_manager_and_collection(mock_target.client, store)
     _, error = invoke_json(
         ["tenant", action, "allowed", "denied", "--collection", "Docs", *flags],
         expect_exit=3,
@@ -494,32 +458,23 @@ def test_named_tenant_denial_preserved_before_mutation(
 
 def test_tenant_create_defaults_to_active(mock_target, invoke_json):
     client = mock_target.client
-    client.get_meta.return_value = {"version": "1.26.0"}
-    tenants = client.collections.get.return_value.tenants
-    expected = [
-        Tenant(name=name, activity_status=TenantActivityStatus.ACTIVE)
-        for name in ("a", "b")
-    ]
-    tenants.get_by_name.return_value = None
-    tenants.get_by_names.return_value = {t.name: t for t in expected}
+    _, collection = _make_manager_and_collection(client)
+    expected = [Tenant(name=name, activity_status=State.ACTIVE) for name in ("a", "b")]
 
     invoke_json("tenant create a b --collection Books")
 
     client.collections.get.assert_called_once_with("Books")
-    tenants.create.assert_called_once_with(expected)
+    collection.tenants.create.assert_called_once_with(expected)
 
 
 def test_tenant_update_uses_requested_state(mock_target, invoke_json):
     client = mock_target.client
-    client.get_meta.return_value = {"version": "1.26.0"}
-    tenants = client.collections.get.return_value.tenants
-    active = Tenant(name="a", activity_status=TenantActivityStatus.ACTIVE)
-    inactive = Tenant(name="a", activity_status=TenantActivityStatus.INACTIVE)
-    tenants.get_by_name.side_effect = (
-        lambda name: inactive if tenants.update.called else active
+    _, collection = _make_manager_and_collection(
+        client, TenantStore({"a": State.ACTIVE})
     )
+    inactive = Tenant(name="a", activity_status=State.INACTIVE)
 
     invoke_json("tenant update a --collection Books --state cold")
 
     client.collections.get.assert_called_once_with("Books")
-    tenants.update.assert_called_once_with([inactive])
+    collection.tenants.update.assert_called_once_with([inactive])

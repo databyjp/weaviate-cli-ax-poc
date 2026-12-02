@@ -1,10 +1,10 @@
-"""Unit tests for CollectionManager adapter (data-only, no stdout coupling)."""
+"""Collection manager behavior, CLI contracts, and read-only mutation previews."""
 
 import json
 import shlex
 from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import MagicMock, call
+from unittest.mock import call
 
 import httpx
 import pytest
@@ -17,6 +17,21 @@ from test.unittests.fakes import fake_collection_config, fake_named_vector
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.collection_manager import CollectionManager
 from weaviate_cli.specs.collection.from_flags import update_patch_from_flags
+
+# Manager behavior
+
+
+def _live(client, record=None, *, exists=True, version="1.40.7", modules=()):
+    client.collections.exists.return_value = exists
+    client.get_meta.return_value = {
+        "version": version,
+        "modules": {name: {} for name in modules},
+    }
+    collection = client.collections.get.return_value
+    collection.config.get.return_value = (
+        fake_collection_config() if record is None else record
+    )
+    return collection
 
 
 @pytest.mark.parametrize(
@@ -31,7 +46,7 @@ from weaviate_cli.specs.collection.from_flags import update_patch_from_flags
     ],
 )
 def test_declarative_ttl_preserves_delete_on(clock, mock_client):
-    mock_client.collections = MagicMock()
+    _live(mock_client)
     CollectionManager(mock_client).update_collection_from_spec(
         "Books", {"objectTtlConfig": {"deleteOn": clock, "defaultTtl": 3600}}
     )
@@ -69,9 +84,7 @@ def test_declarative_ttl_preserves_delete_on(clock, mock_client):
     ],
 )
 def test_flag_ttl_update_sent_to_sdk(mock_client, options, expected):
-    mock_client.collections = MagicMock()
-    config = mock_client.collections.get.return_value.config
-    config.get.return_value = fake_collection_config()
+    config = _live(mock_client).config
 
     CollectionManager(mock_client).update_collection("Books", **options)
 
@@ -99,7 +112,7 @@ def test_flag_ttl_update_sent_to_sdk(mock_client, options, expected):
     ],
 )
 def test_patch_ttl_update_sent_to_sdk(mock_client, patch, expected):
-    mock_client.collections = MagicMock()
+    _live(mock_client)
     manager = CollectionManager(mock_client)
     manager.update_collection_from_spec("Books", {"objectTtlConfig": patch})
     config = mock_client.collections.get.return_value.config
@@ -108,7 +121,7 @@ def test_patch_ttl_update_sent_to_sdk(mock_client, patch, expected):
 
 
 def test_patch_without_ttl_does_not_send_ttl(mock_client):
-    mock_client.collections = MagicMock()
+    _live(mock_client)
     CollectionManager(mock_client).update_collection_from_spec(
         "Books", {"description": "No TTL change"}
     )
@@ -117,15 +130,13 @@ def test_patch_without_ttl_does_not_send_ttl(mock_client):
 
 
 def test_create_collection_from_spec(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = False
+    _live(mock_client, exists=False)
 
     manager = CollectionManager(mock_client)
     spec = {"class": "Articles", "vectorizer": "none"}
     result = manager.create_collection(spec)
 
-    mock_collections.create_from_dict.assert_called_once_with(spec)
+    mock_client.collections.create_from_dict.assert_called_once_with(spec)
     assert result == {
         "collection": "Articles",
         "created": True,
@@ -134,9 +145,7 @@ def test_create_collection_from_spec(mock_client):
 
 
 def test_create_collection_existing_raises_conflict(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
+    _live(mock_client)
 
     manager = CollectionManager(mock_client)
     with pytest.raises(CLIError) as exc_info:
@@ -144,13 +153,11 @@ def test_create_collection_existing_raises_conflict(mock_client):
 
     assert exc_info.value.code == "COLLECTION_EXISTS"
     assert exc_info.value.exit_code == ExitCode.NOT_FOUND
-    mock_collections.create_from_dict.assert_not_called()
+    mock_client.collections.create_from_dict.assert_not_called()
 
 
 def test_create_collection_existing_with_if_not_exists(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
+    _live(mock_client)
 
     manager = CollectionManager(mock_client)
     result = manager.create_collection(
@@ -162,7 +169,7 @@ def test_create_collection_existing_with_if_not_exists(mock_client):
         "created": False,
         "already_exists": True,
     }
-    mock_collections.create_from_dict.assert_not_called()
+    mock_client.collections.create_from_dict.assert_not_called()
 
 
 def test_create_collection_missing_class_raises(mock_client):
@@ -174,22 +181,21 @@ def test_create_collection_missing_class_raises(mock_client):
 
 
 def test_get_collection_returns_dict_and_raises_not_found(mock_client):
-    mock_client._connection = MagicMock()
-    response = mock_client._connection.get.return_value
     native = {
         "class": "Articles",
         "vectorIndexConfig": {"distance": "dot"},
         "invertedIndexConfig": {"tokenizerUserDict": {"dict": "example"}},
     }
-    response.status_code = 200
-    response.json.return_value = native
+    mock_client._connection.get.side_effect = [
+        httpx.Response(200, json=native),
+        httpx.Response(404),
+    ]
     manager = CollectionManager(mock_client)
     assert manager.get_collection("ns1:Articles") == native
     assert (
         mock_client._connection.get.call_args.kwargs["path"] == "/schema/ns1:Articles"
     )
 
-    response.status_code = 404
     with pytest.raises(CLIError) as exc_info:
         manager.get_collection("Missing")
     assert exc_info.value.code == "COLLECTION_NOT_FOUND"
@@ -207,7 +213,6 @@ def test_list_collections_reads_full_schemas_once(mock_client):
         mt_enabled=True,
         factor=3,
     )
-    mock_client.collections = MagicMock()
     mock_client.collections.list_all.return_value = {"Articles": legacy, "Books": named}
 
     rows = CollectionManager(mock_client).list_collections()
@@ -233,11 +238,12 @@ def test_list_collections_reads_full_schemas_once(mock_client):
 
 
 def test_delete_only_named_collection(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
+    mock_collections = mock_client.collections
     manager = CollectionManager(mock_client)
 
-    mock_client._connection.get.return_value.json.return_value = {"class": "Articles"}
+    mock_client._connection.get.return_value = httpx.Response(
+        200, json={"class": "Articles"}
+    )
     res = manager.delete_collection("Articles")
     assert res == {"deleted": ["Articles"], "count": 1}
     mock_collections.delete.assert_called_once_with("Articles")
@@ -253,9 +259,7 @@ def test_delete_only_named_collection(mock_client):
     ],
 )
 def test_delete_rejects_missing_or_aliased_target(mock_client, status, schema, error):
-    response = mock_client._connection.get.return_value
-    response.status_code = status
-    response.json.return_value = schema
+    mock_client._connection.get.return_value = httpx.Response(status, json=schema)
     with pytest.raises(CLIError) as exc_info:
         CollectionManager(mock_client).delete_collection("Other")
     assert exc_info.value.code == error
@@ -274,8 +278,7 @@ def test_delete_rejects_missing_or_aliased_target(mock_client, status, schema, e
     ],
 )
 def test_mutation_rejects_missing_collection(mock_client, operation, args):
-    mock_client.collections = MagicMock()
-    mock_client.collections.exists.return_value = False
+    _live(mock_client, exists=False)
     manager = CollectionManager(mock_client)
 
     with pytest.raises(CLIError) as exc_info:
@@ -297,16 +300,10 @@ def test_mutation_rejects_missing_collection(mock_client, operation, args):
     "ignore:Dep029:DeprecationWarning", "ignore:Dep030:DeprecationWarning"
 )
 def test_update_collection_with_ttl_and_warnings(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
-    mock_client.get_meta.return_value = {"version": "1.37.3"}
-
-    mock_collection = MagicMock()
-    mock_collections.get.return_value = mock_collection
-    mock_collection.config.get.return_value = fake_collection_config(mt_enabled=True)
-    mock_collection.config.get.return_value.multi_tenancy_config.auto_tenant_creation = False
-    mock_collection.config.get.return_value.multi_tenancy_config.auto_tenant_activation = False
+    record = fake_collection_config(mt_enabled=True)
+    record.multi_tenancy_config.auto_tenant_creation = False
+    record.multi_tenancy_config.auto_tenant_activation = False
+    mock_collection = _live(mock_client, record, version="1.37.3")
 
     manager = CollectionManager(mock_client)
     res = manager.update_collection(
@@ -336,8 +333,7 @@ def test_update_collection_with_ttl_and_warnings(mock_client):
 
 
 def test_update_collection_guardrails(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
+    _live(mock_client)
     manager = CollectionManager(mock_client)
 
     with pytest.raises(CLIError) as exc_info:
@@ -351,15 +347,8 @@ def test_update_collection_guardrails(mock_client):
 
 
 def test_add_property_primitive_nested_and_references(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
-
-    mock_col = MagicMock()
-    mock_col.config.get.return_value = fake_collection_config(
-        properties=[SimpleNamespace(name="existing")]
-    )
-    mock_collections.get.return_value = mock_col
+    record = fake_collection_config(properties=[SimpleNamespace(name="existing")])
+    mock_col = _live(mock_client, record)
 
     manager = CollectionManager(mock_client)
 
@@ -421,15 +410,8 @@ def test_add_property_primitive_nested_and_references(mock_client):
 
 
 def test_add_vector_and_delete_vector(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
-
-    mock_col = MagicMock()
-    mock_col.config.get.return_value = fake_collection_config(
-        vector_config={"existing_vec": fake_named_vector()}
-    )
-    mock_collections.get.return_value = mock_col
+    record = fake_collection_config(vector_config={"existing_vec": fake_named_vector()})
+    mock_col = _live(mock_client, record, version="1.40.0")
 
     manager = CollectionManager(mock_client)
 
@@ -465,7 +447,6 @@ def test_add_vector_and_delete_vector(mock_client):
         "skipped": ["existing_vec"],
     }
 
-    mock_client.get_meta.return_value = {"version": "1.40.0"}
     del_res = manager.delete_vector("Articles", "title_vec")
     mock_col.config.delete_vector_index.assert_called_once_with("title_vec")
     assert del_res["deleted"] is True
@@ -474,8 +455,7 @@ def test_add_vector_and_delete_vector(mock_client):
 
 @pytest.mark.parametrize("version", ["1.39.17", "1.40.0-rc.1"])
 def test_delete_vector_never_calls_experimental_endpoint(mock_client, version):
-    mock_client.collections.exists.return_value = True
-    mock_client.get_meta.return_value = {"version": version}
+    _live(mock_client, version=version)
     with pytest.raises(CLIError) as exc_info:
         CollectionManager(mock_client).delete_vector("Articles", "title_vec")
     assert exc_info.value.code == "UNSUPPORTED_SERVER_VERSION"
@@ -483,17 +463,9 @@ def test_delete_vector_never_calls_experimental_endpoint(mock_client, version):
 
 
 def test_update_collection_from_spec_and_named_vector_flags(mock_client):
-    mock_client.get_meta.return_value = {"version": "1.40.7"}
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
-
-    mock_col = MagicMock()
     mock_vec = fake_named_vector()
-    mock_col.config.get.return_value = fake_collection_config(
-        vector_config={"title_vec": mock_vec}
-    )
-    mock_collections.get.return_value = mock_col
+    record = fake_collection_config(vector_config={"title_vec": mock_vec})
+    mock_col = _live(mock_client, record)
 
     manager = CollectionManager(mock_client)
 
@@ -546,7 +518,7 @@ def test_update_collection_from_spec_and_named_vector_flags(mock_client):
     )
 
     # Multiple named vectors without --vector-name raises MISSING_VECTOR_NAME
-    mock_col.config.get.return_value.vector_config = {
+    record.vector_config = {
         "title_vec": mock_vec,
         "body_vec": mock_vec,
     }
@@ -559,11 +531,9 @@ def test_update_collection_from_spec_and_named_vector_flags(mock_client):
 def test_declarative_update_builds_inferred_hfresh_and_nested_dynamic_indexes(
     mock_client,
 ):
-    mock_client.collections = MagicMock()
-    mock_client.collections.exists.return_value = True
+    current = fake_collection_config()
+    config = _live(mock_client, current).config
     manager = CollectionManager(mock_client)
-    config = mock_client.collections.get.return_value.config
-    current = config.get.return_value = fake_collection_config()
     manager.update_collection_from_spec(
         "Articles", {"vectorIndexConfig": {"searchProbe": 13}}
     )
@@ -607,12 +577,11 @@ def test_declarative_update_builds_inferred_hfresh_and_nested_dynamic_indexes(
     ],
 )
 def test_update_rejects_incompatible_live_index(mock_client, named, index_type, patch):
-    mock_client.get_meta.return_value = {"version": "1.40.7"}
-    config = mock_client.collections.get.return_value.config
-    config.get.return_value = fake_collection_config(
+    record = fake_collection_config(
         vector_config={"body": fake_named_vector(index_type)} if named else None,
         vector_index_type=index_type,
     )
+    config = _live(mock_client, record).config
     spec = {"vectorIndexConfig": patch}
     with pytest.raises(CLIError) as err:
         CollectionManager(mock_client).update_collection_from_spec(
@@ -623,12 +592,8 @@ def test_update_rejects_incompatible_live_index(mock_client, named, index_type, 
 
 
 def test_delete_property_index(mock_client):
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
-    mock_collections.exists.return_value = True
-    mock_col = MagicMock()
+    mock_col = _live(mock_client)
     mock_col.config.delete_property_index.return_value = True
-    mock_collections.get.return_value = mock_col
 
     manager = CollectionManager(mock_client)
     res = manager.delete_property_index("Articles", "price", "range-filters")
@@ -650,8 +615,7 @@ def test_create_collection_falls_through_when_exists_is_forbidden(mock_client):
         UnexpectedStatusCodeError,
     )
 
-    mock_collections = MagicMock()
-    mock_client.collections = mock_collections
+    mock_collections = mock_client.collections
     mock_collections.exists.side_effect = InsufficientPermissionsError(
         httpx.Response(
             403,
@@ -706,20 +670,17 @@ def test_create_collection_falls_through_when_exists_is_forbidden(mock_client):
 
 
 @pytest.fixture
-def live_config():
-    client = MagicMock()
-    client.get_meta.return_value = {"version": "1.36.0"}
-    config = client.collections.get.return_value.config
-    config.get.return_value = SimpleNamespace(
-        replication_config=SimpleNamespace(factor=2),
-        multi_tenancy_config=SimpleNamespace(
-            enabled=True, auto_tenant_creation=False, auto_tenant_activation=True
-        ),
+def live_config(mock_client):
+    record = fake_collection_config(
+        factor=2,
+        mt_enabled=True,
         vector_index_type="hnsw",
-        vectorizer=None,
-        vector_config={"title_vec": object()},
+        vector_config={"title_vec": fake_named_vector()},
     )
-    return CollectionManager(client), config
+    record.multi_tenancy_config.auto_tenant_creation = False
+    record.multi_tenancy_config.auto_tenant_activation = True
+    config = _live(mock_client, record, version="1.36.0").config
+    return CollectionManager(mock_client), config
 
 
 def test_description_only_inputs_share_patch_but_not_live_defaults(live_config):
@@ -789,10 +750,7 @@ def test_async_replication_version_gate(
     mock_client, version, allowed, mode, key, enabled
 ):
     manager = CollectionManager(mock_client)
-    mock_client.get_meta.return_value = {"version": version, "modules": {}}
-    config = mock_client.collections.get.return_value.config
-    config.get.return_value = fake_collection_config()
-    mock_client.collections.exists.return_value = mode != "create"
+    config = _live(mock_client, exists=mode != "create", version=version).config
     spec = {"description": "other change", "replicationConfig": {key: enabled}}
     with nullcontext() if allowed else pytest.raises(CLIError) as error:
         if mode == "create":
@@ -821,7 +779,9 @@ def test_async_replication_version_gate(
         )
 
 
-# CLI wiring and stream contracts.
+# CLI contracts
+
+
 @pytest.mark.parametrize("action,flags", [("create", ["--dry-run"]), ("update", [])])
 def test_async_replication_cli_rejection(action, flags, invoke_json, mock_target):
     mock_target.client.get_meta.return_value = {"version": "1.38.0", "modules": {}}
@@ -848,9 +808,7 @@ def test_collection_get_emits_native_schema(mock_target, invoke_cli, mode):
         "vectorIndexConfig": {"distance": "dot"},
         "invertedIndexConfig": {"tokenizerUserDict": {"dict": "sample"}},
     }
-    response = mock_target.client._connection.get.return_value
-    response.status_code = 200
-    response.json.return_value = native
+    mock_target.client._connection.get.return_value = httpx.Response(200, json=native)
     result = invoke_cli([mode, "collection", "get", "Articles"])
     assert result.exit_code == 0
     rendered = json.loads(result.stdout)
@@ -859,8 +817,7 @@ def test_collection_get_emits_native_schema(mock_target, invoke_cli, mode):
 
 def test_collection_create_from_json_and_envelope(mock_target, invoke_cli):
     mock_client = mock_target.client
-    mock_client.collections.exists.return_value = False
-    mock_client.get_meta.return_value = {"version": "1.37.1", "modules": {}}
+    _live(mock_client, exists=False, version="1.37.1")
 
     schema = {"class": "Articles", "vectorizer": "none"}
     result = invoke_cli(
@@ -888,8 +845,7 @@ def test_collection_create_from_file_and_stdin_with_name_override(
         json.dumps({"class": "Original", "vectorizer": "none"}), encoding="utf-8"
     )
     mock_client = mock_target.client
-    mock_client.collections.exists.return_value = False
-    mock_client.get_meta.return_value = {"version": "1.37.1", "modules": {}}
+    _live(mock_client, exists=False, version="1.37.1")
 
     res_file = invoke_cli(
         [
@@ -917,11 +873,7 @@ def test_collection_create_from_file_and_stdin_with_name_override(
 
 def test_collection_create_validate_offline_and_dry_run_live(mock_target, invoke_cli):
     mock_client = mock_target.client
-    mock_client.collections.exists.return_value = False
-    mock_client.get_meta.return_value = {
-        "version": "1.37.1",
-        "modules": {"text2vec-weaviate": {}},
-    }
+    _live(mock_client, exists=False, version="1.37.1", modules=("text2vec-weaviate",))
 
     offline = invoke_cli(
         [
@@ -979,7 +931,7 @@ def test_collection_create_text_mode_routes_errors_to_stderr(mock_target, invoke
 
 def test_collection_delete_requires_confirmation(mock_target, invoke_cli):
     mock_client = mock_target.client
-    mock_client._connection.get.return_value.json.return_value = {"class": "A"}
+    mock_client._connection.get.return_value = httpx.Response(200, json={"class": "A"})
 
     blocked_single = invoke_cli(["collection", "delete", "A"])
     assert blocked_single.exit_code == 2
@@ -1193,14 +1145,13 @@ def test_collection_create_with_malformed_default_profile(
 )
 def test_schema_evolution_cli(args, expected, invoke_json, mock_target):
     client = mock_target.client
-    client.get_meta.return_value = {
-        "version": "1.41.0",
-        "modules": {"text2vec-transformers": {}, "generative-openai": {}},
-    }
-    config = client.collections.get.return_value.config
-    config.get.return_value = fake_collection_config(
-        vector_config={}, vector_index_type="hnsw"
-    )
+    record = fake_collection_config(vector_config={}, vector_index_type="hnsw")
+    config = _live(
+        client,
+        record,
+        version="1.41.0",
+        modules=("text2vec-transformers", "generative-openai"),
+    ).config
     config.delete_property_index.return_value = True
     _, payload = invoke_json(
         ["collection", *(shlex.split(args) if isinstance(args, str) else args)]
@@ -1234,11 +1185,7 @@ def test_validation_does_not_guess_replication_compatibility(
 @pytest.mark.parametrize("version", ["1.37.2", "1.37.3"])
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
 def test_removed_async_replication_key_warning(mock_target, invoke_cli, version, mode):
-    client = mock_target.client
-    client.get_meta.return_value = {"version": version}
-    current = client.collections.get.return_value.config.get.return_value
-    current.replication_config.factor = 1
-    current.multi_tenancy_config.enabled = False
+    _live(mock_target.client, version=version)
     with pytest.warns(DeprecationWarning, match="Dep029"):
         result = invoke_cli(
             [
@@ -1284,11 +1231,7 @@ def test_removed_async_replication_key_warning(mock_target, invoke_cli, version,
     ],
 )
 def test_ttl_confirmation_before_mutation(invoke_cli, mock_target, options, outcome):
-    config = mock_target.factory
-    client = config.return_value.get_client
-    collection = client.return_value.collections.get.return_value
-    collection.config.get.return_value.replication_config.factor = 1
-    collection.config.get.return_value.multi_tenancy_config.enabled = False
+    collection = _live(mock_target.client)
     result = invoke_cli(
         ["collection", "update", "Books", *options],
         input='{"objectTtlConfig":{"deleteOn":"_creationTimeUnix","defaultTtl":3600}}',
@@ -1304,7 +1247,7 @@ def test_ttl_confirmation_before_mutation(invoke_cli, mock_target, options, outc
     else:
         assert result.exit_code == 2, result.stdout
         assert parse_envelope(result)["error"]["code"] == "CONFIRMATION_REQUIRED"
-        client.assert_not_called()
+        mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1358,6 +1301,9 @@ def test_add_vector_rejects_hfresh_rq8_before_connecting(
     assert issue["path"] == "vectorConfig.index.vectorIndexConfig.rq.bits"
     assert issue["hint"] == "HFresh requires 1-bit RQ."
     mock_target.config.get_client.assert_not_called()
+
+
+# Read-only previews
 
 
 @pytest.mark.parametrize(
