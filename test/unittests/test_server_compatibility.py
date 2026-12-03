@@ -1,5 +1,7 @@
 """Version warnings are advisory; feature guards reject a whole unsupported request."""
 
+import json
+
 import pytest
 
 
@@ -37,20 +39,20 @@ def test_role_get_version_warning_preserves_exit_code(
 
 
 @pytest.mark.parametrize(
-    "selector",
-    [
-        "manage_namespaces",
-        "manage_namespaces:",
-        "manage_namespaces:sales,",
-        "manage_namespaces:sales:extra",
-    ],
+    "scope",
+    [{}, {"namespaces": {"namespace": ""}}],
 )
-def test_namespace_selector_must_be_explicit(mock_target, invoke_json, selector):
-    result, _ = invoke_json(
-        ["role", "add-permission", "reader", "-p", selector, "--validate"],
-        expect_exit=2,
-    )
-    assert result.exit_code == 2
+def test_namespace_selector_must_be_explicit(mock_target, invoke_json, scope):
+    args = [
+        "role",
+        "add-permission",
+        "reader",
+        "--permissions-json",
+        json.dumps([{"action": "manage_namespaces", **scope}]),
+        "--validate",
+    ]
+    _, envelope = invoke_json(args, expect_exit=2)
+    assert "namespaces.namespace" in envelope["error"]["message"]
     mock_target.factory.assert_not_called()
 
 
@@ -60,18 +62,18 @@ def test_namespace_selector_must_be_explicit(mock_target, invoke_json, selector)
 def test_namespace_guard_precedes_entire_batch(mock_target, invoke_json, action):
     client = mock_target.client
     client.get_meta.return_value = {"version": "1.39.17"}
-    result, envelope = invoke_json(
+    permissions = [
+        {"action": "read_mcp"},
+        {"Action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
+    ]
+    args = (
         [
-            "role",
-            action,
-            "reader",
-            "-p",
-            "read_mcp",
-            "-p",
-            "manage_namespaces:sales",
-        ],
-        expect_exit=2,
+            "--definition-json",
+            json.dumps({"name": "reader", "permissions": permissions}),
+        ]
+        if action == "create"
+        else ["reader", "--permissions-json", json.dumps(permissions)]
     )
-    assert result.exit_code == 2
+    _, envelope = invoke_json(["role", action, *args], expect_exit=2)
     assert envelope["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
-    assert not client.roles.method_calls
+    client._connection.post.assert_not_called()

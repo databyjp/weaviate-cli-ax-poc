@@ -97,12 +97,9 @@ def cold_start_results(tmp_path_factory):
         case("read failure", "--json config show", unreadable),
         *(case(cmd, f"--json {cmd}", malformed) for cmd in _PARSE_ERRORS),
         case(
-            "new role",
-            "",
+            "validate native role",
+            'role create --definition-json {"name":"reader","permissions":[{"action":"read_cluster"}]} --validate',
             malformed,
-            _WEAVIATECTL_COMPLETE="bash_complete",
-            COMP_WORDS="weaviatectl role create rea",
-            COMP_CWORD="3",
         ),
     ]
     case_env_keys = {
@@ -172,8 +169,9 @@ def test_cli_parses_command_before_loading_profile(
     assert payload["metadata"] == {"command": command, "exit_code": 2}
 
 
-def test_new_role_name_completion_without_sdk(cold_start_results):
-    assert _stdout(cold_start_results["new role"]).strip() == ""
+def test_role_validation_without_sdk_or_profile(cold_start_results):
+    data = json.loads(_stdout(cold_start_results["validate native role"]))["data"]
+    assert data["valid"] and not data["cluster_checked"]
 
 
 @pytest.mark.parametrize("group", ["collection", "role"])

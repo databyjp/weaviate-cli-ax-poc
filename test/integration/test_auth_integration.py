@@ -5,7 +5,6 @@ import pytest
 import weaviate
 from click.testing import CliRunner
 from semver import Version
-from weaviate.classes.rbac import Permissions
 from weaviate.users.users import UserDB
 
 from weaviate_cli.main import main
@@ -29,12 +28,39 @@ def test_namespace_permission_inventory_and_mutations(client):
         {"namespace": "*", "actions": ["manage_namespaces"]}
     ]
     name = f"compat-{uuid.uuid4().hex}"
-    client.roles.create(role_name=name, permissions=Permissions.cluster(read=True))
-    ga = Version.parse(client.get_meta()["version"]) >= Version(1, 40, 0)
+    definition = {
+        "name": name,
+        "permissions": [
+            {"action": "read_cluster"},
+            {
+                "action": "read_data",
+                "data": {"collection": "Articles", "tenant": "acme"},
+            },
+        ],
+    }
+    invoke("create", "--definition-json", json.dumps(definition))
     try:
+        export = runner.invoke(main, ["role", "get", name, "--raw"])
+        assert export.exit_code == 0, export.output
+        assert json.loads(export.stdout)["name"] == name
+        [data_permission] = [
+            p
+            for p in json.loads(export.stdout)["permissions"]
+            if p["action"] == "read_data"
+        ]
+        assert data_permission["data"]["collection"] == "Articles"
+        assert data_permission["data"]["tenant"] == "acme"
+        ga = Version.parse(client.get_meta()["version"]) >= Version(1, 40, 0)
+        permissions_json = json.dumps(
+            [{"action": "manage_namespaces", "namespaces": {"namespace": "sales"}}]
+        )
         for action in ("add-permission", "revoke-permission"):
             result = invoke(
-                action, name, "-p", "manage_namespaces:sales", expected=0 if ga else 2
+                action,
+                name,
+                "--permissions-json",
+                permissions_json,
+                expected=0 if ga else 2,
             )
             if not ga:
                 assert result["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"

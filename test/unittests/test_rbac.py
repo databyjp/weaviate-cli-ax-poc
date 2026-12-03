@@ -1,10 +1,12 @@
+import json
 from datetime import UTC, datetime
 from operator import attrgetter
 from types import SimpleNamespace
 from unittest.mock import call, patch
 
+import httpx
 import pytest
-from weaviate.exceptions import WeaviateConnectionError
+from weaviate.exceptions import UnexpectedStatusCodeError
 from weaviate.users.users import OwnUser
 
 from test.unittests.conftest import parse_envelope
@@ -152,6 +154,33 @@ def test_role_permission_projection():
     ]
 
 
+def test_role_export_can_be_submitted_as_a_definition(
+    tmp_path, mock_target, invoke_cli, invoke_json
+):
+    definition = {
+        "name": "reader",
+        "permissions": [
+            {
+                "action": "read_data",
+                "data": {"collection": "Articles", "tenant": "acme"},
+            },
+            {"action": "read_mcp"},
+        ],
+    }
+    connection = mock_target.client._connection
+    connection.get.return_value = httpx.Response(200, json=definition)
+    result = invoke_cli("role get reader --raw")
+    assert result.exit_code == 0 and not result.stderr
+    assert json.loads(result.stdout) == definition
+
+    role_file = tmp_path / "role.json"
+    role_file.write_text(result.stdout)
+    invoke_json(["role", "create", "--definition-file", str(role_file)])
+    connection.post.assert_called_once()
+    assert connection.post.call_args.kwargs["path"] == "/authz/roles"
+    assert connection.post.call_args.kwargs["weaviate_object"] == definition
+
+
 def test_role_get_and_list_text(mock_target, invoke_cli):
     raw = {
         "name": "mcp-ops",
@@ -208,114 +237,92 @@ def test_blank_list_selector_is_rejected_before_target_resolution(
     mock_target.factory.assert_not_called()
 
 
-@pytest.mark.parametrize("mode", ["--json", "--no-json"])
+def _permission_args(action, permissions):
+    if action == "create":
+        return [
+            "role",
+            "create",
+            "--definition-json",
+            json.dumps({"name": "viewer", "permissions": permissions}),
+        ]
+    return ["role", action, "viewer", "--permissions-json", json.dumps(permissions)]
+
+
 @pytest.mark.parametrize(
-    "action,sdk_method,message",
+    "action,endpoint",
     [
-        ("create", "create", "Role 'viewer' created successfully in Weaviate."),
-        (
-            "add-permission",
-            "add_permissions",
-            "Permission(s) added to role 'viewer' successfully.",
-        ),
-        (
-            "revoke-permission",
-            "remove_permissions",
-            "Permission(s) revoked from role 'viewer' successfully.",
-        ),
+        ("create", "/authz/roles"),
+        ("add-permission", "/authz/roles/viewer/add-permissions"),
+        ("revoke-permission", "/authz/roles/viewer/remove-permissions"),
     ],
 )
-def test_role_permission_mutation_output(
-    mock_target, invoke_cli, mode, action, sdk_method, message
+def test_role_permission_mutation_submits_one_native_batch(
+    mock_target, invoke_json, action, endpoint
 ):
-    from weaviate.classes.rbac import Permissions
-
-    client = mock_target.client
-    result = invoke_cli(
-        [
-            mode,
-            "role",
-            action,
-            "viewer",
-            "-p",
-            "read_data:Books,Films",
-            "-p",
-            "read_mcp",
-        ],
+    permissions = [
+        {"action": "read_data", "data": {"collection": "Books", "tenant": "acme"}},
+        {
+            "action": "assign_and_revoke_groups",
+            "groups": {"group": "eng", "groupType": "oidc"},
+        },
+    ]
+    _, envelope = invoke_json(_permission_args(action, permissions))
+    post = mock_target.client._connection.post
+    post.assert_called_once()
+    assert post.call_args.kwargs["path"] == endpoint
+    expected = (
+        {"name": "viewer", "permissions": permissions}
+        if action == "create"
+        else {"permissions": permissions}
     )
-
-    assert result.exit_code == 0, result.stdout
-    assert result.stderr == ""
-    getattr(client.roles, sdk_method).assert_called_once_with(
-        role_name="viewer",
-        permissions=[
-            *Permissions.data(collection=["Books", "Films"], read=True),
-            *Permissions.mcp(read=True),
-        ],
-    )
-    if mode == "--json":
-        assert parse_envelope(result) == {
-            "data": {"status": "success", "message": message},
-            "error": None,
-            "metadata": {"command": f"role {action}", "exit_code": 0},
-        }
-    else:
-        assert result.stdout == message + "\n"
+    assert post.call_args.kwargs["weaviate_object"] == expected
+    assert envelope["data"]["status"] == "success"
 
 
 @pytest.mark.parametrize("allowed", [True, False])
-def test_role_check_permission_preserves_requested_expressions(
-    mock_target, invoke_cli, allowed
+def test_role_check_permission_posts_each_native_object_until_a_miss(
+    mock_target, invoke_json, allowed
 ):
-    from weaviate.classes.rbac import Permissions
-
-    check = mock_target.client.roles.has_permissions
-    check.return_value = allowed
-    result = invoke_cli(
-        [
-            "role",
-            "check-permission",
-            "viewer",
-            "-p",
-            "read_mcp",
-            "-p",
-            "read_data:Books,Films",
-        ],
+    permissions = [
+        {"action": "read_mcp"},
+        {"action": "read_data", "data": {"collection": "Books", "tenant": "acme"}},
+    ]
+    post = mock_target.client._connection.post
+    post.return_value = httpx.Response(200, json=allowed)
+    _, envelope = invoke_json(_permission_args("check-permission", permissions))
+    assert [request.kwargs["path"] for request in post.call_args_list] == [
+        "/authz/roles/viewer/has-permission"
+    ] * (2 if allowed else 1)
+    assert [request.kwargs["weaviate_object"] for request in post.call_args_list] == (
+        permissions if allowed else permissions[:1]
     )
-    assert result.exit_code == 0, result.stdout
-    check.assert_called_once_with(
-        role="viewer",
-        permissions=[
-            *Permissions.mcp(read=True),
-            *Permissions.data(collection=["Books", "Films"], read=True),
-        ],
-    )
-    assert parse_envelope(result)["data"] == {
+    assert envelope["data"] == {
         "role": "viewer",
-        "permissions": ["read_mcp", "read_data:Books,Films"],
+        "permissions": permissions,
         "has_permissions": allowed,
     }
 
 
-@pytest.mark.parametrize(
-    "action,sdk_method,context",
-    [
-        ("create", "create", "Error creating role 'viewer'"),
-        ("add-permission", "add_permissions", "Error adding permission"),
-        ("revoke-permission", "remove_permissions", "Error revoking permission"),
-        ("check-permission", "has_permissions", "Error checking permission"),
-    ],
-)
-def test_role_permission_sdk_failure_preserves_context(
-    mock_target, invoke_cli, action, sdk_method, context
+def test_unknown_action_is_sent_and_server_rejection_is_preserved(
+    mock_target, invoke_json
 ):
     client = mock_target.client
-    getattr(client.roles, sdk_method).side_effect = WeaviateConnectionError("offline")
-    result = invoke_cli(["role", action, "viewer", "-p", "read_mcp"])
-    assert result.exit_code == 5
-    error = parse_envelope(result)["error"]
-    assert error["code"] == "CONNECTION_FAILED"
-    assert error["message"].startswith(context)
+    permissions = [
+        {"action": "invented_data", "data": {"collection": "Books", "tenant": "acme"}}
+    ]
+    client._connection.post.side_effect = UnexpectedStatusCodeError(
+        "Create role",
+        httpx.Response(
+            422, json={"error": [{"message": "invalid action: invented_data"}]}
+        ),
+    )
+    _, envelope = invoke_json(_permission_args("create", permissions), expect_exit=2)
+    assert (
+        client._connection.post.call_args.kwargs["weaviate_object"]["permissions"]
+        == permissions
+    )
+    assert envelope["error"]["code"] == "SERVER_VALIDATION_ERROR"
+    assert "invalid action: invented_data" in envelope["error"]["message"]
     client.close.assert_called_once_with()
 
 
@@ -347,24 +354,114 @@ def test_role_list_uses_assignment_permissions(mock_target, invoke_cli, kind):
 
 
 @pytest.mark.parametrize(
-    "action,invalid",
+    "action", ["create", "add-permission", "revoke-permission", "check-permission"]
+)
+@pytest.mark.parametrize("mode", [[], ["--validate"]])
+def test_unknown_scope_field_rejects_entire_batch_before_target_resolution(
+    mock_target, invoke_json, action, mode
+):
+    permissions = [
+        {"action": "read_mcp"},
+        {"action": "read_data", "data": {"collection": "Books", "tenat": "acme"}},
+    ]
+    _, envelope = invoke_json(
+        [*_permission_args(action, permissions), *mode], expect_exit=2
+    )
+    assert envelope["error"]["code"] == "UNKNOWN_ROLE_FIELDS"
+    assert "permissions[1].data.tenat" in envelope["error"]["message"]
+    mock_target.factory.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", [[], ["--validate"]])
+def test_allow_unknown_fields_warns_and_preserves_input(mock_target, invoke_json, mode):
+    permissions = [
+        {
+            "action": "read_data",
+            "data": {
+                "collection": "Books",
+                "tenant": "acme",
+                "labels": {"Team": "platform", "team": "search"},
+            },
+        }
+    ]
+    result, envelope = invoke_json(
+        [
+            *_permission_args("add-permission", permissions),
+            "--allow-unknown-fields",
+            *mode,
+        ],
+        allow_stderr=True,
+    )
+    [warning] = envelope["metadata"]["warnings"]
+    assert "permissions[0].data.labels" in warning and "broader scope" in warning
+    assert result.stderr == f"Warning: {warning}\n"
+    if mode:
+        assert envelope["data"]["valid"] and not envelope["data"]["cluster_checked"]
+        mock_target.factory.assert_not_called()
+    else:
+        assert mock_target.client._connection.post.call_args.kwargs[
+            "weaviate_object"
+        ] == {"permissions": permissions}
+
+
+@pytest.mark.parametrize(
+    "permission,field",
     [
-        ("create", "read_data:Books,"),
-        ("add-permission", "read_collections_typo:Books"),
-        ("revoke-permission", "_collections"),
-        ("check-permission", "read_nodes:minimal:Books"),
+        ({"action": "read_data", "tenants": {"tenant": "acme"}}, "tenants"),
+        ({"action": "read_data", "data": {"object": "1234"}}, "data.object"),
+        (
+            {"action": "read_data", "data": {"tenant": "acme", "Tenant": "*"}},
+            "data.Tenant",
+        ),
+        (
+            {"action": "read_nodes", "nodes": {"collection": "Books"}},
+            "nodes.collection",
+        ),
     ],
 )
-def test_invalid_permission_rejects_entire_batch(
-    mock_target, invoke_cli, action, invalid
+def test_allow_unknown_fields_does_not_bypass_restrictions_on_known_scopes(
+    mock_target, invoke_json, permission, field
 ):
-    mock_target.config.get_client.side_effect = WeaviateConnectionError("offline")
-    result = invoke_cli(["role", action, "viewer", "-p", "read_mcp", "-p", invalid])
-    assert result.exit_code == 2, result.stdout
-    envelope = parse_envelope(result)
-    assert envelope["data"] is None
-    assert envelope["error"]["code"] == "INVALID_INPUT"
-    mock_target.config.get_client.assert_not_called()
+    _, envelope = invoke_json(
+        [*_permission_args("add-permission", [permission]), "--allow-unknown-fields"],
+        expect_exit=2,
+    )
+    assert envelope["error"]["code"] == "INVALID_ROLE_INPUT"
+    assert f"permissions[0].{field}" in envelope["error"]["message"]
+    mock_target.factory.assert_not_called()
+
+
+def test_empty_user_selector_is_not_an_implicit_wildcard(mock_target, invoke_json):
+    permission = {"action": "read_users", "users": {"users": ""}}
+    _, envelope = invoke_json(_permission_args("create", [permission]), expect_exit=2)
+    assert envelope["error"]["code"] == "INVALID_ROLE_INPUT"
+    assert "permissions[0].users.users" in envelope["error"]["message"]
+    assert "'*'" in envelope["error"]["message"]
+    mock_target.factory.assert_not_called()
+
+    permission["users"]["users"] = "*"
+    invoke_json(_permission_args("create", [permission]))
+    posted = mock_target.client._connection.post.call_args.kwargs["weaviate_object"]
+    assert posted["permissions"] == [permission]
+
+
+def test_check_permission_requires_role_when_scope_is_explicit(
+    mock_target, invoke_json
+):
+    permission = {"action": "read_roles", "roles": {"scope": "all"}}
+    _, envelope = invoke_json(
+        _permission_args("check-permission", [permission]), expect_exit=2
+    )
+    assert envelope["error"]["code"] == "INVALID_ROLE_INPUT"
+    assert "permissions[0].roles.role" in envelope["error"]["message"]
+    mock_target.factory.assert_not_called()
+
+    permission["roles"]["role"] = "*"
+    post = mock_target.client._connection.post
+    post.return_value = httpx.Response(200, json=False)
+    _, envelope = invoke_json(_permission_args("check-permission", [permission]))
+    assert post.call_args.kwargs["weaviate_object"] == permission
+    assert envelope["data"]["has_permissions"] is False
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])

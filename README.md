@@ -37,7 +37,7 @@ The CLI needs `class` to identify the collection. After correcting `name` to `cl
 
 `weaviatectl status` shows the connected server version and the three server patches in the CLI's test matrix. Commands that connect through the SDK warn on stderr and in JSON `metadata.warnings` if the server minor falls outside that window. The warning alone does not change the exit code.
 
-`role get` and `role list` report assigned permissions, not effective access. For example, `manage_namespaces` can appear on `root` in 1.39 even though namespaces were experimental. Setting that permission on a role requires 1.40 or later; use `-p 'manage_namespaces:sales'` for one namespace or `-p 'manage_namespaces:*'` for all. A grant does not enable or license namespaces.
+`role get` and `role list` report assigned permissions, not effective access. For example, `manage_namespaces` can appear on `root` in 1.39 even though namespaces were experimental. Submitting that permission requires 1.40 or later. A grant does not enable or license namespaces.
 
 ### Validate input or preview a change
 
@@ -50,7 +50,7 @@ The CLI needs `class` to identify the collection. After correcting `name` to `cl
 | `collection delete` | | Named collection to delete; no object scan |
 | `collection add-property`, `collection add-vector` | JSON or flag-based definition | Names to add or skip, or a conflict |
 | `alias update` | | Current and proposed collection |
-| `role create`, `role add-permission`, `role revoke-permission` | Permission expressions | |
+| `role create`, `role add-permission`, `role revoke-permission`, `role check-permission` | Native REST role JSON or permission array | |
 
 Use native REST field names in collection definitions. `create` and `update` read `class` case-insensitively without rewriting the document. Supply one spelling only. Offline validation reports the name you submitted; a successful create reports the canonical collection name for subsequent commands.
 
@@ -64,6 +64,17 @@ weaviatectl collection update Articles --definition-file articles.json
 ```
 
 For example, `weaviatectl collection delete PilotNotes --dry-run` checks that `PilotNotes` is a collection, not an alias. Deleting it still requires a separate `collection delete PilotNotes --yes` invocation.
+
+### Create a role from a native definition
+
+```bash
+weaviatectl role get reader --raw > role.json
+# Edit the name and permissions before creating a new role.
+weaviatectl role create --definition-file role.json --validate
+weaviatectl role create --definition-file role.json
+```
+
+For `role add-permission`, `role revoke-permission`, or `role check-permission`, pass a JSON array of permission objects rather than a whole role. See `weaviatectl guide role` for the input options and the unknown-field safeguard.
 
 ### Try it on a disposable cluster: create and read back
 
