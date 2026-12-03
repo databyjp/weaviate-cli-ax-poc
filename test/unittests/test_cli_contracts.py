@@ -6,31 +6,8 @@ from unittest.mock import patch
 import click
 import pytest
 
-from weaviate_cli.commands.collection import collection_group
 from weaviate_cli.main import main
 from weaviate_cli.runtime import AXGroup
-from weaviate_cli.specs.collection import (
-    VALID_DISTANCE_METRICS,
-    VALID_FILTER_STRATEGIES,
-    VALID_TOKENIZATIONS,
-    VALID_VECTOR_INDEX_TYPES,
-)
-
-
-@pytest.mark.parametrize(
-    ("command", "flag", "sdk_values"),
-    [
-        ("add-property", "--tokenization", VALID_TOKENIZATIONS),
-        ("add-vector", "--vector-index", VALID_VECTOR_INDEX_TYPES),
-        ("add-vector", "--distance", VALID_DISTANCE_METRICS),
-        ("add-vector", "--filter-strategy", VALID_FILTER_STRATEGIES),
-        ("update", "--filter-strategy", VALID_FILTER_STRATEGIES),
-    ],
-)
-def test_collection_flag_choices_match_sdk(command, flag, sdk_values):
-    opt = next(p for p in collection_group.commands[command].params if flag in p.opts)
-    assert isinstance(opt.type, click.Choice)
-    assert list(opt.type.choices) == sorted(sdk_values)
 
 
 @pytest.mark.parametrize(
@@ -362,17 +339,13 @@ def test_missing_required_input_never_connects(mock_target, invoke_json, command
 @pytest.mark.parametrize(
     "command",
     [
-        ["collection", "create", "Books", "--from-json", "{}"],
-        ["collection", "update", "Books", "--from-json", '{"description":"new"}'],
-        ["collection", "update", "Books", "--auto-tenant-creation", "true"],
+        ["collection", "create", "--from-json", '{"class":"Books"}'],
         [
             "collection",
             "update",
             "Books",
-            "--vector-index",
-            "hnsw",
-            "--vector-name",
-            "unknown",
+            "--definition-json",
+            '{"class":"Books","description":"new"}',
         ],
         [
             "collection",
@@ -422,9 +395,16 @@ def test_validate_never_loads_target(mock_target, invoke_cli, command):
             '{"class":"Renamed"}',
             "--dry-run",
         ],
-        ["collection", "update", "Books", "--vector-name", "x", "--dry-run"],
+        [
+            "collection",
+            "update",
+            "Books",
+            "--definition-json",
+            '{"class":"Renamed"}',
+            "--dry-run",
+        ],
+        ["collection", "create", "--from-json", '{"class":"../other"}', "--dry-run"],
         ["collection", "update", "Books", "--rq-bits", "3", "--dry-run"],
-        ["collection", "add-vector", "Books", "title", "--rq-bits", "3", "--dry-run"],
         ["collection", "add-property", "Books", "--from-json", "{}", "--validate"],
         ["role", "create", "reader", "-p", "read_mcp", "-p", "invalid", "--validate"],
     ],

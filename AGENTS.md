@@ -46,11 +46,34 @@ Both `weaviatectl` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`.
 - **Client lifecycle**: In synchronous SDK commands, validate the target and obtain any required confirmation before entering `with app.sdk_client() as client:`. Consume SDK iterators inside the block so text output can report completed work incrementally. Emit the final JSON envelope after the block so a close failure appears as a warning without changing the operation's exit code.
 - **Formatting & typing**: `make lint` checks Ruff rules and formatting (88 columns). The McCabe complexity limit is 15; document any per-function exception. `make typecheck` runs Pyright in standard mode on the package and tests.
 
+## Glossary
+
+- **Collection definition**: Includes everything defined in a collection, including index settings, replication settings and so on. A JSON input for collection creation would be a "collection definition". A Weaviate "Class" is the legacy name for a collection.
+
+- **Collection schema** (or class schema): Old name for "collection definition". More precisely, a "schema" in modern Weaviate nomenclature is the data schema definition. In other words - what properties a collection has, their data types, and so on.
+
+Where there are references to the old language, update it for clarity.
+
+## CLI validation responsibilities
+
+Each command has up to three layers of validation, through the CLI, the Python SDK and the Weaviate server. These guides determine what are the CLI's responsibilites and what are not.
+
+Generally speaking, the CLI's validation layer is to provide an additional layer of protection against undesirable behaviour. Providing a duplicative behaviour is wasteful, and brittle, as a server change will cause it to have errors.
+
+**The CLI owns how it interprets input and what it sends. The target server decides whether to accept the request.** Decide per command and input form, not per field name. `collection create --from-json` passes a collection definition dictionary to the SDK; `add-vector` adds named entries under `vectorConfig` in the fetched definition. It needs the vector names to detect conflicts, not the index settings to decide what Weaviate accepts.
+
+Following this logic, the CLI should check that the JSON is not malformed. But it is not the CLI's job to check that every field and value meet the server's requirements. If the CLI drops a supplied setting, fix the CLI translation; if the SDK or server drops it, it is a SDK / server issue. Tell the user so that they can note it. Do not add a CLI check.
+
+- **Check what the command needs to understand.** Reject malformed JSON, ambiguous input sources, and shapes the command cannot interpret. Keep safeguards such as target checks and destructive-action confirmation independent of schema validity.
+- **Delegate server semantics by default.** If the command forwards a value unchanged and the target rejects it clearly before mutation, do not mirror the server's allowed values or combinations. A newer server should not need a CLI release to accept a value the CLI does not interpret. A failure during shard initialization is not equivalent to rejection before creation.
+
+`--validate` runs the command's local checks without loading a target profile or connecting. `--dry-run` previews the same request apply would make; it may read target state but must not write, even temporarily. Neither promises that apply will succeed. On apply, preserve the server's rejection in the structured CLI error rather than replacing it with a local guess.
+
 ## Self-Documenting CLI & Discovery
 
 The CLI is intentionally self-sufficient — local `.claude/skills/` files were removed to prevent documentation drift (cross-surface routing skills live upstream in `weaviate/agent-skills`). Discovery lives directly in the binary via `-h`/`--help`, `weaviatectl guide [topic]`, and `weaviatectl guide --schema [topic]`.
 
-Help, version, and guide introspection must not import the Weaviate SDK or resolve a cluster profile. Click parses operational command arguments before loading the profile, so an invalid argument takes precedence over a malformed profile. Keep SDK-backed imports off the Click declaration path. Collection flag choices are CLI-owned and tested against the installed SDK; declarative JSON validation still uses SDK enums.
+Help, version, and guide introspection must not import the Weaviate SDK or resolve a cluster profile. Click parses operational command arguments before loading the profile, so an invalid argument takes precedence over a malformed profile. Keep SDK-backed imports off the Click declaration path. Collection definition inputs use native REST field names. `collection update` accepts a complete definition via `--definition-file` or `--definition-json`, not a patch.
 
 When adding or changing commands or options, update the implementation, Click `--help`/epilogs, unit tests, and `weaviate_cli/commands/guide.py` (when topic notes or common workflows change).
 
