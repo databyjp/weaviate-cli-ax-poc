@@ -1,6 +1,7 @@
 """Collection manager behavior, CLI contracts, and read-only mutation previews."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import call
 
 import httpx
@@ -18,6 +19,11 @@ from weaviate_cli.managers.collection_manager import CollectionManager
 
 def _live(client, record=None, *, exists=True, version="1.40.7", modules=()):
     client.collections.exists.return_value = exists
+    client._connection.get.return_value = (
+        httpx.Response(200, json={"class": "Articles"})
+        if exists
+        else httpx.Response(404)
+    )
     client.get_meta.return_value = {
         "version": version,
         "modules": {name: {} for name in modules},
@@ -33,7 +39,10 @@ def test_create_collection_from_spec(mock_client):
     _live(mock_client, exists=False)
 
     manager = CollectionManager(mock_client)
-    spec = {"class": "Articles", "vectorizer": "none"}
+    spec = {"class": "articles", "vectorizer": "none"}
+    mock_client.collections.create_from_dict.return_value = SimpleNamespace(
+        name="Articles"
+    )
     result = manager.create_collection(spec)
 
     mock_client.collections.create_from_dict.assert_called_once_with(spec)
@@ -61,7 +70,7 @@ def test_create_collection_existing_with_if_not_exists(mock_client):
 
     manager = CollectionManager(mock_client)
     result = manager.create_collection(
-        {"class": "Articles", "vectorizer": "none"}, if_not_exists=True
+        {"class": "articles", "vectorizer": "none"}, if_not_exists=True
     )
 
     assert result == {
@@ -235,7 +244,8 @@ def test_create_collection_falls_through_when_exists_is_forbidden(mock_client):
     )
 
     mock_collections = mock_client.collections
-    mock_collections.exists.side_effect = InsufficientPermissionsError(
+    mock_collections.create_from_dict.return_value = SimpleNamespace(name="Articles")
+    mock_client._connection.get.side_effect = InsufficientPermissionsError(
         httpx.Response(
             403,
             json={
@@ -309,8 +319,11 @@ def test_collection_create_from_json_and_envelope(mock_target, invoke_cli):
     mock_client = mock_target.client
     _live(mock_client, exists=False, version="1.37.1")
 
+    mock_client.collections.create_from_dict.return_value = SimpleNamespace(
+        name="Articles"
+    )
     schema = {
-        "class": "Articles",
+        "Class": "articles",
         "futureSetting": {"snake_case": 12},
         "properties": [{"newField": True}],
     }
@@ -339,6 +352,10 @@ def test_collection_create_from_file_and_stdin(mock_target, invoke_cli, tmp_path
     mock_client = mock_target.client
     _live(mock_client, exists=False, version="1.37.1")
 
+    mock_client.collections.create_from_dict.side_effect = [
+        SimpleNamespace(name="Original"),
+        SimpleNamespace(name="FromStdin"),
+    ]
     res_file = invoke_cli(
         [
             "collection",
@@ -399,6 +416,14 @@ def test_collection_create_validate_offline_and_dry_run_live(mock_target, invoke
     [
         ([], "MISSING_SCHEMA_INPUT"),
         (["--from-json", '{"name":"Articles"}'], "INVALID_COLLECTION_SPEC"),
+        (
+            ["--from-json", '{"class":"Books","CLASS":"Books"}'],
+            "INVALID_COLLECTION_SPEC",
+        ),
+        (
+            ["--from-json", '{"Class":"Books","class":"Other"}'],
+            "INVALID_COLLECTION_SPEC",
+        ),
     ],
 )
 def test_collection_create_invalid_input(mock_target, invoke_json, args, code):
@@ -421,7 +446,7 @@ def test_collection_create_text_mode_routes_errors_to_stderr(mock_target, invoke
 def test_replacing_with_ttl_requires_confirmation_before_connecting(
     mock_target, invoke_cli, key
 ):
-    definition = {"class": "Books", key: {"enabled": True, "defaultTtl": 10}}
+    definition = {"CLASS": "Books", key: {"enabled": True, "defaultTtl": 10}}
     args = [
         "collection",
         "update",
@@ -624,7 +649,9 @@ def test_collection_create_with_malformed_default_profile(
     ],
 )
 def test_create_preview(reads, invoke_preview, exists, options, expected):
-    reads.client.collections.exists.return_value = exists
+    reads.client._connection.get.return_value = (
+        httpx.Response(200, json={"class": "Books"}) if exists else httpx.Response(404)
+    )
     conflict = expected == "COLLECTION_EXISTS"
     result = invoke_preview(
         "collection",
@@ -635,7 +662,7 @@ def test_create_preview(reads, invoke_preview, exists, options, expected):
         exit_code=4 if conflict else 0,
     )
     assert result["code" if conflict else "action"] == expected
-    reads.client.collections.exists.assert_called_once_with("Books")
+    assert reads.client._connection.get.call_args.kwargs["path"] == "/schema/Books"
 
 
 @pytest.mark.parametrize(
@@ -665,7 +692,7 @@ def test_delete_preview_reads_only_the_target_schema(
 def test_forbidden_create_preview_does_not_fall_through_to_create(
     reads, invoke_preview
 ):
-    reads.client.collections.exists.side_effect = InsufficientPermissionsError(
+    reads.client._connection.get.side_effect = InsufficientPermissionsError(
         httpx.Response(403, json={"error": [{"message": "forbidden"}]})
     )
     data = invoke_preview(
@@ -673,7 +700,7 @@ def test_forbidden_create_preview_does_not_fall_through_to_create(
     )
     assert data["action"] == "create"
     assert data["already_exists"] is None
-    reads.client.collections.exists.assert_called_once_with("Books")
+    reads.client._connection.get.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -724,6 +751,23 @@ def test_reference_add_posts_supplied_fields(mock_target, invoke_cli):
     assert result.exit_code == 0, result.stdout
     assert connection.post.call_args.kwargs["path"] == "/schema/Books/properties"
     assert connection.post.call_args.kwargs["weaviate_object"] == definition
+
+
+def test_vector_wrapper_requires_unwrapping_or_explicit_name(mock_target, invoke_json):
+    args = ["collection", "add-vector", "Books"]
+    vector = {"vectorizer": {"none": {}}}
+    wrapped = {"vectorConfig": {"title": vector}}
+    _, rejected = invoke_json(
+        [*args, "--from-json", json.dumps(wrapped)], expect_exit=2
+    )
+    assert rejected["error"]["code"] == "INVALID_VECTOR_SPEC"
+    assert "VECTOR_NAME" in rejected["error"]["hint"]
+    mock_target.config.get_client.assert_not_called()
+
+    _, valid = invoke_json(
+        [*args, "vectorConfig", "--from-json", json.dumps(vector), "--validate"]
+    )
+    assert valid["data"]["vectors"] == {"vectorConfig": vector}
 
 
 def test_vector_preview_partitions_requested_names(reads, invoke_preview):

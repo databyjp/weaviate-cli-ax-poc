@@ -1,4 +1,5 @@
 import copy
+import re
 from typing import Any
 
 from weaviate_cli.errors import CLIError, ExitCode
@@ -55,16 +56,26 @@ def require_name(document: dict[str, Any], field: str, error_code: str) -> str:
     return name
 
 
-def parse_collection_json(raw: str, *, source: str = "input") -> dict[str, Any]:
-    """Read a collection definition and its target without interpreting server fields."""
+def parse_collection_json(
+    raw: str, *, source: str = "input"
+) -> tuple[str, dict[str, Any]]:
+    """Return the submitted name and the unmodified collection definition."""
     definition = parse_json_object(raw, source=source, label="Collection definition")
-    collection_name(definition)
-    return definition
+    return collection_name(definition), definition
 
 
 def collection_name(definition: dict[str, Any]) -> str:
-    """Read the literal path segment used for the SDK's existence check."""
-    name = require_name(definition, "class", "INVALID_COLLECTION_SPEC")
+    """Read one case-insensitive 'class' field without rewriting the request."""
+    keys = [key for key in definition if re.fullmatch("class", key, re.IGNORECASE)]
+    if len(keys) > 1:
+        raise CLIError(
+            "INVALID_COLLECTION_SPEC",
+            f"Specify 'class' only once; found {', '.join(keys)}.",
+            exit_code=ExitCode.USAGE,
+        )
+    name = require_name(
+        definition, keys[0] if keys else "class", "INVALID_COLLECTION_SPEC"
+    )
     if name in (".", "..") or any(char in name for char in "/\\?#%"):
         raise CLIError(
             "INVALID_COLLECTION_SPEC",

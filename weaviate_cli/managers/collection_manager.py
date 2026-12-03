@@ -28,6 +28,11 @@ def _enum_str(value: object) -> str:
     return str(getattr(value, "value", value))
 
 
+def _canonical_collection_name(collection: str) -> str:
+    namespace, separator, name = collection.rpartition(":")
+    return namespace + separator + name[:1].upper() + name[1:]
+
+
 class CollectionManager:
     """Adapter for collection DDL and operational config updates."""
 
@@ -82,51 +87,54 @@ class CollectionManager:
             target = target.with_tenant(tenant)
         return len(target)
 
-    def get_collection(self, collection: str) -> dict[str, Any]:
-        """Return the native /v1/schema dict for a single collection."""
+    def _find_collection(self, collection: str) -> dict[str, Any] | None:
         # The typed SDK schema discards unknown fields and renames some index
         # settings. Use the authenticated SDK transport without that conversion.
-        namespace, separator, name = collection.rpartition(":")
-        canonical = namespace + separator + name[:1].upper() + name[1:]
         response = executor.result(
             self.client._connection.get(
-                path=f"/schema/{canonical}",
+                path=f"/schema/{_canonical_collection_name(collection)}",
                 status_codes=_ExpectedStatusCodes(
                     ok_in=[200, 404], error="get collection schema"
                 ),
             )
         )
-        if response.status_code == 404:
+        return None if response.status_code == 404 else response.json()
+
+    def get_collection(self, collection: str) -> dict[str, Any]:
+        """Return the native /v1/schema dict for a single collection."""
+        definition = self._find_collection(collection)
+        if definition is None:
             raise CLIError(
                 code="COLLECTION_NOT_FOUND",
                 message=f"Collection '{collection}' does not exist.",
                 exit_code=ExitCode.NOT_FOUND,
                 hint="Run 'weaviatectl collection list' to see existing collections.",
             )
-        return response.json()
+        return definition
 
     def plan_create(
         self,
         spec: dict[str, Any],
         *,
         if_not_exists: bool = False,
-    ) -> bool | None:
-        """Check for conflict without creating. Return None if RBAC conceals existence."""
+    ) -> tuple[str, bool | None]:
+        """Return the existing name or requested target, and None for existence if RBAC hides it."""
         collection = collection_name(spec)
 
         try:
-            exists = self.client.collections.exists(collection)
+            existing = self._find_collection(collection)
         except (InsufficientPermissionsError, MissingScopeError):
             # Caller may lack read_collections (either create-only RBAC or unauthorized).
             # Fall through to create_from_dict so the server evaluates create_collections.
-            exists = None
+            return collection, None
         except UnexpectedStatusCodeError as exc:
-            if getattr(exc, "status_code", None) == 403:
-                exists = None
-            else:
-                raise
+            if exc.status_code == 403:
+                return collection, None
+            raise
 
-        if exists and not if_not_exists:
+        if existing is None:
+            return collection, False
+        if not if_not_exists:
             raise CLIError(
                 code="COLLECTION_EXISTS",
                 message=f"Collection '{collection}' already exists.",
@@ -137,32 +145,37 @@ class CollectionManager:
                 ),
             )
 
-        return exists
+        return existing["class"], True
 
     def create_collection(
         self, spec: dict[str, Any], *, if_not_exists: bool = False
     ) -> dict[str, Any]:
         """Create a collection unless the preflight found an idempotent match."""
-        exists = self.plan_create(spec, if_not_exists=if_not_exists)
-        collection = spec["class"]
+        collection, exists = self.plan_create(spec, if_not_exists=if_not_exists)
         if exists:
             return {"collection": collection, "created": False, "already_exists": True}
         try:
-            self.client.collections.create_from_dict(spec)
+            created = self.client.collections.create_from_dict(spec)
         except UnexpectedStatusCodeError as exc:
             if (
                 if_not_exists
                 and getattr(exc, "status_code", None) in (409, 422)
                 and "already exists" in str(exc).lower()
             ):
+                # A concurrent create may now be visible. A create-only role
+                # cannot read its schema; use the canonical request name then.
+                if exists is False:
+                    collection, exists = self.plan_create(spec, if_not_exists=True)
                 return {
-                    "collection": collection,
+                    "collection": collection
+                    if exists
+                    else _canonical_collection_name(collection),
                     "created": False,
                     "already_exists": True,
                 }
             raise
         return {
-            "collection": collection,
+            "collection": created.name,
             "created": True,
             "already_exists": False,
         }

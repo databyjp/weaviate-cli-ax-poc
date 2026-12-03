@@ -52,7 +52,9 @@ The CLI needs `class` to identify the collection. After correcting `name` to `cl
 | `alias update` | | Current and proposed collection |
 | `role create`, `role add-permission`, `role revoke-permission` | Permission expressions | |
 
-Use native REST field names in collection definitions; the CLI does not rewrite aliases. For `collection update`, export the complete definition, edit it, then submit it. The CLI does not merge patches or accept individual update flags. If the definition enables object TTL, apply requires `--yes` because it can delete objects.
+Use native REST field names in collection definitions. `create` and `update` read `class` case-insensitively without rewriting the document. Supply one spelling only. Offline validation reports the name you submitted; a successful create reports the canonical collection name for subsequent commands.
+
+For `collection update`, export the complete definition, edit it, then submit it. The CLI does not merge patches or accept individual update flags. If the definition enables object TTL, apply requires `--yes` because it can delete objects.
 
 ```bash
 weaviatectl collection get Articles --no-json > articles.json

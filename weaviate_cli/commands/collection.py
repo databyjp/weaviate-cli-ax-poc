@@ -207,8 +207,7 @@ def create_collection_cli(
         )
 
     raw_json, source = _read_schema_input(from_file, from_json)
-    prepared_spec = parse_collection_json(raw_json, source=source)
-    collection_name = prepared_spec["class"]
+    collection_name, prepared_spec = parse_collection_json(raw_json, source=source)
     if validate:
         app.valid_input(collection=collection_name, schema=prepared_spec)
         return
@@ -219,7 +218,7 @@ def create_collection_cli(
     with app.sdk_client() as client:
         collection_man = CollectionManager(client)
         if dry_run:
-            exists = collection_man.plan_create(
+            collection_name, exists = collection_man.plan_create(
                 prepared_spec, if_not_exists=if_not_exists
             )
         else:
@@ -245,6 +244,7 @@ def create_collection_cli(
         return
 
     def _render_create_text() -> None:
+        collection_name = result["collection"]
         if result["already_exists"]:
             click.echo(
                 f"Collection '{collection_name}' already exists (skipped via --if-not-exists)."
@@ -516,14 +516,14 @@ def add_property_cli(
     type=str,
     default=None,
     metavar="PATH|-",
-    help="Path to a vectorConfig JSON file, or '-' to read from stdin.",
+    help="Read the same JSON forms as --from-json from a file, or '-' for stdin.",
 )
 @click.option(
     "--from-json",
     type=str,
     default=None,
     metavar="JSON",
-    help="Inline vectorConfig JSON (either {name: config} map or single config when VECTOR_NAME is passed).",
+    help="Pass a {name: config} map without an outer vectorConfig key, or one config with an explicit VECTOR_NAME.",
 )
 @click.option(
     "--vectorizer",
@@ -636,6 +636,13 @@ def add_vector_cli(
             label="Vector definition",
             hint='Pass a map like {"title_vec": {"vectorizer": {"none": {}}}}.',
         )
+        if vector_name is None and raw_spec.keys() == {"vectorConfig"}:
+            raise CLIError(
+                "INVALID_VECTOR_SPEC",
+                "Ambiguous outer 'vectorConfig' key.",
+                exit_code=ExitCode.USAGE,
+                hint="Pass the contents of 'vectorConfig', not the outer object. To add a vector literally named 'vectorConfig', pass it as VECTOR_NAME with its config.",
+            )
         prepared_vectors = (
             {vector_name: raw_spec} if vector_name is not None else raw_spec
         )
@@ -831,8 +838,8 @@ def update_collection_cli(
     raw, source = _read_schema_input(
         definition_file, definition_json, label="Collection definition"
     )
-    definition = parse_collection_json(raw, source=source)
-    if definition["class"] != name:
+    definition_name, definition = parse_collection_json(raw, source=source)
+    if definition_name != name:
         raise CLIError(
             "TARGET_MISMATCH",
             f"Definition 'class' must match target '{name}'.",

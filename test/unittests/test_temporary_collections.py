@@ -1,6 +1,8 @@
 from contextlib import ExitStack
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import httpx
 import pytest
 
 from test.temporary_collections import temporary_collection, temporary_name
@@ -18,12 +20,23 @@ def test_partial_setup_does_not_claim_a_preexisting_collection():
     owned = temporary_name("Owned")
     preexisting = temporary_name("Collision")
     existing = {preexisting, "Unrelated"}
+
+    def find_collection(*, path, status_codes):
+        name = path.removeprefix("/schema/")
+        return (
+            httpx.Response(200, json={"class": name})
+            if name in existing
+            else httpx.Response(404)
+        )
+
+    def create_collection(schema):
+        name = schema["class"]
+        existing.add(name)
+        return SimpleNamespace(name=name)
+
     sdk = Mock()
-    sdk.collections.exists.side_effect = existing.__contains__
-    sdk.collections.create_from_dict.side_effect = lambda schema: existing.add(
-        schema["class"]
-    )
-    sdk._connection.get.return_value.json.return_value = {"class": owned}
+    sdk._connection.get.side_effect = find_collection
+    sdk.collections.create_from_dict.side_effect = create_collection
     sdk.collections.delete.side_effect = existing.remove
     manager = CollectionManager(sdk)
     with (
