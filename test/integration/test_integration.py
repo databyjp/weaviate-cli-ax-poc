@@ -1,4 +1,6 @@
 import json
+import os
+import uuid
 
 import pytest
 import weaviate.classes.config as wvc
@@ -81,6 +83,29 @@ def test_create_reports_server_schema_rejection(client, fields, error_field):
     assert error["code"] == "SERVER_VALIDATION_ERROR"
     assert error_field in error["message"]
     assert not client.collections.exists(name)
+
+
+def test_backup_create_rejects_unknown_include_without_starting_job(
+    create_temp_collection,
+):
+    existing = create_temp_collection("BackupInclude", {"vectorizer": "none"})
+    missing = temporary_name("BackupIncludeMissing")
+    backup_id = f"integration-invalid-include-{uuid.uuid4().hex}"
+    backend = os.environ.get("WEAVIATE_TEST_BACKUP_BACKEND", "s3")
+    runner = CliRunner()
+    args = [backup_id, "--backend", backend]
+    submitted = runner.invoke(
+        main,
+        ["--json", "backup", "create", *args, "--include", f"{existing},{missing}"],
+    )
+    assert submitted.exit_code == 2, submitted.output
+    error = json.loads(submitted.stdout)["error"]
+    assert error["code"] == "SERVER_VALIDATION_ERROR"
+    assert missing in error["message"]
+
+    status = runner.invoke(main, ["--json", "backup", "get", *args])
+    assert status.exit_code == 4, status.output
+    assert json.loads(status.stdout)["error"]["code"] == "NOT_FOUND"
 
 
 def test_add_property_and_vector(collection_manager, create_temp_collection):

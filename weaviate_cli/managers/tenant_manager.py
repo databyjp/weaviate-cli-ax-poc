@@ -1,6 +1,5 @@
 from collections.abc import Sequence
 
-import semver
 from weaviate import WeaviateClient
 from weaviate.collections import Collection
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
@@ -64,18 +63,6 @@ def _mutation_names(tenants: Sequence[str]) -> list[str]:
             exit_code=ExitCode.USAGE,
         )
     return list(dict.fromkeys(tenants))
-
-
-def _read_tenants_by_names(
-    col: Collection, names: list[str], *, version: semver.Version, batch: bool = False
-) -> dict:
-    """Verify only requested names. Use a batch only when missing rows cannot imply success."""
-    if version < semver.Version(1, 25, 0):
-        all_tenants = col.tenants.get()
-        return {name: all_tenants[name] for name in names if name in all_tenants}
-    if batch:
-        return col.tenants.get_by_names(names)
-    return _named_tenants(col, names)
 
 
 def _tenant_filter_state(state: str | None) -> TenantActivityStatus | None:
@@ -147,7 +134,6 @@ class TenantManager:
                 "tenants_created": 0,
                 "message": f"No new tenants to create for collection '{col.name}'",
             }
-        version = semver.Version.parse(self.client.get_meta()["version"])
         new_tenants = [
             Tenant(name=name, activity_status=target_status)
             for name in new_tenant_names
@@ -162,7 +148,6 @@ class TenantManager:
 
         self._verify_tenant_creation(
             collection=col,
-            version=version,
             new_tenant_names=new_tenant_names,
             expected_status=target_status,
         )
@@ -177,14 +162,12 @@ class TenantManager:
     def _verify_tenant_creation(
         self,
         collection: Collection,
-        version: semver.Version,
         new_tenant_names: list[str],
         expected_status: TenantActivityStatus,
     ) -> None:
         """Verify all requested tenants were created with correct status."""
-        created_tenants = _read_tenants_by_names(
-            collection, new_tenant_names, version=version, batch=True
-        )
+        # A denied row omitted by the batch lookup still fails verification.
+        created_tenants = collection.tenants.get_by_names(new_tenant_names)
         missing = [name for name in new_tenant_names if name not in created_tenants]
         if missing:
             raise CLIError(
@@ -206,9 +189,8 @@ class TenantManager:
         names = _mutation_names(tenants)
         col = self._require_mt_collection(collection)
         _named_tenants(col, names, require_all=True)
-        version = semver.Version.parse(self.client.get_meta()["version"])
         col.tenants.remove(names)
-        remaining = _read_tenants_by_names(col, names, version=version)
+        remaining = _named_tenants(col, names)
         if remaining:
             raise CLIError(
                 "TENANT_DELETE_UNVERIFIED",
@@ -347,7 +329,6 @@ class TenantManager:
         col = self._require_mt_collection(collection)
         target_status = TENANT_MUTABLE_STATE_MAP[state]
         existing_tenants = _named_tenants(col, names, require_all=True)
-        version = semver.Version.parse(self.client.get_meta()["version"])
 
         tenants_to_update = [
             (
@@ -358,7 +339,7 @@ class TenantManager:
             for name, tenant in existing_tenants.items()
         ]
         col.tenants.update(tenants_to_update)
-        observed_tenants = _read_tenants_by_names(col, names, version=version)
+        observed_tenants = _named_tenants(col, names)
         if existing_tenants.keys() != observed_tenants.keys():
             raise CLIError(
                 "TENANT_UPDATE_UNVERIFIED",

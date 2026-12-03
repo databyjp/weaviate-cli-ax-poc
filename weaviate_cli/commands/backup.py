@@ -133,6 +133,15 @@ def list_backups_cli(
     app.ok(result, text_renderer=lambda: _render_backups(result))
 
 
+def _literal_collections(
+    ctx: click.Context, param: click.Parameter, value: str | None
+) -> list[str] | None:
+    names = unqualified_collections(ctx, param, value)
+    if names and any("*" in name or "?" in name for name in names):
+        raise click.BadParameter("Use literal collection names, not wildcard patterns.")
+    return names
+
+
 @backup_group.command(
     "create",
     epilog=(
@@ -147,8 +156,8 @@ def list_backups_cli(
 @click.option(
     "--include",
     default=None,
-    callback=unqualified_collections,
-    help="Comma separated list of collections to include in the backup.",
+    callback=_literal_collections,
+    help="Comma-separated list of literal collection names to include in the backup.",
 )
 @click.option(
     "--exclude",

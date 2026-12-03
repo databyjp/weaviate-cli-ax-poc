@@ -60,25 +60,9 @@ def require_server_version(client, minimum: str, feature: str) -> None:
             "UNKNOWN_SERVER_VERSION",
             f"Cannot verify that {feature} is supported: server version unavailable.",
         )
-    if is_version_older_than(version, minimum):
+    if semver.Version.parse(version) < semver.Version.parse(minimum):
         raise CLIError(
             "UNSUPPORTED_SERVER_VERSION",
             f"{feature} requires Weaviate {minimum} or later; the server reports {version}.",
             exit_code=ExitCode.USAGE,
         )
-
-
-def older_than_version(client, minimum_version):
-    client_version = client.get_meta()["version"]
-    if "-" in client_version:
-        client_version = client_version.split("-")[0]
-    return is_version_older_than(client_version, minimum_version)
-
-
-def is_version_older_than(version, check_version):
-    return (
-        semver.Version.compare(
-            semver.Version.parse(version), semver.Version.parse(check_version)
-        )
-        < 0
-    )

@@ -61,20 +61,11 @@ def test_delete_role_still_exists(role_manager, mock_client):
     assert exc.value.exit_code == ExitCode.RUNTIME
 
 
-def test_get_roles_rejects_unsupported_user_type(role_manager, mock_client):
-    mock_client.get_meta.return_value = {"version": "1.30.0"}
+def test_get_roles_rejects_unsupported_user_type(role_manager):
     with pytest.raises(CLIError) as exc:
         role_manager.get_roles_from_user("reader", "unknown")
     assert exc.value.code == "INVALID_USER_TYPE"
     assert exc.value.exit_code == ExitCode.USAGE
-
-
-def test_get_roles_uses_untyped_endpoint_before_130(role_manager, mock_client):
-    mock_client.get_meta.return_value = {"version": "1.29.9"}
-    roles = role_manager.get_roles_from_user("reader")
-    assert roles is mock_client.users.get_assigned_roles.return_value
-    mock_client.users.get_assigned_roles.assert_called_once_with(user_id="reader")
-    mock_client.users.db.get_assigned_roles.assert_not_called()
 
 
 def test_role_permission_projection():
@@ -519,7 +510,6 @@ def test_role_mutation_output(mock_target, invoke_cli, mode, action, kind):
         ),
     }[kind]
     verb = "assigned to" if action == "assign" else "revoked from"
-    mock_target.client.get_meta.return_value = {"version": "1.30.0"}
     with patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"):
         result = invoke_cli(
             [mode, "role", action, *target, "--role", "viewer", "--role", "writer"]
@@ -541,18 +531,6 @@ def test_role_mutation_output(mock_target, invoke_cli, mode, action, kind):
         }
     else:
         assert result.stdout == message + "\n"
-
-
-def test_role_revoke_unsupported_server_output(mock_target, invoke_json):
-    mock_target.client.get_meta.return_value = {"version": "1.29.0"}
-    with patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"):
-        _, envelope = invoke_json(
-            "role revoke --user alex --role viewer", expect_exit=2
-        )
-    assert (
-        envelope["data"] is None and envelope["error"]["code"] == "UNSUPPORTED_SERVER"
-    )
-    assert not mock_target.client.users.method_calls
 
 
 def test_missing_role(mock_target, invoke_json):
@@ -592,16 +570,6 @@ def test_revoke_role_rejects_affected_sdk(user_manager, monkeypatch):
     with pytest.raises(Exception, match=r"4\.25\.0"):
         user_manager.revoke_role(("reader",), "alex")
     assert not user_manager.client.method_calls
-
-
-def test_revoke_role_rejects_pre_130(user_manager):
-    role_name = ("test_role",)
-    user_name = "test_user"
-    user_manager.client.get_meta.return_value = {"version": "1.29.0"}
-
-    with pytest.raises(Exception, match=r"1\.30\.0"):
-        user_manager.revoke_role(role_name, user_name, "db")
-    user_manager.client.users.revoke_roles.assert_not_called()
 
 
 def test_get_user_assignments_from_role(user_manager):
@@ -684,17 +652,15 @@ def test_invalid_user_operation(user_manager, method, args, kwargs, code):
 
 
 @pytest.mark.parametrize(
-    "method,user_type,server_version,sdk_path",
+    "method,user_type,sdk_path",
     [
-        ("add_role", "db", "1.29.0", "assign_roles"),
-        ("add_role", "db", "1.30.0", "db.assign_roles"),
-        ("add_role", "oidc", "1.30.0", "oidc.assign_roles"),
-        ("revoke_role", "db", "1.30.0", "db.revoke_roles"),
-        ("revoke_role", "oidc", "1.30.0", "oidc.revoke_roles"),
+        ("add_role", "db", "db.assign_roles"),
+        ("add_role", "oidc", "oidc.assign_roles"),
+        ("revoke_role", "db", "db.revoke_roles"),
+        ("revoke_role", "oidc", "oidc.revoke_roles"),
     ],
 )
-def test_user_role_dispatch(user_manager, method, user_type, server_version, sdk_path):
-    user_manager.client.get_meta.return_value = {"version": server_version}
+def test_user_role_dispatch(user_manager, method, user_type, sdk_path):
     getattr(user_manager, method)(("reader",), "alice", user_type)
     assert user_manager.client.users.method_calls == [
         attrgetter(sdk_path)(call)(user_id="alice", role_names=["reader"])

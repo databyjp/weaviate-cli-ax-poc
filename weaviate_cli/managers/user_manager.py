@@ -9,7 +9,6 @@ from weaviate import WeaviateClient
 from weaviate.users.users import OwnUser, UserDB
 
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.version import older_than_version
 
 
 def _format_optional_timestamp(value: Any) -> str | None:
@@ -187,11 +186,7 @@ class UserManager:
                 f"Unsupported user type: {user_type}",
                 exit_code=ExitCode.USAGE,
             )
-        if older_than_version(self.client, "1.30.0"):
-            self.client.users.assign_roles(
-                user_id=user_name, role_names=list(role_name)
-            )
-        elif user_type == "db":
+        if user_type == "db":
             self.client.users.db.assign_roles(
                 user_id=user_name, role_names=list(role_name)
             )
@@ -222,12 +217,6 @@ class UserManager:
                 "UNSUPPORTED_CLIENT",
                 "Typed role revocation requires weaviate-client 4.25.0 or later.",
                 exit_code=ExitCode.CONNECTIVITY,
-            )
-        if older_than_version(self.client, "1.30.0"):
-            raise CLIError(
-                "UNSUPPORTED_SERVER",
-                "Typed role revocation requires Weaviate 1.30.0 or later.",
-                exit_code=ExitCode.USAGE,
             )
         if user_type == "db":
             self.client.users.db.revoke_roles(
