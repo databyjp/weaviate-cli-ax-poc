@@ -26,12 +26,6 @@ from weaviate_cli.runtime import (
     validate_option,
     yes_option,
 )
-from weaviate_cli.specs.async_replication import (
-    ASYNC_REPLICATION_CONFIG_HELP,
-    parse_async_replication_config,
-)
-
-FILTER_STRATEGIES = ("acorn", "pathseer", "sweeping")
 
 
 def _resolve_spec_input(
@@ -77,7 +71,7 @@ def _read_schema_input(
                 code="FILE_NOT_FOUND",
                 message=f"{label} file '{from_file}' does not exist or is not a file.",
                 exit_code=ExitCode.USAGE,
-                hint="Provide an existing JSON file path to --from-file or pass '-' to read from stdin.",
+                hint="Provide an existing JSON file path, or pass '-' to read from stdin.",
             )
         return path.read_text(encoding="utf-8"), str(path)
     assert from_json is not None
@@ -132,12 +126,9 @@ def collection_group() -> None:
         "  # Create a collection from a JSON file (or '-' for stdin)\n"
         "  weaviatectl collection create --from-file schema.json\n"
         "\n\b\n"
-        "  # Override the collection name from a file or pass inline JSON\n"
-        "  weaviatectl collection create ArticlesV2 --from-file schema.json\n"
         '  weaviatectl collection create --from-json \'{"class": "Articles", "vectorConfig": {"default": {"vectorizer": {"none": {}}}}}\''
     ),
 )
-@click.argument("name", required=False, default=None)
 @click.option(
     "--from-file",
     type=str,
@@ -168,7 +159,6 @@ def collection_group() -> None:
 )
 def create_collection_cli(
     app: CommandContext,
-    name: str | None,
     from_file: str | None,
     from_json: str | None,
     template: bool,
@@ -179,12 +169,8 @@ def create_collection_cli(
     """Create a collection from a Weaviate /v1/schema JSON definition."""
     from weaviate_cli.managers.collection_manager import CollectionManager
     from weaviate_cli.specs.collection import (
-        SCHEMA_MODULE_HINT,
-        extract_referenced_modules,
         get_collection_template,
         parse_collection_json,
-        validate_collection_spec,
-        validate_enabled_modules,
     )
 
     # --template prints raw valid JSON directly so `... --template > schema.json`
@@ -200,8 +186,6 @@ def create_collection_cli(
                 )
             )
         starter = get_collection_template()
-        if name:
-            starter["class"] = name
         click.echo(json.dumps(starter, indent=2))
         return
 
@@ -223,54 +207,17 @@ def create_collection_cli(
         )
 
     raw_json, source = _read_schema_input(from_file, from_json)
-    raw_spec = parse_collection_json(raw_json, source=source)
-
-    # Stage 1: local structural and semantic validation (offline).
-    prepared_spec, issues = validate_collection_spec(
-        raw_spec,
-        name_override=name,
-    )
-    if issues:
-        raise CLIError(
-            code="INVALID_COLLECTION_SPEC",
-            message=f"Collection schema validation failed with {len(issues)} issue(s).",
-            exit_code=ExitCode.USAGE,
-            issues=issues,
-            hint="Run 'weaviatectl collection create --template' for a valid /v1/schema example.",
-        )
-
-    collection_name = str(prepared_spec["class"])
-
+    prepared_spec = parse_collection_json(raw_json, source=source)
+    collection_name = prepared_spec["class"]
     if validate:
         app.valid_input(collection=collection_name, schema=prepared_spec)
         return
 
     exists = None
     result = None
-    # Stage 2: live cluster preflight (enabled modules + conflict check).
+    # Check existence on the resolved target.
     with app.sdk_client() as client:
         collection_man = CollectionManager(client)
-        available_modules = collection_man.get_available_modules()
-        if available_modules is not None:
-            live_issues = []
-            validate_enabled_modules(
-                extract_referenced_modules(prepared_spec),
-                available_modules,
-                live_issues,
-                hint_suffix=SCHEMA_MODULE_HINT,
-            )
-            if live_issues:
-                raise CLIError(
-                    code="INVALID_COLLECTION_SPEC",
-                    message=(
-                        f"Cluster compatibility validation failed with "
-                        f"{len(live_issues)} issue(s)."
-                    ),
-                    exit_code=ExitCode.USAGE,
-                    issues=live_issues,
-                    hint='Update the module names in your schema or use \'"vectorConfig": {"default": {"vectorizer": {"none": {}}}}\'.',
-                )
-
         if dry_run:
             exists = collection_man.plan_create(
                 prepared_spec, if_not_exists=if_not_exists
@@ -288,6 +235,7 @@ def create_collection_cli(
             collection=collection_name,
             already_exists=exists,
             schema=prepared_spec,
+            text_details=prepared_spec if action == "create" else None,
             message=(
                 f"Would attempt to create collection '{collection_name}'; read permission is required to check existence."
                 if exists is None
@@ -376,7 +324,7 @@ def get_collection_cli(app: CommandContext, name: str) -> None:
         '  weaviatectl collection add-property Articles --from-json \'{"name": "meta", "dataType": ["object"], "nestedProperties": [{"name": "source", "dataType": ["text"]}]}\''
     ),
 )
-@click.argument("collection", shell_complete=collection_name_complete)
+@click.argument("collection", type=COLLECTION, shell_complete=collection_name_complete)
 @click.option(
     "--from-file",
     type=str,
@@ -413,19 +361,7 @@ def get_collection_cli(app: CommandContext, name: str) -> None:
 )
 @click.option(
     "--tokenization",
-    type=click.Choice(
-        [
-            "field",
-            "gse",
-            "gse_ch",
-            "kagome_ja",
-            "kagome_kr",
-            "lowercase",
-            "trigram",
-            "whitespace",
-            "word",
-        ]
-    ),
+    type=str,
     default=None,
     help="Tokenization strategy for text properties.",
 )
@@ -443,16 +379,6 @@ def get_collection_cli(app: CommandContext, name: str) -> None:
     "--index-range-filters/--no-index-range-filters",
     default=None,
     help="Enable or disable range filter index (int/number/date).",
-)
-@click.option(
-    "--skip-vectorization/--no-skip-vectorization",
-    default=None,
-    help="Skip this property during automatic vectorization.",
-)
-@click.option(
-    "--vectorize-property-name/--no-vectorize-property-name",
-    default=None,
-    help="Include or exclude the property name during vectorization.",
 )
 @click.option(
     "--if-not-exists",
@@ -474,15 +400,13 @@ def add_property_cli(
     index_filterable: bool | None,
     index_searchable: bool | None,
     index_range_filters: bool | None,
-    skip_vectorization: bool | None,
-    vectorize_property_name: bool | None,
     validate: bool,
     dry_run: bool,
     if_not_exists: bool,
 ) -> None:
     """Add a property or cross-reference to an existing collection."""
     from weaviate_cli.managers.collection_manager import CollectionManager
-    from weaviate_cli.specs.collection import parse_json_object, validate_property_spec
+    from weaviate_cli.specs.collection import parse_json_object, require_name
     from weaviate_cli.specs.collection.from_flags import property_spec_from_flags
 
     using_flags = any(
@@ -494,8 +418,6 @@ def add_property_cli(
             index_filterable,
             index_searchable,
             index_range_filters,
-            skip_vectorization,
-            vectorize_property_name,
         )
     ) or bool(data_types)
 
@@ -535,52 +457,38 @@ def add_property_cli(
             index_filterable=index_filterable,
             index_searchable=index_searchable,
             index_range_filters=index_range_filters,
-            skip_vectorization=skip_vectorization,
-            vectorize_property_name=vectorize_property_name,
         )
 
-    prepared_spec, issues = validate_property_spec(raw_spec)
-    if issues:
-        raise CLIError(
-            code="INVALID_PROPERTY_SPEC",
-            message=f"Property validation failed with {len(issues)} issue(s).",
-            exit_code=ExitCode.USAGE,
-            issues=issues,
-            hint='Example: {"name": "tags", "dataType": ["text[]"]} or --name tags --data-type text[].',
-        )
-
+    require_name(raw_spec, "name", "INVALID_PROPERTY_SPEC")
     if validate:
-        app.valid_input(collection=collection, property=prepared_spec)
+        app.valid_input(collection=collection, property=raw_spec)
         return
 
     with app.sdk_client() as client:
         collection_man = CollectionManager(client)
-        operation = (
-            collection_man.plan_property_addition
-            if dry_run
-            else collection_man.add_property
+        result = collection_man.add_property(
+            collection, raw_spec, dry_run=dry_run, if_not_exists=if_not_exists
         )
-        result = operation(collection, prepared_spec, if_not_exists=if_not_exists)
 
     if dry_run:
         action = "skip" if result["already_exists"] else "add"
         app.dry_run(
             action=action,
             **result,
-            message=f"Would {action} {result['kind']} '{result['property']}' on '{collection}'.",
+            text_details=result["definition"] if action == "add" else None,
+            message=f"Would {action} property '{result['property']}' on '{collection}'.",
         )
         return
 
     def _render_add_prop_text() -> None:
-        kind = result["kind"].capitalize()
         if result["already_exists"]:
             click.echo(
-                f"{kind} '{result['property']}' already exists in collection '{collection}' "
+                f"Property '{result['property']}' already exists in collection '{collection}' "
                 "(skipped via --if-not-exists)."
             )
         else:
             click.echo(
-                f"{kind} '{result['property']}' added to collection '{collection}'."
+                f"Property '{result['property']}' added to collection '{collection}'."
             )
 
     app.ok(result, text_renderer=_render_add_prop_text)
@@ -601,7 +509,7 @@ def add_property_cli(
         '  weaviatectl collection add-vector Articles --from-json \'{"title_vec": {"vectorizer": {"none": {}}, "vectorIndexType": "hfresh"}}\''
     ),
 )
-@click.argument("collection", shell_complete=collection_name_complete)
+@click.argument("collection", type=COLLECTION, shell_complete=collection_name_complete)
 @click.argument("vector_name", required=False, default=None)
 @click.option(
     "--from-file",
@@ -632,13 +540,13 @@ def add_property_cli(
 )
 @click.option(
     "--vector-index",
-    type=click.Choice(["dynamic", "flat", "hfresh", "hnsw", "none"]),
+    type=str,
     default=None,
     help="Vector index type (hnsw, flat, hfresh, dynamic).",
 )
 @click.option(
     "--distance",
-    type=click.Choice(["cosine", "dot", "hamming", "l2-squared", "manhattan"]),
+    type=str,
     default=None,
     help="Vector distance metric (e.g. cosine, dot, l2-squared).",
 )
@@ -656,7 +564,7 @@ def add_property_cli(
 )
 @click.option(
     "--filter-strategy",
-    type=click.Choice(FILTER_STRATEGIES),
+    type=str,
     default=None,
     help="HNSW filter strategy (PathSeer requires Weaviate 1.40.0+).",
 )
@@ -687,14 +595,7 @@ def add_vector_cli(
 ) -> None:
     """Add one or more named vectors to an existing collection."""
     from weaviate_cli.managers.collection_manager import CollectionManager
-    from weaviate_cli.managers.collection_sdk import build_vector_configs
-    from weaviate_cli.specs.collection import (
-        VECTOR_MODULE_HINT,
-        extract_referenced_modules,
-        parse_json_object,
-        validate_enabled_modules,
-        validate_vector_add_spec,
-    )
+    from weaviate_cli.specs.collection import parse_json_object
     from weaviate_cli.specs.collection.from_flags import vector_add_spec_from_flags
 
     using_flags = any(
@@ -735,12 +636,17 @@ def add_vector_cli(
             label="Vector definition",
             hint='Pass a map like {"title_vec": {"vectorizer": {"none": {}}}}.',
         )
-        prepared_vectors, issues = validate_vector_add_spec(
-            raw_spec,
-            vector_name=vector_name,
+        prepared_vectors = (
+            {vector_name: raw_spec} if vector_name is not None else raw_spec
         )
     else:
         assert vector_name is not None
+        if rq_bits is not None and quantizer not in (None, "rq"):
+            raise CLIError(
+                "CONFLICTING_OPTIONS",
+                "--rq-bits applies only to --quantizer rq.",
+                exit_code=ExitCode.USAGE,
+            )
         vec_def = vector_add_spec_from_flags(
             vectorizer=vectorizer,
             source_properties=source_properties,
@@ -751,62 +657,33 @@ def add_vector_cli(
             filter_strategy=filter_strategy,
         )
 
-        prepared_vectors, issues = validate_vector_add_spec(
-            vec_def,
-            vector_name=vector_name,
-        )
+        prepared_vectors = {vector_name: vec_def}
 
-    if issues:
+    if not prepared_vectors or not all(
+        name.strip() and isinstance(config, dict)
+        for name, config in prepared_vectors.items()
+    ):
         raise CLIError(
-            code="INVALID_VECTOR_SPEC",
-            message=f"Vector configuration validation failed with {len(issues)} issue(s).",
+            "INVALID_VECTOR_SPEC",
+            "Provide an object mapping vector names to definitions.",
             exit_code=ExitCode.USAGE,
-            issues=issues,
         )
-
-    # Check SDK constructibility before a preview reports success or opens a client.
-    # Execution builds only the additions so --if-not-exists still skips by name.
-    if validate or dry_run:
-        build_vector_configs(prepared_vectors.items())
     if validate:
         app.valid_input(collection=collection, vectors=prepared_vectors)
         return
 
     with app.sdk_client() as client:
         collection_man = CollectionManager(client)
-        available_modules = collection_man.get_available_modules()
-        if available_modules is not None:
-            live_issues = []
-            validate_enabled_modules(
-                extract_referenced_modules({"vectorConfig": prepared_vectors}),
-                available_modules,
-                live_issues,
-                hint_suffix=VECTOR_MODULE_HINT,
-            )
-            if live_issues:
-                raise CLIError(
-                    code="INVALID_VECTOR_SPEC",
-                    message=(
-                        f"Cluster compatibility validation failed with "
-                        f"{len(live_issues)} issue(s)."
-                    ),
-                    exit_code=ExitCode.USAGE,
-                    issues=live_issues,
-                    hint='Update the vectorizer module name or use "none" for bring-your-own vectors.',
-                )
-
-        operation = (
-            collection_man.plan_vector_addition
-            if dry_run
-            else collection_man.add_vector
+        result = collection_man.add_vector(
+            collection, prepared_vectors, if_not_exists=if_not_exists, dry_run=dry_run
         )
-        result = operation(collection, prepared_vectors, if_not_exists=if_not_exists)
 
     if dry_run:
         additions, skips = result["would_add"], result["would_skip"]
         app.dry_run(
             action="add" if additions else "skip",
             **result,
+            text_details=result["definition"] if additions else None,
             message=f"Named vectors on '{collection}': would add {', '.join(additions) or 'none'}; would skip {', '.join(skips) or 'none'}.",
         )
         return
@@ -916,349 +793,84 @@ def delete_property_index_cli(
 
 @collection_group.command(
     "update",
-    epilog=(
-        "\b\n"
-        "Examples:\n"
-        "  # Update operational settings via flags (including named vectors, RQ, PathSeer, HFresh)\n"
-        '  weaviatectl collection update Articles --description "Knowledge base"\n'
-        "  weaviatectl collection update Articles --vector-name title_vec --vector-index hnsw_rq --rq-bits 8 --filter-strategy pathseer\n"
-        "\n\b\n"
-        "  # Declarative JSON patch (supports BM25/stopwords, named vectors, propertyDescriptions, generative/reranker)\n"
-        '  weaviatectl collection update Articles --from-json \'{"invertedIndexConfig": {"bm25": {"b": 0.7}}, "vectorConfig": {"body_vec": {"vectorIndexConfig": {"filterStrategy": "pathseer"}}}}\'\n'
-        "  weaviatectl collection update Articles --from-file patch.json --dry-run"
-    ),
+    epilog="Export with 'collection get NAME --no-json', edit the complete definition, then pass --definition-file PATH. This command does not merge a patch.",
 )
-@click.argument("name", shell_complete=collection_name_complete)
+@click.argument("name", type=COLLECTION, shell_complete=collection_name_complete)
 @click.option(
-    "--from-file",
-    type=str,
-    default=None,
+    "--definition-file",
     metavar="PATH|-",
-    help="Path to a declarative collection update patch JSON file, or '-' for stdin.",
+    help="Complete collection definition file, or '-' for stdin.",
 )
 @click.option(
-    "--from-json",
-    type=str,
-    default=None,
+    "--definition-json",
     metavar="JSON",
-    help="Inline declarative collection update patch JSON string.",
+    help="Complete collection definition as inline JSON.",
 )
-@click.option(
-    "--validate",
-    is_flag=True,
-    help="Validate update flags or a JSON patch locally without connecting. Does not check whether a named vector exists or matches its live index type.",
-)
+@validate_option
 @dry_run_option
-@click.option(
-    "--yes",
-    "-y",
-    is_flag=True,
-    help="Confirm applying a TTL that can expire existing objects.",
-)
-@click.option(
-    "--async-enabled",
-    default=None,
-    type=bool,
-    show_default=True,
-    help="Enable or disable async replication on servers before 1.38. Newer servers manage this setting.",
-)
-@click.option(
-    "--replication-factor",
-    default=None,
-    type=int,
-    help="Replication factor.",
-)
-@click.option(
-    "--vector-index",
-    default=None,
-    type=click.Choice(
-        [
-            "hnsw",
-            "flat",
-            "hfresh",
-            "hnsw_pq",
-            "hnsw_bq",
-            "hnsw_sq",
-            "hnsw_rq",
-            "flat_bq",
-            "flat_rq",
-            "hfresh_rq",
-            "hnsw_acorn",
-            "hnsw_pathseer",
-        ]
-    ),
-    help="Vector index reconfiguration preset (supports PQ, BQ, SQ, RQ, ACORN, PathSeer, HFresh).",
-)
-@click.option(
-    "--vector-name",
-    default=None,
-    type=str,
-    help="Target named vector when using --vector-index or --filter-strategy.",
-)
-@click.option(
-    "--rq-bits",
-    default=None,
-    type=int,
-    help="Bit width for RQ quantizer (1, 4, or 8) when using *_rq.",
-)
-@click.option(
-    "--filter-strategy",
-    default=None,
-    type=click.Choice(FILTER_STRATEGIES),
-    help="HNSW filter strategy (PathSeer requires Weaviate 1.40.0+).",
-)
-@click.option(
-    "--description",
-    default=None,
-    help="Collection description.",
-)
-@click.option(
-    "--training-limit",
-    default=10000,
-    type=int,
-    show_default=True,
-    help="Training limit for PQ and SQ.",
-)
-@click.option(
-    "--auto-tenant-creation",
-    default=None,
-    type=bool,
-    help="Enable or disable auto tenant creation on a multi-tenant collection.",
-)
-@click.option(
-    "--auto-tenant-activation",
-    default=None,
-    type=bool,
-    help="Enable or disable auto tenant activation on a multi-tenant collection.",
-)
-@click.option(
-    "--replication-deletion-strategy",
-    default=None,
-    type=click.Choice(
-        ["delete_on_conflict", "no_automated_resolution", "time_based_resolution"]
-    ),
-    help="Replication deletion strategy.",
-)
-@click.option(
-    "--object-ttl-type",
-    default="create",
-    type=click.Choice(["create", "update", "property", "disable"]),
-    show_default=True,
-    help="Object TTL type. Use 'disable' to turn off TTL.",
-)
-@click.option(
-    "--object-ttl-time",
-    default=None,
-    type=int,
-    help="Object TTL time in seconds.",
-)
-@click.option(
-    "--object-ttl-filter-expired",
-    type=bool,
-    default=None,
-    help="Filter expired objects.",
-)
-@click.option(
-    "--object-ttl-property-name",
-    default=None,
-    type=str,
-    help="Date property name for TTL when --object-ttl-type=property.",
-)
-@click.option(
-    "--async-replication-config",
-    multiple=True,
-    help=ASYNC_REPLICATION_CONFIG_HELP,
-)
+@yes_option("Confirm a replacement that specifies an object TTL.")
 def update_collection_cli(
     app: CommandContext,
     name: str,
-    from_file: str | None,
-    from_json: str | None,
-    dry_run: bool,
+    definition_file: str | None,
+    definition_json: str | None,
     validate: bool,
+    dry_run: bool,
     yes: bool,
-    async_enabled: bool | None,
-    replication_factor: int | None,
-    vector_index: str | None,
-    vector_name: str | None,
-    rq_bits: int | None,
-    filter_strategy: str | None,
-    description: str | None,
-    training_limit: int,
-    auto_tenant_creation: bool | None,
-    auto_tenant_activation: bool | None,
-    replication_deletion_strategy: str | None,
-    object_ttl_type: str,
-    object_ttl_time: int | None,
-    object_ttl_filter_expired: bool | None,
-    object_ttl_property_name: str | None,
-    async_replication_config: tuple[str, ...],
 ) -> None:
-    """Update operational configuration for a collection (via flags or declarative JSON patch)."""
+    """Replace a collection's definition with a complete /v1/schema document."""
     from weaviate_cli.managers.collection_manager import CollectionManager
-    from weaviate_cli.specs.collection import (
-        parse_json_object,
-        referenced_update_modules,
-        validate_collection_update_spec,
-        validate_enabled_modules,
-    )
-    from weaviate_cli.specs.collection.from_flags import update_patch_from_flags
+    from weaviate_cli.specs.collection import parse_collection_json
 
-    def confirm_ttl() -> None:
-        app.require_confirmation(
-            yes=yes,
-            message=f"Applying an object TTL can delete existing objects in '{name}' and requires --yes.",
-        )
-
-    flag_overrides = (
-        any(
-            val is not None
-            for val in (
-                async_enabled,
-                replication_factor,
-                vector_index,
-                vector_name,
-                rq_bits,
-                filter_strategy,
-                description,
-                auto_tenant_creation,
-                auto_tenant_activation,
-                replication_deletion_strategy,
-                object_ttl_time,
-                object_ttl_filter_expired,
-                object_ttl_property_name,
-            )
-        )
-        or bool(async_replication_config)
-        or (object_ttl_type != "create")
-        or (training_limit != 10000)
-    )
-
-    using_json = _resolve_spec_input(
-        from_file,
-        from_json,
-        conflicting_flags=flag_overrides,
-        conflict_message="Cannot combine --from-file/--from-json with individual update flags.",
-        conflict_hint="Put all changes in the JSON patch or use flag options alone.",
-    )
-    if using_json:
-        raw_json, source = _read_schema_input(
-            from_file, from_json, label="Collection update patch"
-        )
-        raw_spec = parse_json_object(
-            raw_json,
-            source=source,
-            error_code="INVALID_UPDATE_SPEC",
-            label="Collection update patch",
-            hint='Pass a JSON object with mutable fields such as {"description": "...", "invertedIndexConfig": {...}}.',
-        )
-    else:
-        try:
-            parsed_async_config = parse_async_replication_config(
-                async_replication_config
-            )
-        except ValueError as exc:
-            raise CLIError(
-                code="INVALID_REPLICATION_CONFIG",
-                message=str(exc),
-                exit_code=ExitCode.USAGE,
-            ) from exc
-
-        raw_spec = update_patch_from_flags(
-            async_enabled=async_enabled,
-            replication_factor=replication_factor,
-            vector_index=vector_index,
-            vector_name=vector_name,
-            rq_bits=rq_bits,
-            filter_strategy=filter_strategy,
-            description=description,
-            training_limit=training_limit,
-            auto_tenant_creation=auto_tenant_creation,
-            auto_tenant_activation=auto_tenant_activation,
-            replication_deletion_strategy=replication_deletion_strategy,
-            object_ttl_type=object_ttl_type,
-            object_ttl_time=object_ttl_time,
-            object_ttl_filter_expired=object_ttl_filter_expired,
-            object_ttl_property_name=object_ttl_property_name,
-            async_replication_config=parsed_async_config,
-        )
-
-    prepared_spec, issues = validate_collection_update_spec(
-        raw_spec, flag_mode=not using_json
-    )
-    if issues:
+    if (definition_file is None) == (definition_json is None):
         raise CLIError(
-            code="INVALID_UPDATE_SPEC",
-            message=f"Collection update patch validation failed with {len(issues)} issue(s).",
+            "INVALID_UPDATE_INPUT",
+            "Pass exactly one of --definition-file or --definition-json (not a patch).",
             exit_code=ExitCode.USAGE,
-            issues=issues,
         )
-
+    raw, source = _read_schema_input(
+        definition_file, definition_json, label="Collection definition"
+    )
+    definition = parse_collection_json(raw, source=source)
+    if definition["class"] != name:
+        raise CLIError(
+            "TARGET_MISMATCH",
+            f"Definition 'class' must match target '{name}'.",
+            exit_code=ExitCode.USAGE,
+        )
     if validate:
-        app.valid_input(collection=name, patch=prepared_spec)
+        app.valid_input(collection=name, definition=definition)
         return
 
-    ttl = prepared_spec.get("objectTtlConfig")
-    if not dry_run and ttl is not None and ttl.get("enabled") is not False:
-        confirm_ttl()
-    with app.sdk_client() as client:
-        collection_man = CollectionManager(client)
-        available_modules = (
-            collection_man.get_available_modules() if using_json else None
-        )
-        if available_modules is not None:
-            live_issues = []
-            validate_enabled_modules(
-                referenced_update_modules(prepared_spec),
-                available_modules,
-                live_issues,
+    # The server matches JSON field names case-insensitively. Never let a spelling
+    # variant bypass confirmation. Only an explicitly disabled TTL is harmless.
+    for key, ttl in definition.items():
+        if key.casefold() == "objectttlconfig" and ttl is not None and not dry_run:
+            enabled = (
+                [v for k, v in ttl.items() if k.casefold() == "enabled"]
+                if isinstance(ttl, dict)
+                else []
             )
-            if live_issues:
-                raise CLIError(
-                    code="INVALID_UPDATE_SPEC",
-                    message=(
-                        f"Cluster compatibility validation failed with "
-                        f"{len(live_issues)} issue(s)."
-                    ),
-                    exit_code=ExitCode.USAGE,
-                    issues=live_issues,
+            if not enabled or any(v is not False for v in enabled):
+                app.require_confirmation(
+                    yes=yes,
+                    message=f"Applying an object TTL can delete objects in '{name}' and requires --yes.",
                 )
-
-        plan = collection_man.prepare_update(
-            name,
-            prepared_spec,
-            flag_mode=not using_json,
-            auto_target_single_vector=not using_json and vector_name is None,
-        )
-        if not dry_run:
-            plan.apply()
-
+    with app.sdk_client() as client:
+        CollectionManager(client).replace_definition(name, definition, dry_run=dry_run)
     if dry_run:
-        for warning in plan.warnings:
-            app.warn(warning)
-        settings = plan.preview()
         app.dry_run(
             action="update",
             collection=name,
-            settings=settings,
-            message=f"Would update collection '{name}'.",
-            text_details=settings,
+            definition=definition,
+            text_details=definition,
+            message=f"Would submit the complete definition for '{name}'.",
         )
-        return
-
-    result: dict[str, Any] = {
-        "collection": name,
-        "updated": True,
-        "warnings": plan.warnings,
-    }
-    if using_json:
-        result["updated_fields"] = sorted(prepared_spec)
-    app.drain_warnings(result)
-
-    app.ok(
-        result,
-        text_renderer=lambda: click.echo(f"Collection '{name}' updated successfully."),
-    )
+    else:
+        app.ok(
+            {"collection": name, "updated": True},
+            text_renderer=lambda: click.echo(f"Updated collection '{name}'."),
+        )
 
 
 @collection_group.command("delete")

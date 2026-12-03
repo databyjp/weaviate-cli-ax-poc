@@ -614,12 +614,12 @@ weaviatectl config show     # resolved target, redacted auth</pre>
           <div class="prompt-head">
             <div>
               <span class="sandbox-tag tag-offline">1. OFFLINE / ZERO SETUP (10 SECONDS)</span>
-              <h3>Self-correct a broken collection schema with --validate</h3>
+              <h3>Prepare a collection definition with --validate</h3>
             </div>
             <button class="copy-btn light" data-copy-prompt>Copy prompt</button>
           </div>
-          <blockquote class="prompt-quote">I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviatectl` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","type":"text"}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.</blockquote>
-          <p class="prompt-check"><strong>Expect:</strong> Single-round rejection of <code>"name"</code> and <code>"type"</code>, then a passing <code>collection create --validate</code> with <code>cluster_checked: false</code> and zero network calls.</p>
+          <blockquote class="prompt-quote">I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviatectl` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","dataType":["text"]}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.</blockquote>
+          <p class="prompt-check"><strong>Expect:</strong> A missing <code>class</code> error, then a passing <code>collection create --validate</code> with <code>cluster_checked: false</code> and zero network calls.</p>
         </div>
 
         <!-- Prompt 2: Local Docker -> Restart -> Native /v1/mcp -->
@@ -1012,13 +1012,13 @@ weaviatectl config show     # resolved target, redacted auth</pre>
             <tbody>
               <tr>
                 <td><code>collection create</code></td>
-                <td>Schema syntax &amp; types</td>
-                <td>Modules, replication, conflicts</td>
+                <td>JSON object with a collection name</td>
+                <td>Create, skip, or name conflict</td>
               </tr>
               <tr>
                 <td><code>collection update</code></td>
-                <td>Patch &amp; immutable fields</td>
-                <td>Live vectors &amp; effective config</td>
+                <td>Complete definition naming the target</td>
+                <td>Target and definition to submit</td>
               </tr>
               <tr>
                 <td><code>collection delete</code></td>
@@ -1027,7 +1027,7 @@ weaviatectl config show     # resolved target, redacted auth</pre>
               </tr>
               <tr>
                 <td><code>add-property</code> / <code>add-vector</code></td>
-                <td>Definition &amp; SDK build</td>
+                <td>Property or named-vector input</td>
                 <td>Add/skip plan or conflicts</td>
               </tr>
               <tr>

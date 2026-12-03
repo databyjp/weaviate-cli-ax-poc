@@ -25,13 +25,13 @@ Start your agent in a shell where those commands work. If it needs syntax, point
 
 ## Usage examples
 
-### Try it without a cluster: fix a schema
+### Try it without a cluster: prepare a collection definition
 
 Paste this into your agent:
 
-> I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviatectl` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","type":"text"}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.
+> I'm preparing a Weaviate collection called `PilotNotes` with one text property called `body` and no vectorizer. Use `weaviatectl` to validate this JSON locally: `{"name":"PilotNotes","vectorizer":"none","properties":[{"name":"body","dataType":["text"]}]}`. If the CLI rejects it, correct the JSON and run the validation again. Show me the schema that passed and tell me what the check establishes. Don't connect to a cluster or create anything.
 
-The two field names are deliberately wrong: the collection name goes in `class`, and the property's type goes in `dataType` as an array. Look for a second `collection create --validate` invocation that reports `valid: true` and `cluster_checked: false`. That tells you the CLI accepted the correction, not that a particular server will accept it or that the name is available.
+The CLI needs `class` to identify the collection. After correcting `name` to `class`, look for `valid: true` and `cluster_checked: false`. That means the CLI could prepare the definition. It did not check Weaviate field names, values, or name availability.
 
 ### Check server compatibility
 
@@ -46,11 +46,20 @@ The two field names are deliberately wrong: the collection name goes in `class`,
 | Command | `--validate` | `--dry-run` |
 |---|---|---|
 | `collection create` | Collection schema | Create, skip an existing name, or report a conflict |
-| `collection update` | Flags or JSON patch; does not check live vector names or index types | Effective settings for a JSON patch or flag-based update |
+| `collection update` | Definition is a JSON object and `class` matches NAME | Target and complete definition to submit |
 | `collection delete` | | Named collection to delete; no object scan |
 | `collection add-property`, `collection add-vector` | JSON or flag-based definition | Names to add or skip, or a conflict |
 | `alias update` | | Current and proposed collection |
 | `role create`, `role add-permission`, `role revoke-permission` | Permission expressions | |
+
+Use native REST field names in collection definitions; the CLI does not rewrite aliases. For `collection update`, export the complete definition, edit it, then submit it. The CLI does not merge patches or accept individual update flags. If the definition enables object TTL, apply requires `--yes` because it can delete objects.
+
+```bash
+weaviatectl collection get Articles --no-json > articles.json
+# Edit articles.json, preserving settings you want to keep.
+weaviatectl collection update Articles --definition-file articles.json --dry-run
+weaviatectl collection update Articles --definition-file articles.json
+```
 
 For example, `weaviatectl collection delete PilotNotes --dry-run` checks that `PilotNotes` is a collection, not an alias. Deleting it still requires a separate `collection delete PilotNotes --yes` invocation.
 
