@@ -62,6 +62,8 @@ Generally speaking, the CLI's validation layer is to provide an additional layer
 
 **The CLI owns how it interprets input and what it sends. The target server decides whether to accept the request.** Decide per command and input form, not per field name. `collection create --from-json` passes a collection definition dictionary to the SDK; `add-vector` constructs SDK arguments. An SDK enum needed to build those arguments is not, by itself, a reason to restrict the same field in a create document.
 
+Following this logic, the CLI should check that the JSON is not malformed. But it is not the CLI's job to check that every field and value meet the server's requirements.
+
 - **Check what the command needs to understand.** Reject malformed JSON, ambiguous input sources, and shapes the command cannot interpret. Keep safeguards such as target checks and destructive-action confirmation independent of schema validity.
 - **Delegate server semantics by default.** If the command forwards a value unchanged and the target rejects it clearly before mutation, do not mirror the server's allowed values or combinations. A newer server should not need a CLI release to accept a value the CLI does not interpret. A failure during shard initialization is not equivalent to rejection before creation.
 
