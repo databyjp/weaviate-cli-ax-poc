@@ -9,7 +9,6 @@ from weaviate.connect import executor
 from weaviate.connect.v4 import _ExpectedStatusCodes
 
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.version import older_than_version
 
 
 def _project(role: dict[str, Any]) -> dict:
@@ -89,7 +88,5 @@ def list_roles(
         return _read_role_list(client, "/users/own-info", own_info=True)
     if user_name is None:
         return _read_role_list(client, "/authz/roles")
-    path = f"/authz/users/{quote(user_name, safe='')}/roles"
-    if older_than_version(client, "1.30.0"):
-        return _read_role_list(client, path)
-    return _read_role_list(client, f"{path}/{user_type}", full_roles=True)
+    path = f"/authz/users/{quote(user_name, safe='')}/roles/{user_type}"
+    return _read_role_list(client, path, full_roles=True)

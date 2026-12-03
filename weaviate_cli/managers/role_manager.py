@@ -4,7 +4,6 @@ from weaviate import WeaviateClient
 from weaviate.rbac.models import Role
 
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.version import older_than_version
 
 
 class RoleManager:
@@ -14,8 +13,6 @@ class RoleManager:
     def get_roles_from_user(
         self, user_name: str, user_type: str = "db"
     ) -> Mapping[str, Role]:
-        if older_than_version(self.client, "1.30.0"):
-            return self.client.users.get_assigned_roles(user_id=user_name)
         if user_type == "db":
             return self.client.users.db.get_assigned_roles(
                 user_id=user_name, include_permissions=True

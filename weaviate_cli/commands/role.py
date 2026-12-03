@@ -347,8 +347,7 @@ def revoke_role_cli(
 ) -> None:
     """Revoke one or more roles from a user or OIDC group.
 
-    Revoking from a user requires weaviate-client 4.25.0+ and Weaviate 1.30.0+
-    so the request identifies the selected DB or OIDC user type.
+    Use --user-type to select the DB or OIDC identity.
     """
     from weaviate_cli.managers.group_manager import GroupManager
     from weaviate_cli.managers.user_manager import UserManager

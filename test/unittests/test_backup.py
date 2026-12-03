@@ -12,27 +12,28 @@ from weaviate_cli.managers.backup_manager import BackupManager
 
 @pytest.fixture
 def backup_manager(mock_client):
-    mock_client.get_meta.return_value = {"version": "1.26.0"}
     return BackupManager(mock_client)
 
 
-@pytest.mark.parametrize(
-    "selector,names",
-    [
-        ("include", ["Missing"]),
-        ("exclude", ["Missing"]),
-        ("include", ["Books", "Missing"]),
-    ],
-)
-def test_backup_checks_collections_before_submission(
-    backup_manager, mock_client, selector, names
+def test_backup_rejects_unknown_exclusion_before_submission(
+    backup_manager, mock_client
 ):
     mock_client.collections.exists.side_effect = lambda name: name != "Missing"
     with pytest.raises(CLIError) as exc:
-        backup_manager.create_backup(backup_id="bk", backend="s3", **{selector: names})
+        backup_manager.create_backup(
+            backup_id="bk", backend="s3", exclude=["Books", "Missing"]
+        )
     assert (exc.value.code, exc.value.exit_code) == ("COLLECTION_NOT_FOUND", 4)
-    assert "Missing" in str(exc.value) and selector in str(exc.value)
+    assert "Missing" in str(exc.value)
     mock_client.backup.create.assert_not_called()
+
+
+@pytest.mark.parametrize("pattern", ["Books*", "Book?"])
+def test_backup_create_rejects_wildcard_includes_before_connecting(
+    mock_target, invoke_json, pattern
+):
+    invoke_json(["backup", "create", "bk", "--include", pattern], expect_exit=2)
+    mock_target.factory.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -63,7 +64,6 @@ def test_backup_checks_collections_before_submission(
 def test_backup_job_defaults_and_submission(
     mock_target, invoke_cli, mode, action, extra, server_status, cli_status, phrase
 ):
-    mock_target.client.get_meta.return_value = {"version": "1.26.0"}
     submit = getattr(mock_target.client.backup, action)
     submit.return_value = SimpleNamespace(status=BackupStatus(server_status))
     result = invoke_cli(f"{mode} backup {action} bk-2026 {extra}")
@@ -114,7 +114,6 @@ def test_unsuccessful_backup_submission(backup_manager, mock_client, action, sta
 )
 def test_backup_passes_collection_filters(mock_target, invoke_json, action, selector):
     client = mock_target.client
-    client.get_meta.return_value = {"version": "1.26.0"}
     submit = getattr(client.backup, action)
     submit.return_value = SimpleNamespace(status=BackupStatus.STARTED)
     args = ["backup", action, "bk", "--backend", "gcs"]
@@ -125,7 +124,9 @@ def test_backup_passes_collection_filters(mock_target, invoke_json, action, sele
     invoke_json(args)
     kwargs = submit.call_args.kwargs
     assert client.collections.exists.call_args_list == (
-        [call("Articles"), call("Books")] if selector and action == "create" else []
+        [call("Articles"), call("Books")]
+        if selector == "exclude" and action == "create"
+        else []
     )
     assert kwargs["backend"] == "gcs" and not kwargs["wait_for_completion"]
     for key in ("include", "exclude"):

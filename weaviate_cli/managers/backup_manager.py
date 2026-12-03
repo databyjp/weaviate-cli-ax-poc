@@ -4,7 +4,6 @@ import logging
 from collections.abc import Callable
 from typing import Any, Literal
 
-import semver
 from weaviate.backup.backup import (
     BackupCompressionLevel,
     BackupConfigCreate,
@@ -229,15 +228,7 @@ class BackupManager:
                 message="Backup ID is required.",
                 exit_code=ExitCode.USAGE,
             )
-        version = semver.Version.parse(self.client.get_meta()["version"])
-        for collection in include or ():
-            if not self.client.collections.exists(collection):
-                raise CLIError(
-                    "COLLECTION_NOT_FOUND",
-                    f"Collection '{collection}' does not exist in Weaviate. Cannot include in backup.",
-                    exit_code=ExitCode.NOT_FOUND,
-                    hint="Run 'weaviatectl collection list' to see existing collections.",
-                )
+        # Weaviate rejects unknown literal includes but silently ignores unknown exclusions.
         for collection in exclude or ():
             if not self.client.collections.exists(collection):
                 raise CLIError(
@@ -250,13 +241,9 @@ class BackupManager:
         resolved_compression = _resolve_compression_level(compression_level)
         backup_location = _build_backup_location(backend, bucket, path)
 
-        config = (
-            BackupConfigCreate(
-                cpu_percentage=cpu_for_backup,
-                compression_level=resolved_compression,
-            )
-            if version.compare(semver.Version.parse("1.25.0")) > 0
-            else None
+        config = BackupConfigCreate(
+            cpu_percentage=cpu_for_backup,
+            compression_level=resolved_compression,
         )
 
         create_kwargs: dict[str, Any] = {

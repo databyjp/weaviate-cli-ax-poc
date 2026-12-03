@@ -75,10 +75,8 @@ def _make_manager_and_collection(
     *,
     collection_exists: bool = True,
     mt_enabled: bool = True,
-    version: str = "1.26.0",
 ) -> tuple[TenantManager, MagicMock]:
     mock_client.collections.exists.return_value = collection_exists
-    mock_client.get_meta.return_value = {"version": version}
 
     mock_collection = mock_client.collections.get.return_value
     mock_collection.name = "TestCollection"
@@ -123,9 +121,8 @@ def test_mutation_requires_mt_collection(
     assert not col.tenants.method_calls
 
 
-@pytest.mark.parametrize("version", ["1.24.9", "1.25.0"])
 @pytest.mark.parametrize("observation", ["verified", "missing", "wrong-state"])
-def test_create_verifies_only_new_names(mock_client, version, observation):
+def test_create_verifies_only_new_names(mock_client, observation):
     names = ["t1", "t2"]
     expected = [Tenant(name=name, activity_status=State.ACTIVE) for name in names]
     store = TenantStore(
@@ -133,7 +130,7 @@ def test_create_verifies_only_new_names(mock_client, version, observation):
         lost={"t2"} if observation == "missing" else (),
         observed={"t2": State.INACTIVE} if observation == "wrong-state" else None,
     )
-    manager, col = _make_manager_and_collection(mock_client, store, version=version)
+    manager, col = _make_manager_and_collection(mock_client, store)
 
     if observation == "verified":
         result = manager.create_tenants("Books", ["t1", "t2", "t1"], state="active")
@@ -144,24 +141,19 @@ def test_create_verifies_only_new_names(mock_client, version, observation):
         assert (exc.value.code, exc.value.exit_code) == ("TENANT_CREATE_UNVERIFIED", 1)
     col.tenants.create.assert_called_once_with(expected)
     assert col.tenants.get_by_name.call_args_list == [call("t1"), call("t2")]
-    if version == "1.24.9":
-        col.tenants.get.assert_called_once_with()
-        col.tenants.get_by_names.assert_not_called()
-    else:
-        col.tenants.get.assert_not_called()
-        col.tenants.get_by_names.assert_called_once_with(names)
+    col.tenants.get.assert_not_called()
+    col.tenants.get_by_names.assert_called_once_with(names)
 
 
-@pytest.mark.parametrize("version", ["1.24.9", "1.25.0"])
 @pytest.mark.parametrize("observation", ["verified", "missing", "wrong-state"])
-def test_update_verifies_only_requested_names(mock_client, version, observation):
+def test_update_verifies_only_requested_names(mock_client, observation):
     expected = [Tenant(name=n, activity_status=State.ACTIVE) for n in ("t1", "t2")]
     store = TenantStore(
         dict.fromkeys(("t1", "t2", "unrelated"), State.INACTIVE),
         lost={"t2"} if observation == "missing" else (),
         observed={"t2": State.INACTIVE} if observation == "wrong-state" else None,
     )
-    manager, col = _make_manager_and_collection(mock_client, store, version=version)
+    manager, col = _make_manager_and_collection(mock_client, store)
 
     if observation == "verified":
         result = manager.update_tenants("Books", ["t1", "t2", "t1"], state="active")
@@ -171,17 +163,16 @@ def test_update_verifies_only_requested_names(mock_client, version, observation)
             manager.update_tenants("Books", ["t1", "t2", "t1"], state="active")
         assert (exc.value.code, exc.value.exit_code) == ("TENANT_UPDATE_UNVERIFIED", 1)
     col.tenants.update.assert_called_once_with(expected)
-    _assert_named_checks(col, version)
+    _assert_named_checks(col)
 
 
-@pytest.mark.parametrize("version", ["1.24.9", "1.25.0"])
 @pytest.mark.parametrize("verified", [True, False])
-def test_delete_verifies_only_requested_names(mock_client, version, verified):
+def test_delete_verifies_only_requested_names(mock_client, verified):
     store = TenantStore(
         dict.fromkeys(("t1", "t2", "unrelated"), State.ACTIVE),
         undeletable=() if verified else {"t2"},
     )
-    manager, col = _make_manager_and_collection(mock_client, store, version=version)
+    manager, col = _make_manager_and_collection(mock_client, store)
 
     if verified:
         result = manager.delete_tenants("Books", ["t1", "t2", "t1"])
@@ -191,17 +182,12 @@ def test_delete_verifies_only_requested_names(mock_client, version, verified):
             manager.delete_tenants("Books", ["t1", "t2", "t1"])
         assert (exc.value.code, exc.value.exit_code) == ("TENANT_DELETE_UNVERIFIED", 1)
     col.tenants.remove.assert_called_once_with(["t1", "t2"])
-    _assert_named_checks(col, version)
+    _assert_named_checks(col)
 
 
-def _assert_named_checks(col, version):
-    names = [call("t1"), call("t2")]
-    if version == "1.24.9":
-        assert col.tenants.get_by_name.call_args_list == names
-        col.tenants.get.assert_called_once_with()
-    else:
-        assert col.tenants.get_by_name.call_args_list == names + names
-        col.tenants.get.assert_not_called()
+def _assert_named_checks(col):
+    assert col.tenants.get_by_name.call_args_list == [call("t1"), call("t2")] * 2
+    col.tenants.get.assert_not_called()
     col.tenants.get_by_names.assert_not_called()
 
 
