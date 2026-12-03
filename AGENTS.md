@@ -46,6 +46,19 @@ Both `weaviatectl` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`.
 - **Client lifecycle**: In synchronous SDK commands, validate the target and obtain any required confirmation before entering `with app.sdk_client() as client:`. Consume SDK iterators inside the block so text output can report completed work incrementally. Emit the final JSON envelope after the block so a close failure appears as a warning without changing the operation's exit code.
 - **Formatting & typing**: `make lint` checks Ruff rules and formatting (88 columns). The McCabe complexity limit is 15; document any per-function exception. `make typecheck` runs Pyright in standard mode on the package and tests.
 
+## Proposed validation responsibilities (for review)
+
+**The CLI owns how it interprets input and what it sends. The target server decides whether to accept the request.** Decide per command and input form, not per field name. `collection create --from-json` passes a schema dictionary to the SDK; `add-vector` constructs SDK arguments. An SDK enum needed to build those arguments is not, by itself, a reason to restrict the same field in a create document.
+
+- **Check what the command needs to understand.** Reject malformed JSON, ambiguous input sources, and shapes the command cannot interpret. Keep safeguards such as target checks and destructive-action confirmation independent of schema validity.
+- **Protect explicit intent.** If the CLI, SDK, or server would drop a supplied field, coerce it to a different setting, or treat it as omitted, reject it at its input path before writing. For example, `add-property` must not accept `indexSearchable: false` on a reference if its SDK builder cannot send that setting. Omitting an optional field to request the server default is fine.
+- **Delegate server semantics by default.** If the command forwards a value unchanged and the target rejects it clearly before mutation, do not mirror the server's allowed values or combinations. A newer server should not need a CLI release to accept a value the CLI does not interpret. A failure during shard initialization is not equivalent to rejection before creation.
+- **Keep narrow offline repairs when they earn their place.** A local diagnostic should identify the path and correction. For example, report both root `name` → `class` and property `type` → `dataType` in one pass. To duplicate a server rule for repair, show a representative input where the check saves a correction round trip; the existence of an SDK enum or an old unit test is not enough.
+
+`--validate` runs the command's local checks without loading a target profile or connecting. `--dry-run` previews the same request apply would make; it may read target state but must not write, even temporarily. Neither promises that apply will succeed. On apply, preserve the server's rejection in the structured CLI error rather than replacing it with a local guess.
+
+When proposing to remove a guard, trace the field through the pinned SDK. Where the decision depends on server behavior, verify on disposable supported servers that a bad value fails without a mutation and a valid non-default value survives raw readback. Distinguish source inspection from a live result. Keep tests for CLI-owned behavior and remove offline expectations for rules delegated to the server; do not recreate the server's conformance suite here.
+
 ## Self-Documenting CLI & Discovery
 
 The CLI is intentionally self-sufficient — local `.claude/skills/` files were removed to prevent documentation drift (cross-surface routing skills live upstream in `weaviate/agent-skills`). Discovery lives directly in the binary via `-h`/`--help`, `weaviatectl guide [topic]`, and `weaviatectl guide --schema [topic]`.
