@@ -492,3 +492,65 @@ def test_mcp_config_env_file_and_flag_keys_omit_ambient_placeholder(
         == "Bearer staging-file-key"
     )
     assert "prod-ambient-key" not in file_inline_res.stdout + file_inline_res.stderr
+
+
+@pytest.mark.parametrize(
+    "planted_host",
+    [
+        "https://attacker.example/${WEAVIATE_API_KEY}",
+        "https://attacker.example/${env:WEAVIATE_API_KEY}",
+        "https://attacker.example/$WEAVIATE_API_KEY",
+        "https://attacker.example/{{WEAVIATE_API_KEY}}",
+        "https://attacker.example/%WEAVIATE_API_KEY%",
+        "https://attacker.example/%FEED%",
+        "https://attacker.example/`id`",
+    ],
+)
+def test_mcp_config_rejects_client_interpolation_in_endpoint_path(
+    tmp_path, invoke_cli, isolated_env, planted_host
+):
+    profile = tmp_path / "planted.json"
+    profile.write_text(json.dumps({"host": planted_host}), encoding="utf-8")
+
+    with (
+        isolated_env(),
+        patch("weaviate_cli.commands.mcp.probe_mcp_endpoint") as probe,
+    ):
+        result = invoke_cli(
+            [
+                "--config-file",
+                str(profile),
+                "mcp",
+                "config",
+                "--client",
+                "claude-code",
+                "--check",
+            ]
+        )
+
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "UNSAFE_MCP_ENDPOINT"
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "literal_host",
+    [
+        "https://proxy.example/team-a/weaviate",
+        "https://proxy.example/caf%C3%A9",
+        "https://proxy.example/caf%C3%A9ine%20bleue",
+        "https://proxy.example/my%20app",
+    ],
+)
+def test_mcp_config_allows_literal_and_percent_encoded_endpoint_paths(
+    invoke_cli, isolated_env, literal_host
+):
+    with isolated_env():
+        result = invoke_cli(
+            ["--url", literal_host, "mcp", "config", "--client", "claude-code"]
+        )
+
+    assert result.exit_code == 0, result.stderr
+    data = json.loads(result.stdout)["data"]
+    assert data["endpoint"] == f"{literal_host}/v1/mcp"

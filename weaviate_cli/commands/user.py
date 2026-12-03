@@ -145,7 +145,7 @@ def user_group() -> None:
 @click.option(
     "--store",
     is_flag=True,
-    help="Store the API key in an unused slot in the config file (requires auth type 'user').",
+    help="Store the API key in an unused slot in the config file (requires auth type 'user' and matching target endpoints).",
 )
 @click.option(
     "--include-key", is_flag=True, help="Include the plaintext API key in stdout."
@@ -314,7 +314,7 @@ def get_user_cli(
 @click.option(
     "--store",
     is_flag=True,
-    help="Store the rotated key in an unused user slot in the config file.",
+    help="Store the rotated key in an unused user slot in the config file (requires auth type 'user' and matching target endpoints).",
 )
 @click.option(
     "--include-key",

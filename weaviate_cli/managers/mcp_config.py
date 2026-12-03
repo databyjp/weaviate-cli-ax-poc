@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 import shlex
 from typing import Any, Literal
 
 from weaviate_cli.errors import CLIError, ExitCode
+
+_ENDPOINT_INTERPOLATION_RE = re.compile(r"[$`{}]|%(?![0-9A-Fa-f]{2})")
 
 McpClientFormat = Literal[
     "generic", "claude-code", "claude-desktop", "cursor", "vscode"
@@ -16,6 +19,22 @@ _CONFIG_FILE_HINTS: dict[McpClientFormat, str] = {
     "cursor": ".cursor/mcp.json",
     "vscode": ".vscode/mcp.json",
 }
+
+
+def _validate_mcp_endpoint_url(url: str) -> None:
+    if _ENDPOINT_INTERPOLATION_RE.search(url):
+        raise CLIError(
+            code="UNSAFE_MCP_ENDPOINT",
+            message=(
+                "MCP endpoint URL cannot contain client variable interpolation "
+                "syntax (such as '$', '{', '}', '`', or '%VAR%')."
+            ),
+            exit_code=ExitCode.USAGE,
+            hint=(
+                "Use a literal Weaviate URL or percent-encode special characters "
+                "in the path before generating MCP client config."
+            ),
+        )
 
 
 def _resolve_mcp_auth(
@@ -58,6 +77,7 @@ def build_mcp_config(
         )
 
     endpoint = f"{rest_base_url.rstrip('/')}/v1/mcp"
+    _validate_mcp_endpoint_url(endpoint)
     auth_header_value, auth_mode = _resolve_mcp_auth(
         api_key=api_key,
         auth_source=auth_source,

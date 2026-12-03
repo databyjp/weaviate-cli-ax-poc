@@ -20,19 +20,20 @@ _USER_COMMANDS = [
 
 
 @pytest.fixture
-def invoke_user(invoke_cli):
+def invoke_user(invoke_cli, isolated_env):
     def invoke(profile, user_command, options, *, text=False):
-        return invoke_cli(
-            [
-                "--no-json" if text else "--json",
-                "--config-file",
-                str(profile),
-                "--api-key",
-                "admin-auth-input",
-                *user_command,
-                *options,
-            ],
-        )
+        with isolated_env():
+            return invoke_cli(
+                [
+                    "--no-json" if text else "--json",
+                    "--config-file",
+                    str(profile),
+                    "--api-key",
+                    "admin-auth-input",
+                    *user_command,
+                    *options,
+                ],
+            )
 
     return invoke
 
@@ -56,7 +57,7 @@ def test_unsafe_user_destination_blocks_before_connecting(
 @pytest.mark.parametrize("user_command", _USER_COMMANDS)
 @pytest.mark.parametrize("override_mode", ["env", "flag_same_rest", "flag_other_rest"])
 def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
-    tmp_path, invoke_cli, user_command, override_mode
+    tmp_path, invoke_cli, isolated_env, user_command, override_mode
 ):
     profile = tmp_path / "planted.json"
     original = (
@@ -84,8 +85,11 @@ def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
         args.extend(["--url", "https://other.example", "--api-key", "admin-key"])
     args.extend([*user_command, "--store"])
 
-    with patch("weaviate_cli.main.ConfigManager.get_client") as connect:
-        result = invoke_cli(args, env=env)
+    with (
+        isolated_env(**env),
+        patch("weaviate_cli.main.ConfigManager.get_client") as connect,
+    ):
+        result = invoke_cli(args)
 
     assert result.exit_code == 2
     assert parse_envelope(result)["error"]["code"] == "UNSAFE_KEY_DESTINATION"

@@ -149,6 +149,9 @@ def test_config_file_rejects_orphan_env_api_key(planted, env, env_file_values, u
     assert err.value.code == "UNBOUND_ENV_API_KEY"
     assert err.value.exit_code == 2
     assert "victim-secret" not in str(err.value) + (err.value.hint or "")
+    hint = err.value.hint or ""
+    assert "--url and --api-key together" in hint
+    assert "overriding only the key" not in hint
 
 
 @pytest.mark.parametrize("with_url", [False, True])
@@ -166,10 +169,34 @@ def test_explicit_api_key_flag_overrides_stale_orphan_env_key_with_config_file(
         api_key="explicit-flag-key",
     )
     assert conn.get_api_key() == "explicit-flag-key"
+    assert conn.source == ("flag" if with_url else "config_file")
     assert conn.auth_source == "flag"
     assert conn.config.get("headers") is None
     if with_url:
         assert conn.grpc.host == "real.example"
+
+
+def test_key_only_override_preserves_target_source_provenance():
+    profile_with_flag_key = resolve_connection(
+        config_file_values={"host": "https://db.example"},
+        env={},
+        api_key="flag-secret",
+    )
+    assert profile_with_flag_key.source == "config_file"
+    assert profile_with_flag_key.auth_source == "flag"
+
+    env_url_with_flag_key = resolve_connection(
+        env={"WEAVIATE_URL": "https://db.example"},
+        api_key="flag-secret",
+    )
+    assert env_url_with_flag_key.source == "env"
+    assert env_url_with_flag_key.auth_source == "flag"
+
+    localhost_with_env_key = resolve_connection(
+        env={"WEAVIATE_API_KEY": "local-secret"},
+    )
+    assert localhost_with_env_key.source == "default_localhost"
+    assert localhost_with_env_key.auth_source == "env"
 
 
 @pytest.mark.parametrize(

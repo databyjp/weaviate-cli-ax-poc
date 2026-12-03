@@ -88,10 +88,10 @@ def _apply_layer(
     auth_source: str | None,
     clear_grpc_on_url: bool,
     allow_orphan_key: bool,
-) -> tuple[str | None, bool]:
+) -> str | None:
     """Apply one precedence layer's endpoints and optional key as a single unit.
 
-    Returns (updated_auth_source, key_applied).
+    Returns the updated auth_source.
     """
     has_endpoint = bool(raw_url or raw_grpc_url)
     previous = _current_target(config) if has_endpoint else None
@@ -108,14 +108,12 @@ def _apply_layer(
             config.pop("headers", None)
             auth_source = None
 
-    key_applied = False
     if raw_api_key and (allow_orphan_key or bool(raw_url)):
         config["auth"] = {"type": "api_key", "api_key": raw_api_key}
         config.pop("headers", None)
         auth_source = layer_source
-        key_applied = True
 
-    return auth_source, key_applied
+    return auth_source
 
 
 def _resolve_grpc_details(config: dict[str, Any], rest: Endpoint) -> Endpoint:
@@ -215,11 +213,11 @@ def _missing_env_file_values(
 def _unbound_env_api_key_error(env_source: str) -> CLIError:
     hint = (
         "Define WEAVIATE_URL alongside WEAVIATE_API_KEY in the --env-file, "
-        "omit --env-file to use --config-file, or pass --api-key explicitly."
+        "omit --env-file to use --config-file, or pass --url and --api-key together."
         if env_source == "env_file"
         else (
             "Set WEAVIATE_URL alongside WEAVIATE_API_KEY, unset WEAVIATE_API_KEY "
-            "to use --config-file, or pass --api-key explicitly."
+            "to use --config-file, or pass --url and --api-key together."
         )
     )
     return CLIError(
@@ -297,7 +295,7 @@ def resolve_connection(
 
     # Do not attach an orphan env/env-file API key to an explicit --config-file
     # unless that same layer also supplies WEAVIATE_URL.
-    auth_source, env_key_applied = _apply_layer(
+    auth_source = _apply_layer(
         config,
         raw_url=env_url,
         raw_grpc_url=env_grpc_url,
@@ -307,11 +305,11 @@ def resolve_connection(
         clear_grpc_on_url=True,
         allow_orphan_key=config_file_values is None,
     )
-    if env_url or (source == "default_localhost" and (env_grpc_url or env_key_applied)):
+    if env_url or (source == "default_localhost" and env_grpc_url):
         source = env_source
 
     # Overlay explicit CLI flags (highest precedence).
-    auth_source, _ = _apply_layer(
+    auth_source = _apply_layer(
         config,
         raw_url=flag_url,
         raw_grpc_url=flag_grpc_url,
@@ -321,7 +319,7 @@ def resolve_connection(
         clear_grpc_on_url=bool(flag_api_key and not flag_grpc_url),
         allow_orphan_key=True,
     )
-    if flag_url or flag_grpc_url or flag_api_key:
+    if flag_url or (source == "default_localhost" and flag_grpc_url):
         source = "flag"
 
     rest = _parse_rest(config)
