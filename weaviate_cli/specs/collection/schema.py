@@ -45,8 +45,17 @@ def get_collection_template() -> dict[str, Any]:
 
 
 def require_name(document: dict[str, Any], field: str, error_code: str) -> str:
-    """Read the name needed to identify the operation's target."""
-    name = document.get(field)
+    """Read a nonempty target name from one case-insensitive spelling of field."""
+    keys = [
+        key for key in document if re.fullmatch(re.escape(field), key, re.IGNORECASE)
+    ]
+    if len(keys) > 1:
+        raise CLIError(
+            error_code,
+            f"Specify '{field}' only once; found {', '.join(keys)}.",
+            exit_code=ExitCode.USAGE,
+        )
+    name = document[keys[0]] if keys else None
     if not isinstance(name, str) or not name.strip():
         raise CLIError(
             error_code,
@@ -66,16 +75,7 @@ def parse_collection_json(
 
 def collection_name(definition: dict[str, Any]) -> str:
     """Read one case-insensitive 'class' field without rewriting the request."""
-    keys = [key for key in definition if re.fullmatch("class", key, re.IGNORECASE)]
-    if len(keys) > 1:
-        raise CLIError(
-            "INVALID_COLLECTION_SPEC",
-            f"Specify 'class' only once; found {', '.join(keys)}.",
-            exit_code=ExitCode.USAGE,
-        )
-    name = require_name(
-        definition, keys[0] if keys else "class", "INVALID_COLLECTION_SPEC"
-    )
+    name = require_name(definition, "class", "INVALID_COLLECTION_SPEC")
     if name in (".", "..") or any(char in name for char in "/\\?#%"):
         raise CLIError(
             "INVALID_COLLECTION_SPEC",

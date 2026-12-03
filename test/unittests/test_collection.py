@@ -741,14 +741,63 @@ def test_property_preview_uses_shared_reference_namespace(
     reads.client._connection.get.assert_called_once()
 
 
-def test_reference_add_posts_supplied_fields(mock_target, invoke_cli):
+@pytest.mark.parametrize("options", [[], ["--dry-run"]])
+def test_create_if_not_exists_rejects_alias(reads, invoke_json, options):
+    reads.client._connection.get.return_value = httpx.Response(
+        200, json={"class": "Primary"}
+    )
+    _, envelope = invoke_json(
+        [
+            "collection",
+            "create",
+            "--from-json",
+            '{"class":"Blue"}',
+            "--if-not-exists",
+            *options,
+        ],
+        expect_exit=2,
+    )
+    error = envelope["error"]
+    assert error["code"] == "COLLECTION_IS_ALIAS"
+    assert "Blue" in error["message"] and "Primary" in error["message"]
+    reads.client._connection.get.assert_called_once()
+    reads.client.alias.get.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "definition,options",
+    [
+        ({"name": "title", "Name": "summary"}, []),
+        ({"Name": "summary", "name": "title"}, ["--dry-run"]),
+        ({"name": "title", "NAME": "title"}, ["--validate"]),
+    ],
+)
+def test_add_property_rejects_ambiguous_name(
+    mock_target, invoke_json, definition, options
+):
+    _, envelope = invoke_json(
+        [
+            "collection",
+            "add-property",
+            "Books",
+            "--from-json",
+            json.dumps(definition),
+            *options,
+        ],
+        expect_exit=2,
+    )
+    assert envelope["error"]["code"] == "INVALID_PROPERTY_SPEC"
+    mock_target.config.get_client.assert_not_called()
+
+
+def test_reference_add_posts_supplied_fields(mock_target, invoke_json):
     connection = mock_target.client._connection
     connection.get.return_value = httpx.Response(200, json={"class": "Books"})
-    definition = {"name": "author", "dataType": ["Authors"], "indexSearchable": False}
-    result = invoke_cli(
+    definition = {"Name": "author", "dataType": ["Authors"], "indexSearchable": False}
+    _, envelope = invoke_json(
         ["collection", "add-property", "Books", "--from-json", json.dumps(definition)]
     )
-    assert result.exit_code == 0, result.stdout
+    assert envelope["data"]["property"] == "author"
     assert connection.post.call_args.kwargs["path"] == "/schema/Books/properties"
     assert connection.post.call_args.kwargs["weaviate_object"] == definition
 

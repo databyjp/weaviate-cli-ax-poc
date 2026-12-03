@@ -155,7 +155,7 @@ def collection_group() -> None:
     "--if-not-exists",
     is_flag=True,
     default=False,
-    help="Succeed without error if the collection already exists.",
+    help="Skip an existing collection. An alias does not count as the collection.",
 )
 def create_collection_cli(
     app: CommandContext,
@@ -404,7 +404,7 @@ def add_property_cli(
     dry_run: bool,
     if_not_exists: bool,
 ) -> None:
-    """Add a property or cross-reference to an existing collection."""
+    """Add a property or cross-reference. In JSON, supply one spelling of 'name'."""
     from weaviate_cli.managers.collection_manager import CollectionManager
     from weaviate_cli.specs.collection import parse_json_object, require_name
     from weaviate_cli.specs.collection.from_flags import property_spec_from_flags

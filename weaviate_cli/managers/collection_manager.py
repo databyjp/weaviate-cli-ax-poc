@@ -20,7 +20,7 @@ from weaviate.exceptions import (
 )
 
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.specs.collection.schema import collection_name
+from weaviate_cli.specs.collection.schema import collection_name, require_name
 from weaviate_cli.version import require_server_version
 
 
@@ -134,6 +134,13 @@ class CollectionManager:
 
         if existing is None:
             return collection, False
+        existing_name = existing["class"]
+        if existing_name != _canonical_collection_name(collection):
+            raise CLIError(
+                "COLLECTION_IS_ALIAS",
+                f"'{collection}' is an alias for '{existing_name}', not the requested collection.",
+                exit_code=ExitCode.USAGE,
+            )
         if not if_not_exists:
             raise CLIError(
                 code="COLLECTION_EXISTS",
@@ -145,7 +152,7 @@ class CollectionManager:
                 ),
             )
 
-        return existing["class"], True
+        return existing_name, True
 
     def create_collection(
         self, spec: dict[str, Any], *, if_not_exists: bool = False
@@ -199,8 +206,8 @@ class CollectionManager:
         if_not_exists: bool = False,
     ) -> dict[str, Any]:
         """Post a property definition, or preview the same addition without writing."""
+        name = require_name(definition, "name", "INVALID_PROPERTY_SPEC")
         current = self._get_write_target(collection)
-        name = definition["name"]
         exists = any(prop["name"] == name for prop in current.get("properties") or [])
         if exists and not if_not_exists:
             raise CLIError(
