@@ -66,14 +66,10 @@ Active checklist, command specifications, and dated progress log for the `weavia
 ### Update skills, docs, and evaluate agent DX/AX
 - [x] Update `CLAUDE.md` conventions once the CLI implements the [stderr and exit-code contracts](#harden-ax-contracts), replacing the legacy `click.echo("Error: ...")` and `sys.exit(1)` guidance.
 - [x] Update `.claude/skills/operating-weaviate-cli/` (and `.claude/skills/contributing-to-weaviate-cli/`) to document the `noun-verb` admin CLI and surface routing boundaries (CLI vs. `/v1/mcp` vs. SDK).
-- [ ] Evaluate the PoC across coding agents on end-to-end tasks:
-  1. Local start + `collection create` + `mcp config` + MCP upsert/hybrid query.
-  2. Cloud provisioning + one-time API key capture + `status` check.
-  3. RBAC setup (least-privilege role + dynamic user + access verification).
-  4. Shard/tenant operational recovery (offload/activate tenant, repair shard state).
-  5. Backup create + verify + restore.
-  6. Mixed-surface routing (verify CLI vs. MCP vs. SDK selection without thrashing).
-- [ ] Record evaluation metrics (completion rate, turns/tool calls, tokens, zero-hang rate, error recovery, routing accuracy) to inform the post-PoC implementation decision (keep Python, consolidate into Go `wcloud`, or port to another native language such as Rust).
+- [x] **Build an ecommerce search PoC (`weval: build/ecommerce-search`).** Ask the agent to finish a starter FastAPI app backed by Weaviate and a local vectorizer. The frontend needs exact SKU lookup, product search, and pagination. Score the running app, not whether the agent used the CLI.
+  - **Result:** Across Sonnet, DeepSeek, and GLM, 1/3 baseline Trials passed all required checks versus 3/3 with `weaviatectl` installed and announced (one scored Trial per agent per condition). All three CLI Trials deployed Weaviate `1.41.0`; GLM also found that pin in the public quickstart and passed without the CLI. Evidence: `research/weaviatectl-trace-review/README.md` in the `weval` repo.
+
+Agent evaluations have started in `weval`. Further evaluations are planned; possible enterprise scenarios include managing access for multiple database users with RBAC or choosing an index such as HFresh when memory is limited.
 
 ### Test and report Weaviate server compatibility
 
