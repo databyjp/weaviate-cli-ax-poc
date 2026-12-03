@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import stat
 import subprocess
 from collections.abc import Iterator
@@ -13,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from weaviate_cli.config.dotenv import ENV_ENTRY
+from weaviate_cli.config.resolve import EndpointTarget, resolve_connection
 from weaviate_cli.errors import CLIError, ExitCode
 
 Kind = Literal["env", "config", "user"]
@@ -29,11 +28,13 @@ def require_key_destination(selected: bool, options: str) -> None:
         )
 
 
-def _read_regular(path: Path) -> bytes | None:
+def _read_regular(path: Path, *, require_new: bool = False) -> bytes | None:
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return None
+    if require_new:
+        raise ValueError("destination already exists; choose a new file")
     if not stat.S_ISREG(mode):
         raise ValueError("destination must be a regular file, not a symlink or device")
     return path.read_bytes()
@@ -55,21 +56,12 @@ class KeyDestination:
     user: str | None
     _work: Path
     _original: bytes | None
+    expected_target: EndpointTarget | None = None
     _config: dict[str, Any] = field(default_factory=dict)
     retained_original: Path | None = field(init=False, default=None)
 
     def _validate(self) -> None:
-        if self.kind == "env":
-            for line in (self._original or b"").decode().splitlines():
-                if not line.strip() or line.lstrip().startswith("#"):
-                    continue
-                entry = ENV_ENTRY.fullmatch(line)
-                if not entry:
-                    raise ValueError("expected dotenv KEY=VALUE entries")
-                if entry[2] == "WEAVIATE_API_KEY" and not re.fullmatch(
-                    r"""\s*(?:""|'')?(?:\s+#.*)?\s*""", entry[3]
-                ):
-                    raise ValueError("WEAVIATE_API_KEY is already populated")
+        if self.kind != "user":
             return
         if self._original is not None:
             try:
@@ -85,53 +77,47 @@ class KeyDestination:
         auth = self._config.get("auth", {})
         if not isinstance(auth, dict):
             raise ValueError("invalid auth block")
-        if self.kind == "user":
-            if auth.get("type") != "user" or not self.user or self.user == "type":
-                raise ValueError(
-                    "--store requires a named user slot in an auth.type=user config"
+        if auth.get("type") != "user" or not self.user or self.user == "type":
+            raise ValueError(
+                "--store requires a named user slot in an auth.type=user config"
+            )
+        if auth.get(self.user) not in (None, ""):
+            raise ValueError("user already has a stored credential")
+        if self.expected_target is not None:
+            try:
+                profile_conn = resolve_connection(
+                    config_file_values=self._config, env={}
                 )
-            if auth.get(self.user) not in (None, ""):
-                raise ValueError("user already has a stored credential")
-        elif auth and not (
-            set(auth) <= {"type", "api_key"}
-            and auth.get("type") == "api_key"
-            and auth.get("api_key") in (None, "")
-        ):
-            raise ValueError("would replace an existing auth block")
+            except CLIError as exc:
+                raise ValueError(
+                    f"destination profile has invalid endpoints: {exc.message}"
+                ) from exc
+            if profile_conn.target_key != self.expected_target:
+                raise ValueError(
+                    "destination profile targets a different REST or gRPC endpoint than the active connection"
+                )
 
     def _content(self, key: str, url: str | None, grpc_url: str | None) -> str:
         if self.kind == "env":
-            updates = {
-                k: v
-                for k, v in (
+            lines = [
+                f"{name}={value}"
+                for name, value in (
                     ("WEAVIATE_URL", url),
                     ("WEAVIATE_API_KEY", key),
                     ("WEAVIATE_GRPC_URL", grpc_url),
                 )
-                if v is not None
-            }
-            lines = []
-            seen = set()
-            for line in (self._original or b"").decode().splitlines():
-                entry = ENV_ENTRY.match(line)
-                if entry and entry[2] in updates:
-                    name = entry[2]
-                    if name not in seen:
-                        lines.append(f"{entry[1] or ''}{name}={updates[name]}")
-                    seen.add(name)
-                else:
-                    lines.append(line)
-            lines.extend(f"{k}={v}" for k, v in updates.items() if k not in seen)
+                if value is not None
+            ]
             return "\n".join(lines) + "\n"
-        config = dict(self._config)
         if self.kind == "user":
+            config = dict(self._config)
             config["auth"] = {**config["auth"], self.user: key}
-        else:
-            config["auth"] = {"type": "api_key", "api_key": key}
-            if url:
-                config["host"] = url
-            if grpc_url:
-                config["grpc_host"] = grpc_url
+            return json.dumps(config, indent=2) + "\n"
+        config: dict[str, Any] = {"auth": {"type": "api_key", "api_key": key}}
+        if url:
+            config["host"] = url
+        if grpc_url:
+            config["grpc_host"] = grpc_url
         return json.dumps(config, indent=2) + "\n"
 
     def save(
@@ -146,11 +132,11 @@ class KeyDestination:
             stream.write(self._content(key, url, grpc_url))
             stream.flush()
             os.fsync(stream.fileno())
-        if _read_regular(self.path) != self._original:
-            raise ValueError("destination changed after preflight")
         if self._original is None:
             os.link(pending, self.path)
             return
+        if _read_regular(self.path) != self._original:
+            raise ValueError("destination changed after preflight")
 
         # A check followed by replace could delete a key written by a non-CLI
         # process in between. Claim the old entry, verify what we actually moved,
@@ -184,11 +170,16 @@ class KeyDestination:
 
 @contextmanager
 def reserve_key_file(
-    path: str | Path, kind: Kind, *, user: str | None = None
+    path: str | Path,
+    kind: Kind,
+    *,
+    user: str | None = None,
+    expected_target: EndpointTarget | None = None,
 ) -> Iterator[KeyDestination]:
     """Exclude concurrent CLI writers and reject unsafe destinations before issuance.
 
-    A stale reservation fails closed. If interrupted during publication, inspect
+    Cloud env and config destinations must be new files. Only a user key can
+    update an existing profile. If interrupted during publication, inspect
     `original` and `pending` inside the private reservation before removing it.
     """
     dest = Path(path)
@@ -204,7 +195,15 @@ def reserve_key_file(
         ) from exc
     try:
         try:
-            target = KeyDestination(dest, kind, user, work, _read_regular(dest))
+            original = _read_regular(dest, require_new=kind != "user")
+            target = KeyDestination(
+                dest,
+                kind,
+                user,
+                work,
+                original,
+                expected_target=expected_target,
+            )
             target._validate()
             # Exercise the filesystem's private staging and no-replace primitives
             # before a remote operation can issue or invalidate a key.

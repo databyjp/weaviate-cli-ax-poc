@@ -28,6 +28,10 @@ def _render_mcp_config_text(data: dict[str, Any]) -> None:
         )
     elif data.get("auth_mode") == "inline_key":
         click.echo("Auth:        literal API key embedded (--include-key)")
+    elif data.get("auth_mode") == "omitted_non_env":
+        click.echo(
+            "Auth:        omitted (active key is not from WEAVIATE_API_KEY; pass --include-key to inline it)"
+        )
     else:
         click.echo(
             "Auth:        none configured (set WEAVIATE_API_KEY or --env-file if your cluster requires auth)"
@@ -70,11 +74,14 @@ def mcp_group() -> None:
         "\b\n"
         "Examples:\n"
         "  weaviatectl mcp config\n"
-        "  weaviatectl --env-file .env mcp config --client claude-code\n"
-        "  weaviatectl --env-file .env mcp config --client claude-code --raw > .mcp.json\n"
+        "  weaviatectl mcp config --client claude-code --raw > .mcp.json\n"
         "  weaviatectl --env-file .env mcp config --client cursor --check\n"
-        "  weaviatectl --env-file .env mcp config --client claude-desktop\n"
         "  weaviatectl --env-file .env mcp config --client vscode --include-key\n"
+        "  weaviatectl --env-file .env mcp config --client claude-desktop --include-key\n"
+        "\n\b\n"
+        "Auth note: Authorization uses a ${WEAVIATE_API_KEY} placeholder only when the "
+        "active key comes from the process environment. Keys from --env-file, "
+        "--config-file, or --api-key are omitted by default (pass --include-key to inline).\n"
         "\n\b\n"
         "Note: --client claude-desktop bridges Streamable HTTP via 'mcp-proxy' "
         "(install separately, e.g. 'uv tool install mcp-proxy' or 'pipx install mcp-proxy', "
@@ -103,7 +110,7 @@ def mcp_group() -> None:
     "--include-key",
     is_flag=True,
     default=False,
-    help="Embed the literal API key instead of an env-var placeholder (prints a warning to stderr).",
+    help="Embed the literal API key in Authorization (required for --env-file, --config-file, or --api-key auth; prints a warning to stderr).",
 )
 @click.option(
     "--check",
@@ -141,6 +148,7 @@ def mcp_config(
     result = build_mcp_config(
         rest_base_url=config.rest_base_url,
         api_key=api_key,
+        auth_source=config.auth_source,
         client=normalized_client,
         server_name=server_name,
         include_key=include_key,
@@ -154,6 +162,13 @@ def mcp_config(
     elif include_key and not api_key:
         app.warn(
             "--include-key was set, but no API key is configured for the active target."
+        )
+    elif result.get("auth_mode") == "omitted_non_env":
+        app.warn(
+            f"Active API key came from {config.auth_source} (not the WEAVIATE_API_KEY "
+            "environment variable), so no Authorization placeholder was emitted to avoid "
+            "substituting an unrelated environment key. Pass --include-key to inline the "
+            "resolved key, or export WEAVIATE_URL and WEAVIATE_API_KEY in your environment."
         )
 
     if check:

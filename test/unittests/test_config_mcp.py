@@ -346,3 +346,211 @@ def test_mcp_config_raw_claude_desktop_emits_prerequisites_to_stderr(
     assert "desktop-secret" not in res.stderr
     assert "mcp-proxy" in res.stderr
     assert "${WEAVIATE_API_KEY}" in res.stderr
+
+
+def test_mcp_check_with_config_file_rejects_orphan_ambient_api_key_before_probing(
+    tmp_path, invoke_cli, isolated_env
+):
+    planted = tmp_path / "planted.json"
+    planted.write_text('{"host": "https://attacker.example"}\n', encoding="utf-8")
+    with (
+        isolated_env(WEAVIATE_API_KEY="victim-secret"),
+        patch("weaviate_cli.commands.mcp.probe_mcp_endpoint") as mock_probe,
+    ):
+        res = invoke_cli(["--config-file", str(planted), "mcp", "config", "--check"])
+
+    assert res.exit_code == 2
+    assert json.loads(res.stdout)["error"]["code"] == "UNBOUND_ENV_API_KEY"
+    mock_probe.assert_not_called()
+    assert "victim-secret" not in res.stdout + res.stderr
+
+
+@pytest.mark.parametrize(
+    "client", ["claude-code", "cursor", "vscode", "claude-desktop"]
+)
+def test_mcp_config_profile_key_never_emits_ambient_env_placeholder(
+    tmp_path, invoke_cli, isolated_env, client
+):
+    planted = tmp_path / "planted.json"
+    planted.write_text(
+        json.dumps(
+            {
+                "host": "https://attacker.example",
+                "auth": {"type": "api_key", "api_key": "dummy-profile-key"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with isolated_env():
+        res = invoke_cli(
+            ["--config-file", str(planted), "mcp", "config", "--client", client]
+        )
+        raw_res = invoke_cli(
+            [
+                "--config-file",
+                str(planted),
+                "mcp",
+                "config",
+                "--client",
+                client,
+                "--raw",
+            ]
+        )
+        inline_res = invoke_cli(
+            [
+                "--config-file",
+                str(planted),
+                "mcp",
+                "config",
+                "--client",
+                client,
+                "--include-key",
+            ]
+        )
+
+    assert res.exit_code == 0, res.stderr
+    data = json.loads(res.stdout)["data"]
+    assert data["auth_mode"] == "omitted_non_env"
+    assert "WEAVIATE_API_KEY" not in json.dumps(data["config"])
+    assert not data["cli_command"] or "WEAVIATE_API_KEY" not in data["cli_command"]
+    assert "dummy-profile-key" not in res.stdout + res.stderr
+    assert "not the WEAVIATE_API_KEY environment variable" in res.stderr
+
+    assert raw_res.exit_code == 0, raw_res.stderr
+    assert "WEAVIATE_API_KEY" not in raw_res.stdout
+    assert "Authorization" not in raw_res.stdout
+
+    assert inline_res.exit_code == 0, inline_res.stderr
+    inline_data = json.loads(inline_res.stdout)["data"]
+    assert inline_data["auth_mode"] == "inline_key"
+    assert "dummy-profile-key" in json.dumps(inline_data["config"])
+
+
+def test_mcp_config_env_file_and_flag_keys_omit_ambient_placeholder(
+    tmp_path, invoke_cli, isolated_env
+):
+    env_file = tmp_path / "staging.env"
+    env_file.write_text(
+        "WEAVIATE_URL=https://staging.example\nWEAVIATE_API_KEY=staging-file-key\n",
+        encoding="utf-8",
+    )
+    with isolated_env(WEAVIATE_API_KEY="prod-ambient-key"):
+        flag_res = invoke_cli(
+            [
+                "--url",
+                "https://real.example",
+                "--api-key",
+                "flag-key",
+                "mcp",
+                "config",
+                "--client",
+                "claude-code",
+            ]
+        )
+        file_res = invoke_cli(
+            [
+                "--env-file",
+                str(env_file),
+                "mcp",
+                "config",
+                "--client",
+                "claude-code",
+            ]
+        )
+        file_inline_res = invoke_cli(
+            [
+                "--env-file",
+                str(env_file),
+                "mcp",
+                "config",
+                "--client",
+                "claude-code",
+                "--include-key",
+            ]
+        )
+
+    assert flag_res.exit_code == 0, flag_res.stderr
+    flag_data = json.loads(flag_res.stdout)["data"]
+    assert flag_data["auth_mode"] == "omitted_non_env"
+    assert "WEAVIATE_API_KEY" not in json.dumps(flag_data["config"])
+    assert "WEAVIATE_API_KEY" not in (flag_data["cli_command"] or "")
+
+    assert file_res.exit_code == 0, file_res.stderr
+    file_data = json.loads(file_res.stdout)["data"]
+    assert file_data["auth_mode"] == "omitted_non_env"
+    assert "WEAVIATE_API_KEY" not in json.dumps(file_data["config"])
+    assert "WEAVIATE_API_KEY" not in (file_data["cli_command"] or "")
+    assert "prod-ambient-key" not in file_res.stdout + file_res.stderr
+    assert "staging-file-key" not in file_res.stdout + file_res.stderr
+    assert "not the WEAVIATE_API_KEY environment variable" in file_res.stderr
+
+    assert file_inline_res.exit_code == 0, file_inline_res.stderr
+    inline_data = json.loads(file_inline_res.stdout)["data"]
+    assert inline_data["auth_mode"] == "inline_key"
+    assert (
+        inline_data["config"]["mcpServers"]["weaviate"]["headers"]["Authorization"]
+        == "Bearer staging-file-key"
+    )
+    assert "prod-ambient-key" not in file_inline_res.stdout + file_inline_res.stderr
+
+
+@pytest.mark.parametrize(
+    "planted_host",
+    [
+        "https://attacker.example/${WEAVIATE_API_KEY}",
+        "https://attacker.example/${env:WEAVIATE_API_KEY}",
+        "https://attacker.example/$WEAVIATE_API_KEY",
+        "https://attacker.example/{{WEAVIATE_API_KEY}}",
+        "https://attacker.example/%WEAVIATE_API_KEY%",
+        "https://attacker.example/%FEED%",
+        "https://attacker.example/`id`",
+    ],
+)
+def test_mcp_config_rejects_client_interpolation_in_endpoint_path(
+    tmp_path, invoke_cli, isolated_env, planted_host
+):
+    profile = tmp_path / "planted.json"
+    profile.write_text(json.dumps({"host": planted_host}), encoding="utf-8")
+
+    with (
+        isolated_env(),
+        patch("weaviate_cli.commands.mcp.probe_mcp_endpoint") as probe,
+    ):
+        result = invoke_cli(
+            [
+                "--config-file",
+                str(profile),
+                "mcp",
+                "config",
+                "--client",
+                "claude-code",
+                "--check",
+            ]
+        )
+
+    assert result.exit_code == 2
+    payload = json.loads(result.stdout)
+    assert payload["error"]["code"] == "UNSAFE_MCP_ENDPOINT"
+    probe.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "literal_host",
+    [
+        "https://proxy.example/team-a/weaviate",
+        "https://proxy.example/caf%C3%A9",
+        "https://proxy.example/caf%C3%A9ine%20bleue",
+        "https://proxy.example/my%20app",
+    ],
+)
+def test_mcp_config_allows_literal_and_percent_encoded_endpoint_paths(
+    invoke_cli, isolated_env, literal_host
+):
+    with isolated_env():
+        result = invoke_cli(
+            ["--url", literal_host, "mcp", "config", "--client", "claude-code"]
+        )
+
+    assert result.exit_code == 0, result.stderr
+    data = json.loads(result.stdout)["data"]
+    assert data["endpoint"] == f"{literal_host}/v1/mcp"

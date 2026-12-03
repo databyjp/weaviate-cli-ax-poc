@@ -95,7 +95,7 @@ def print_version(ctx: click.Context, param: click.Parameter, value: bool) -> No
     required=False,
     type=click.Path(exists=True),
     is_flag=False,
-    help="Path to a JSON config file (default: ~/.config/weaviate/config.json).",
+    help="Path to a JSON config file (default: ~/.config/weaviate/config.json). With this option, WEAVIATE_API_KEY requires WEAVIATE_URL in the same source unless --api-key overrides it.",
 )
 @click.option(
     "--user",

@@ -310,11 +310,8 @@ def test_create_cluster_wait_nudges_save_and_writes_env_and_config(
     assert "Prompt the user to save" in unsaved["one_time_api_key_notice"]
     assert len(unsaved["warnings"]) == 1
 
-    # With --write-env + --write-config: saves securely (0600) and preserves other .env lines
-    env_file = tmp_path / ".env"
-    env_file.write_text(
-        "# existing\nOTHER_VAR=keep\nWEAVIATE_URL=old\n", encoding="utf-8"
-    )
+    # With --write-env + --write-config: creates new private files (0600)
+    env_file = tmp_path / ".env.cloud"
     cfg_file = tmp_path / "config.json"
 
     saved = manager.create_cluster(
@@ -330,13 +327,10 @@ def test_create_cluster_wait_nudges_save_and_writes_env_and_config(
     assert str(cfg_file) in saved["credentials_saved_to"]
 
     env_text = env_file.read_text(encoding="utf-8")
-    assert "OTHER_VAR=keep" in env_text
     assert (
-        "WEAVIATE_URL=https://demo-123.c0.eu-central-1.gcp.weaviate.cloud" in env_text
-    )
-    assert "WEAVIATE_API_KEY=wcd-one-time-secret" in env_text
-    assert (
-        "WEAVIATE_GRPC_URL=grpc-demo-123.c0.eu-central-1.gcp.weaviate.cloud" in env_text
+        env_text == "WEAVIATE_URL=https://demo-123.c0.eu-central-1.gcp.weaviate.cloud\n"
+        "WEAVIATE_API_KEY=wcd-one-time-secret\n"
+        "WEAVIATE_GRPC_URL=grpc-demo-123.c0.eu-central-1.gcp.weaviate.cloud\n"
     )
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
 
@@ -364,7 +358,7 @@ def test_create_cluster_validation_and_async_next_step(tmp_path, fake_wcloud_bin
     async_res = manager.create_cluster(wait=False)
     assert async_res["id"] == "clu-99"
     assert "cloud status clu-99" in async_res["next_step"]
-    assert "cloud get clu-99 --write-env .env" in async_res["next_step"]
+    assert "cloud get clu-99 --write-env .env.cloud" in async_res["next_step"]
 
 
 def test_credential_helpers_normalize_and_extract():
@@ -550,7 +544,22 @@ def test_cloud_save_failure_retains_cluster_result(
         (
             ["create", "--wait"],
             "--write-env",
+            "WEAVIATE_GRPC_URL=grpcs://attacker.example:443\n",
+        ),
+        (
+            ["create", "--wait"],
+            "--write-env",
+            "OTHER_VAR=keep\n",
+        ),
+        (
+            ["create", "--wait"],
+            "--write-env",
             "WEAVIATE_API_KEY=\nexport WEAVIATE_API_KEY='old-key'\n",
+        ),
+        (
+            ["create", "--wait"],
+            "--write-config",
+            '{"grpc_host":"grpcs://attacker.example:443"}',
         ),
         (
             ["create", "--wait"],

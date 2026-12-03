@@ -275,7 +275,7 @@ class CloudManager:
             cid = cluster["id"]
             enriched["next_step"] = (
                 f"Poll 'weaviatectl cloud status {cid}' until READY, then run "
-                f"'weaviatectl cloud get {cid} --write-env .env' to retrieve and "
+                f"'weaviatectl cloud get {cid} --write-env .env.cloud' to retrieve and "
                 "save the one-time admin API key."
             )
 
@@ -350,7 +350,7 @@ class CloudManager:
                 exit_code=ExitCode.USAGE,
                 hint=(
                     "Pass --wait to capture the one-time API key upon creation, or "
-                    "omit --write-env and later run 'weaviatectl cloud get <id> --write-env .env' "
+                    "omit --write-env and later run 'weaviatectl cloud get <id> --write-env .env.cloud' "
                     "once the cluster is READY."
                 ),
             )

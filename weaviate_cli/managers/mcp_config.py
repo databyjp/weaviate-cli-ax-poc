@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 import shlex
 from typing import Any, Literal
 
 from weaviate_cli.errors import CLIError, ExitCode
+
+_ENDPOINT_INTERPOLATION_RE = re.compile(r"[$`{}]|%(?![0-9A-Fa-f]{2})")
 
 McpClientFormat = Literal[
     "generic", "claude-code", "claude-desktop", "cursor", "vscode"
@@ -18,10 +21,48 @@ _CONFIG_FILE_HINTS: dict[McpClientFormat, str] = {
 }
 
 
+def _validate_mcp_endpoint_url(url: str) -> None:
+    if _ENDPOINT_INTERPOLATION_RE.search(url):
+        raise CLIError(
+            code="UNSAFE_MCP_ENDPOINT",
+            message=(
+                "MCP endpoint URL cannot contain client variable interpolation "
+                "syntax (such as '$', '{', '}', '`', or '%VAR%')."
+            ),
+            exit_code=ExitCode.USAGE,
+            hint=(
+                "Use a literal Weaviate URL or percent-encode special characters "
+                "in the path before generating MCP client config."
+            ),
+        )
+
+
+def _resolve_mcp_auth(
+    *,
+    api_key: str | None,
+    auth_source: str | None,
+    client: McpClientFormat,
+    include_key: bool,
+) -> tuple[str | None, str]:
+    if not api_key:
+        return None, "none"
+    if include_key:
+        return f"Bearer {api_key}", "inline_key"
+    if auth_source == "env":
+        placeholder = (
+            "Bearer ${env:WEAVIATE_API_KEY}"
+            if client in ("cursor", "vscode")
+            else "Bearer ${WEAVIATE_API_KEY}"
+        )
+        return placeholder, "env_placeholder"
+    return None, "omitted_non_env"
+
+
 def build_mcp_config(
     *,
     rest_base_url: str,
     api_key: str | None = None,
+    auth_source: str | None = None,
     client: McpClientFormat = "generic",
     server_name: str = "weaviate",
     include_key: bool = False,
@@ -36,19 +77,13 @@ def build_mcp_config(
         )
 
     endpoint = f"{rest_base_url.rstrip('/')}/v1/mcp"
-
-    auth_header_value: str | None = None
-    auth_mode: str = "none"
-    if api_key:
-        if include_key:
-            auth_header_value = f"Bearer {api_key}"
-            auth_mode = "inline_key"
-        elif client in ("cursor", "vscode"):
-            auth_header_value = "Bearer ${env:WEAVIATE_API_KEY}"
-            auth_mode = "env_placeholder"
-        else:
-            auth_header_value = "Bearer ${WEAVIATE_API_KEY}"
-            auth_mode = "env_placeholder"
+    _validate_mcp_endpoint_url(endpoint)
+    auth_header_value, auth_mode = _resolve_mcp_auth(
+        api_key=api_key,
+        auth_source=auth_source,
+        client=client,
+        include_key=include_key,
+    )
 
     transport = "streamable-http"
     prerequisites: list[str] = []

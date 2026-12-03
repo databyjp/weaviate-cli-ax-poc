@@ -11,7 +11,7 @@ from weaviate_cli.errors import CLIError, ExitCode
 
 from .client_factory import build_client
 from .dotenv import parse_env_file
-from .resolve import resolve_connection
+from .resolve import EndpointTarget, resolve_connection
 
 if TYPE_CHECKING:
     import weaviate
@@ -36,9 +36,13 @@ class ConfigManager:
       5. Default config file (~/.config/weaviate/config.json)
       6. Default localhost (localhost:8080, gRPC 50051)
 
-    Changing the REST origin or gRPC peer discards inherited authentication and
-    headers. Supply the new pair's key alongside its endpoints or at higher
-    precedence. Credential-bearing non-loopback transports require TLS.
+    Changing the REST origin, REST path, or gRPC peer discards inherited
+    authentication and headers. With --config-file, an ambient or --env-file
+    WEAVIATE_API_KEY without WEAVIATE_URL in the same source fails fast unless
+    --api-key explicitly replaces it. Supplying a replacement API key discards
+    lower-layer headers, and supplying WEAVIATE_URL (without WEAVIATE_GRPC_URL)
+    or --url with --api-key (without --grpc-url) discards any lower-layer gRPC
+    peer. Credential-bearing non-loopback transports require TLS.
     """
 
     default_file_path: str = ".config/weaviate/"
@@ -196,6 +200,14 @@ class ConfigManager:
     @property
     def rest_base_url(self) -> str:
         return self._connection.rest_base_url
+
+    @property
+    def auth_source(self) -> str | None:
+        return self._connection.auth_source
+
+    @property
+    def target_key(self) -> EndpointTarget:
+        return self._connection.target_key
 
     def get_api_key(self) -> str | None:
         return self._connection.get_api_key()

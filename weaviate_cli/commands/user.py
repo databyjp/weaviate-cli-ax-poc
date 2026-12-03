@@ -47,7 +47,12 @@ def _reserve_user_destination(
     if not store:
         return None
     return app.click_ctx.with_resource(
-        reserve_key_file(app.config.config_path, "user", user=user_name)
+        reserve_key_file(
+            app.config.config_path,
+            "user",
+            user=user_name,
+            expected_target=app.config.target_key,
+        )
     )
 
 
@@ -140,7 +145,7 @@ def user_group() -> None:
 @click.option(
     "--store",
     is_flag=True,
-    help="Store the API key in an unused slot in the config file (requires auth type 'user').",
+    help="Store the API key in an unused slot in the config file (requires auth type 'user' and matching target endpoints).",
 )
 @click.option(
     "--include-key", is_flag=True, help="Include the plaintext API key in stdout."
@@ -309,7 +314,7 @@ def get_user_cli(
 @click.option(
     "--store",
     is_flag=True,
-    help="Store the rotated key in an unused user slot in the config file.",
+    help="Store the rotated key in an unused user slot in the config file (requires auth type 'user' and matching target endpoints).",
 )
 @click.option(
     "--include-key",
