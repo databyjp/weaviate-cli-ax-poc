@@ -357,9 +357,15 @@ def test_missing_required_input_never_connects(mock_target, invoke_json, command
             "text",
         ],
         ["collection", "add-vector", "Books", "title", "--vectorizer", "none"],
+        [
+            "role",
+            "create",
+            "--definition-json",
+            '{"name":"reader","permissions":[{"action":"read_mcp"}]}',
+        ],
         *(
-            ["role", action, "reader", "-p", "read_mcp"]
-            for action in ("create", "add-permission", "revoke-permission")
+            ["role", action, "reader", "--permissions-json", '[{"action":"read_mcp"}]']
+            for action in ("add-permission", "revoke-permission", "check-permission")
         ),
     ],
 )
@@ -406,7 +412,29 @@ def test_validate_never_loads_target(mock_target, invoke_cli, command):
         ["collection", "create", "--from-json", '{"class":"../other"}', "--dry-run"],
         ["collection", "update", "Books", "--rq-bits", "3", "--dry-run"],
         ["collection", "add-property", "Books", "--from-json", "{}", "--validate"],
-        ["role", "create", "reader", "-p", "read_mcp", "-p", "invalid", "--validate"],
+        [
+            "role",
+            "create",
+            "--definition-json",
+            '{"name":"reader","permissions":[null]}',
+        ],
+        ["role", "create", "--definition-file", "role.json", "--definition-json", "{}"],
+        ["role", "create", "reader", "-p", "read_mcp"],
+        ["role", "get", "reader", "--raw", "--json"],
+        ["role", "check-permission", "reader", "--permissions-json", "[]"],
+        [
+            "role",
+            "add-permission",
+            "../reader",
+            "--permissions-json",
+            '[{"action":"read_mcp"}]',
+        ],
+        [
+            "role",
+            "create",
+            "--definition-json",
+            '{"name":"reader","Name":"writer","permissions":[]}',
+        ],
     ],
 )
 def test_mode_and_input_errors_precede_target_resolution(
@@ -421,7 +449,16 @@ def test_mode_and_input_errors_precede_target_resolution(
 
 
 def test_validate_text_without_target(mock_target, invoke_cli):
-    result = invoke_cli("role create reader -p read_mcp --validate --no-json")
+    result = invoke_cli(
+        [
+            "role",
+            "create",
+            "--definition-json",
+            '{"name":"reader","permissions":[]}',
+            "--validate",
+            "--no-json",
+        ]
+    )
     assert result.exit_code == 0 and not result.stderr
     assert result.stdout.strip() == "Input valid; cluster not checked"
     mock_target.factory.assert_not_called()

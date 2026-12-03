@@ -5,24 +5,29 @@ from __future__ import annotations
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal
 
 import click
 
 from weaviate_cli.completion.complete import role_name_complete
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.identifiers import ROLE, nonblank_selector
-from weaviate_cli.rbac_permissions import PERMISSION_HELP_STRING, parse_permissions
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
     validate_option,
     yes_option,
 )
+from weaviate_cli.sdk_warnings import prepare_sdk
+from weaviate_cli.specs.role import (
+    load_permissions,
+    load_role_definition,
+    permission_action,
+)
 
 if TYPE_CHECKING:
     from weaviate import WeaviateClient
-    from weaviate.rbac.models import PermissionsCreateType
 
 
 _PERMISSION_TEXT = {
@@ -86,85 +91,73 @@ def _render_role(role: dict) -> None:
             click.echo("  - " + rendered)
 
 
-def _validate_role_permissions(
-    app: CommandContext, role: str, expressions: tuple[str, ...]
-) -> None:
-    permissions = parse_permissions(expressions)
-    app.valid_input(
-        role=role,
-        permissions=expressions,
-        expanded_count=len(permissions),
-    )
-
-
-@contextmanager
-def _role_permission_batch(
-    app: CommandContext,
-    expressions: tuple[str, ...],
-    *,
-    error_context: str,
-) -> Generator[tuple[WeaviateClient, PermissionsCreateType], None, None]:
-    """Prepare every permission before connecting. Keep connection errors distinct from role errors."""
-    try:
-        permissions = parse_permissions(expressions)
-    except Exception as exc:
-        raise Exception(f"{error_context}: {exc}") from exc
-
-    with app.sdk_client() as client:
-        from weaviate_cli.managers.namespace_permission import NamespacePermission
-        from weaviate_cli.version import require_server_version
-
-        if any(
-            isinstance(permission, NamespacePermission) for permission in permissions
-        ):
-            require_server_version(client, "1.40.0", "The manage_namespaces permission")
-        try:
-            yield client, permissions
-        except Exception as exc:
-            raise Exception(f"{error_context}: {exc}") from exc
-
-
 @click.group("role", cls=AXGroup)
 def role_group() -> None:
     """Manage RBAC roles and permissions in Weaviate."""
 
 
+_allow_unknown_fields = click.option(
+    "--allow-unknown-fields",
+    is_flag=True,
+    help="Warn and pass unknown RBAC JSON fields through unchanged. An ignored scope field may broaden a grant.",
+)
+
+
+@contextmanager
+def _role_client(
+    app: CommandContext, permissions: list[dict[str, Any]]
+) -> Generator[WeaviateClient, None, None]:
+    prepare_sdk()
+    from weaviate_cli.version import require_server_version
+
+    with app.sdk_client() as client:
+        if any(permission_action(perm) == "manage_namespaces" for perm in permissions):
+            require_server_version(client, "1.40.0", "The manage_namespaces permission")
+        yield client
+
+
 @role_group.command(
     "create",
+    requires_sdk=False,
+    loads_config=False,
     epilog=(
         "\b\n"
         "Examples:\n"
-        "  weaviatectl role create reader -p 'read_collections:*' -p 'read_data:*'\n"
-        "  weaviatectl role create mcp-agent -p read_mcp -p 'read_collections:Articles' -p 'read_data:Articles:tenant-a'\n"
-        "  weaviatectl role create ops-backup -p 'read_backups:*' -p 'crud_replicate:Articles:*'"
+        "  weaviatectl role create --definition-file reader.json --validate\n"
+        '  weaviatectl role create --definition-json \'{"name":"reader","permissions":[{"action":"read_collections","collections":{"collection":"Articles"}}]}\''
     ),
 )
-@click.argument("role_name")
 @click.option(
-    "-p",
-    "--permission",
-    multiple=True,
-    required=True,
-    help=PERMISSION_HELP_STRING,
+    "--definition-file",
+    type=click.Path(dir_okay=False, path_type=Path),
+    help="Read the native role definition JSON object from a file.",
 )
+@click.option(
+    "--definition-json", help="Native role JSON object with name and permissions."
+)
+@_allow_unknown_fields
 @validate_option
 def create_role_cli(
     app: CommandContext,
+    definition_file: Path | None,
+    definition_json: str | None,
+    allow_unknown_fields: bool,
     validate: bool,
-    role_name: str,
-    permission: tuple[str, ...],
 ) -> None:
-    """Create an RBAC role with permissions."""
+    """Create a role from a native Weaviate REST definition."""
+    definition, name, permissions, warnings = load_role_definition(
+        definition_file, definition_json, allow_unknown_fields=allow_unknown_fields
+    )
+    for warning in warnings:
+        app.warn(warning)
     if validate:
-        _validate_role_permissions(app, role_name, permission)
+        app.valid_input(role=name, permission_count=len(permissions))
         return
-    with _role_permission_batch(
-        app,
-        permission,
-        error_context=f"Error creating role '{role_name}'",
-    ) as (client, permissions):
-        client.roles.create(role_name=role_name, permissions=permissions)
-    app.ok_message(f"Role '{role_name}' created successfully in Weaviate.")
+    with _role_client(app, permissions) as client:
+        from weaviate_cli.managers.role_permissions import create_role
+
+        create_role(client, definition)
+    app.ok_message(f"Role '{name}' created successfully in Weaviate.")
 
 
 @role_group.command("list")
@@ -217,15 +210,30 @@ def list_roles_cli(
     app.ok({"roles": roles_data}, text_renderer=_render_text)
 
 
-@role_group.command("get")
+@role_group.command("get", loads_config=False)
 @click.argument("role_name", shell_complete=role_name_complete)
-def get_role_cli(app: CommandContext, role_name: str) -> None:
-    """Get details for a specific role."""
+@click.option(
+    "--raw",
+    is_flag=True,
+    help="Emit the native role definition as bare JSON (incompatible with --json).",
+)
+def get_role_cli(app: CommandContext, role_name: str, raw: bool) -> None:
+    """Get details for a specific role, or export its native definition."""
     from weaviate_cli.managers.role_inventory import get_role
 
+    root_json = app.click_ctx.find_root().params.get("json_output") is True
+    if raw and (app.explicit_json is True or root_json):
+        raise CLIError(
+            "CONFLICTING_OPTIONS",
+            "--raw cannot be combined with --json.",
+            exit_code=ExitCode.USAGE,
+        )
     with app.sdk_client() as client:
-        role_data = get_role(client, role_name)
-    app.ok(role_data, text_renderer=lambda: _render_role(role_data))
+        role_data = get_role(client, role_name, raw=raw)
+    if raw:
+        click.echo(json.dumps(role_data, indent=2))
+    else:
+        app.ok(role_data, text_renderer=lambda: _render_role(role_data))
 
 
 @role_group.command("delete")
@@ -362,108 +370,133 @@ def revoke_role_cli(
     app.ok(result, text_renderer=lambda: click.echo(result["message"]))
 
 
-_SHORT_PERMISSION_HELP = (
-    "Permission in format action[:target[:subtarget]] (repeatable; "
-    "see 'weaviatectl role create -h' or 'weaviatectl guide role' for all permissions and shorthands)."
-)
+def _permission_options(callback):
+    callback = validate_option(_allow_unknown_fields(callback))
+    callback = click.option(
+        "--permissions-json", help="Native REST array of permission objects."
+    )(callback)
+    callback = click.option(
+        "--permissions-file",
+        type=click.Path(dir_okay=False, path_type=Path),
+        help="Read the native REST permission array from a JSON file.",
+    )(callback)
+    return click.argument("role_name", shell_complete=role_name_complete)(callback)
 
 
-@role_group.command("add-permission")
-@click.argument("role_name", shell_complete=role_name_complete)
-@click.option(
-    "-p",
-    "--permission",
-    multiple=True,
-    required=True,
-    help=_SHORT_PERMISSION_HELP,
-)
-@validate_option
+def _apply_permissions(
+    app: CommandContext,
+    role_name: str,
+    permissions_file: Path | None,
+    permissions_json: str | None,
+    *,
+    allow_unknown_fields: bool,
+    validate: bool,
+    operation: Literal["add", "remove", "check"],
+) -> None:
+    if (
+        not role_name.strip()
+        or role_name in (".", "..")
+        or any(c in role_name for c in "/\\?#%")
+    ):
+        raise CLIError(
+            "INVALID_ROLE_INPUT",
+            "Supply a literal role name, not a URL path.",
+            exit_code=ExitCode.USAGE,
+        )
+    permissions, warnings = load_permissions(
+        permissions_file, permissions_json, allow_unknown_fields=allow_unknown_fields
+    )
+    for warning in warnings:
+        app.warn(warning)
+    if validate:
+        app.valid_input(role=role_name, permission_count=len(permissions))
+        return
+
+    with _role_client(app, permissions) as client:
+        from weaviate_cli.managers.role_permissions import (
+            change_permissions,
+            has_permissions,
+        )
+
+        if operation == "check":
+            allowed = has_permissions(client, role_name, permissions)
+        else:
+            change_permissions(client, role_name, permissions, operation=operation)
+            allowed = None
+
+    if allowed is not None:
+        app.ok(
+            {"role": role_name, "permissions": permissions, "has_permissions": allowed},
+            text_renderer=lambda: click.echo(
+                f"Role '{role_name}' {'has' if allowed else 'does NOT have'} the requested permission(s)."
+            ),
+        )
+    else:
+        verb = "added to" if operation == "add" else "revoked from"
+        app.ok_message(f"Permission(s) {verb} role '{role_name}' successfully.")
+
+
+@role_group.command("add-permission", requires_sdk=False, loads_config=False)
+@_permission_options
 def add_permission_cli(
     app: CommandContext,
-    validate: bool,
     role_name: str,
-    permission: tuple[str, ...],
+    permissions_file: Path | None,
+    permissions_json: str | None,
+    allow_unknown_fields: bool,
+    validate: bool,
 ) -> None:
-    """Add one or more permissions to a role."""
-    if validate:
-        _validate_role_permissions(app, role_name, permission)
-        return
-    with _role_permission_batch(
+    """Add a native REST permission array to a role."""
+    _apply_permissions(
         app,
-        permission,
-        error_context=f"Error adding permission '{permission}' to role '{role_name}'",
-    ) as (client, permissions):
-        client.roles.add_permissions(permissions=permissions, role_name=role_name)
-    app.ok_message(f"Permission(s) added to role '{role_name}' successfully.")
+        role_name,
+        permissions_file,
+        permissions_json,
+        allow_unknown_fields=allow_unknown_fields,
+        validate=validate,
+        operation="add",
+    )
 
 
-@role_group.command("revoke-permission")
-@click.argument("role_name", shell_complete=role_name_complete)
-@click.option(
-    "-p",
-    "--permission",
-    multiple=True,
-    required=True,
-    help=_SHORT_PERMISSION_HELP,
-)
-@validate_option
+@role_group.command("revoke-permission", requires_sdk=False, loads_config=False)
+@_permission_options
 def revoke_permission_cli(
     app: CommandContext,
-    validate: bool,
     role_name: str,
-    permission: tuple[str, ...],
+    permissions_file: Path | None,
+    permissions_json: str | None,
+    allow_unknown_fields: bool,
+    validate: bool,
 ) -> None:
-    """Revoke one or more permissions from a role."""
-    if validate:
-        _validate_role_permissions(app, role_name, permission)
-        return
-    with _role_permission_batch(
+    """Revoke a native REST permission array from a role."""
+    _apply_permissions(
         app,
-        permission,
-        error_context=f"Error revoking permission '{permission}' from role '{role_name}'",
-    ) as (client, permissions):
-        client.roles.remove_permissions(permissions=permissions, role_name=role_name)
-    app.ok_message(f"Permission(s) revoked from role '{role_name}' successfully.")
+        role_name,
+        permissions_file,
+        permissions_json,
+        allow_unknown_fields=allow_unknown_fields,
+        validate=validate,
+        operation="remove",
+    )
 
 
-@role_group.command(
-    "check-permission",
-    epilog=(
-        "\b\n"
-        "Examples:\n"
-        "  weaviatectl role check-permission viewer -p 'read_collections:Articles'\n"
-        "  weaviatectl role check-permission mcp-agent -p read_mcp -p 'read_data:Articles'"
-    ),
-)
-@click.argument("role_name", shell_complete=role_name_complete)
-@click.option(
-    "-p",
-    "--permission",
-    multiple=True,
-    required=True,
-    help=_SHORT_PERMISSION_HELP,
-)
+@role_group.command("check-permission", requires_sdk=False, loads_config=False)
+@_permission_options
 def check_permission_cli(
     app: CommandContext,
     role_name: str,
-    permission: tuple[str, ...],
+    permissions_file: Path | None,
+    permissions_json: str | None,
+    allow_unknown_fields: bool,
+    validate: bool,
 ) -> None:
-    """Check whether a role includes one or more permissions."""
-    with _role_permission_batch(
+    """Check whether a role includes every permission in a native REST array."""
+    _apply_permissions(
         app,
-        permission,
-        error_context=f"Error checking permission '{permission}' on role '{role_name}'",
-    ) as (client, permissions):
-        allowed = bool(
-            client.roles.has_permissions(permissions=permissions, role=role_name)
-        )
-    app.ok(
-        {
-            "role": role_name,
-            "permissions": list(permission),
-            "has_permissions": allowed,
-        },
-        text_renderer=lambda: click.echo(
-            f"Role '{role_name}' {'has' if allowed else 'does NOT have'} the requested permission(s)."
-        ),
+        role_name,
+        permissions_file,
+        permissions_json,
+        allow_unknown_fields=allow_unknown_fields,
+        validate=validate,
+        operation="check",
     )

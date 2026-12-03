@@ -37,8 +37,8 @@ def _project(role: dict[str, Any]) -> dict:
     }
 
 
-def get_role(client: WeaviateClient, name: str) -> dict:
-    """Return the named role and its server-reported scopes, or raise ROLE_NOT_FOUND."""
+def get_role(client: WeaviateClient, name: str, *, raw: bool = False) -> dict:
+    """Return a native role definition or grouped scopes; raise ROLE_NOT_FOUND on absence."""
     res = executor.result(
         client._connection.get(
             path=f"/authz/roles/{quote(name, safe='')}",
@@ -52,7 +52,8 @@ def get_role(client: WeaviateClient, name: str) -> dict:
             exit_code=ExitCode.NOT_FOUND,
             hint="Run 'weaviatectl role list' to see existing roles.",
         )
-    return _project(res.json())
+    definition = res.json()
+    return definition if raw else _project(definition)
 
 
 def _read_role_list(

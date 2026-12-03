@@ -369,10 +369,12 @@ def test_guide_schema_forces_envelope_in_text_mode(invoke_cli):
     assert envelope["data"]["topic"] == "collection"
 
 
-def test_guide_role_does_not_repeat_full_permission_help(invoke_cli):
+def test_guide_role_documents_native_definition_workflow(invoke_cli):
     result = invoke_cli(["guide", "role"])
     assert result.exit_code == 0
-    assert result.stdout.count("Available Permissions:") == 1
+    assert "role get NAME --raw > role.json" in result.stdout
+    assert "role create --definition-file role.json" in result.stdout
+    assert "--allow-unknown-fields" in result.stdout
 
 
 def test_collection_count_discovery_points_to_cluster_stats(invoke_cli):

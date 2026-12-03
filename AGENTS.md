@@ -33,7 +33,7 @@ Both `weaviatectl` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`.
 - **`weaviate_cli/local/`**: `LocalManager` pins a `DockerClient` to one local daemon before verifying ownership and mutating the Compose project.
 - **`weaviate_cli/cloud/`**: `CloudManager` delegates binary installation and invocation to `WcloudInstaller` and `WcloudClient`. Cloud and user operations share one-time key file delivery in `weaviate_cli/credentials.py`.
 - **`weaviate_cli/commands/`**: `local`, `cloud`, `config`, `mcp`, `status`, `guide`, `collection`, `tenant`, `alias`, `node`, `shard`, `replication`, `backup`, `export`, `role`, `user`, `group`
-- **`weaviate_cli/rbac_permissions.py`**: `parse_permissions()` expands permission expressions into SDK permissions. Keep the permission option help here alongside the grammar.
+- **`weaviate_cli/specs/role.py`**: Reads native REST role definitions and permission arrays. Reject unknown or misplaced scope fields because a server can ignore them and apply a broader grant. `--allow-unknown-fields` warns and forwards unknown fields unchanged; do not mirror server permission semantics.
 
 ## Key Conventions
 
@@ -62,10 +62,11 @@ Generally speaking, the CLI's validation layer is to provide an additional layer
 
 **The CLI owns how it interprets input and what it sends. The target server decides whether to accept the request.** Decide per command and input form, not per field name. `collection create --from-json` passes a collection definition dictionary to the SDK; `add-vector` adds named entries under `vectorConfig` in the fetched definition. It needs the vector names to detect conflicts, not the index settings to decide what Weaviate accepts.
 
-Following this logic, the CLI should check that the JSON is not malformed. But it is not the CLI's job to check that every field and value meet the server's requirements. If the CLI drops a supplied setting, fix the CLI translation; if the SDK or server drops it, it is a SDK / server issue. Tell the user so that they can note it. Do not add a CLI check.
+The CLI checks that the JSON is well formed but does not check that every field and value meets the server's requirements. If the CLI drops a supplied setting, fix the CLI translation. If the SDK or server drops it, report the limitation rather than adding a CLI check, except where a safeguard below applies.
 
 - **Check what the command needs to understand.** Reject malformed JSON, ambiguous input sources, and shapes the command cannot interpret. Keep safeguards such as target checks and destructive-action confirmation independent of schema validity.
 - **Delegate server semantics by default.** If the command forwards a value unchanged and the target rejects it clearly before mutation, do not mirror the server's allowed values or combinations. A newer server should not need a CLI release to accept a value the CLI does not interpret. A failure during shard initialization is not equivalent to rejection before creation.
+- **RBAC scope safeguard.** Reject a supplied selector or scope when supported servers are known to ignore it or reinterpret it in a way that can broaden a grant or make a permission check report success for a different scope. This exception does not validate actions, patterns, or resource names. `--allow-unknown-fields` only relaxes field recognition; it does not bypass known scope safeguards.
 
 `--validate` runs the command's local checks without loading a target profile or connecting. `--dry-run` previews the same request apply would make; it may read target state but must not write, even temporarily. Neither promises that apply will succeed. On apply, preserve the server's rejection in the structured CLI error rather than replacing it with a local guess.
 

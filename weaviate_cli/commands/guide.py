@@ -171,8 +171,12 @@ def _job_notes(topic: str) -> tuple[str, ...]:
 
 _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
     "role": (
-        "## Namespace permissions",
-        "`role get` and `role list` show permissions assigned by the server, not effective access. `manage_namespaces` can appear on 1.39; changing it requires 1.40.0 or later. Specify a selector, e.g. `-p 'manage_namespaces:sales'`. Granting it does not enable namespaces.",
+        "## Work with native role definitions",
+        "- Export with `weaviatectl role get NAME --raw > role.json`. Edit the name and permissions before creating another role with `weaviatectl role create --definition-file role.json`.",
+        "- For `role add-permission`, `role revoke-permission`, and `role check-permission`, pass the `permissions` array on its own via `--permissions-file` or `--permissions-json`. The `-p` shorthand is no longer accepted.",
+        "- `--validate` checks the same local rules without connecting. Unknown fields fail by default; `--allow-unknown-fields` warns and passes them through unchanged. A server that ignores a scope field can apply a broader grant.",
+        "- Use `*` for an unrestricted selector; an empty string is rejected. If you supply `roles.scope`, also supply `roles.role` (use `*` for all roles). Otherwise Weaviate ignores the supplied scope and a check can succeed for a different permission.",
+        "- `role get` and `role list` show assigned permissions, not effective access. `manage_namespaces` can appear on 1.39; submitting it requires 1.40.0 or later. Include an explicit `namespaces.namespace` selector. Granting it does not enable or license namespaces.",
         "",
     ),
     "alias": (
