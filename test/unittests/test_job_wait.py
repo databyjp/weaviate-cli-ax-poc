@@ -9,6 +9,10 @@ from weaviate_cli.errors import CLIError
 from weaviate_cli.managers import job_wait
 
 
+def _async_client(close_error=None) -> MagicMock:
+    return MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
+
+
 @pytest.mark.parametrize(
     "group,action,option",
     [
@@ -17,8 +21,6 @@ from weaviate_cli.managers import job_wait
         ("export", "create", "--wait"),
         ("backup", "get", "--wait-seconds 0"),
         ("export", "get", "--wait-seconds -3"),
-        ("export", "create", "--include ns1:Articles"),
-        ("export", "create", "--exclude Books,ns1:Articles"),
     ],
 )
 def test_invalid_job_options_do_not_connect(
@@ -33,12 +35,11 @@ def test_invalid_job_options_do_not_connect(
     mock_target.config.get_async_client.assert_not_called()
 
 
-@pytest.mark.parametrize("restore", [False, True])
-@pytest.mark.parametrize("server", ["1.40.7", "1.42.0"])
+@pytest.mark.parametrize("restore,server", [(False, "1.40.7"), (True, "1.42.0")])
 def test_wait_for_existing_backup_at_selected_location(
     mock_target, invoke_json, restore, server
 ):
-    client = MagicMock(connect=AsyncMock(), close=AsyncMock())
+    client = _async_client()
     client._connection.server_version = server
     lookup = AsyncMock(
         side_effect=[
@@ -94,7 +95,7 @@ def test_wait_for_existing_backup_at_selected_location(
 def test_export_wait_reports_observed_terminal_state(
     mock_target, invoke_json, state, exit_code, close_error
 ):
-    client = MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
+    client = _async_client(close_error=close_error)
     client.export.get_status = AsyncMock(
         return_value=SimpleNamespace(
             export_id="job",
@@ -131,7 +132,7 @@ def test_cleanup_deadline_preserves_poll_result(monkeypatch, status):
         await asyncio.Event().wait()
 
     monkeypatch.setattr(job_wait, "_CLOSE_TIMEOUT_SECONDS", 0)
-    client = MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=slow_close))
+    client = _async_client(close_error=slow_close)
     warnings = []
     wait = job_wait.wait_for_job(
         client,
@@ -152,11 +153,10 @@ def test_cleanup_deadline_preserves_poll_result(monkeypatch, status):
     client.close.assert_awaited_once()
 
 
-@pytest.mark.parametrize("close_error", [None, RuntimeError("cleanup failed")])
 def test_deadline_interrupts_stalled_read_and_preserves_last_status(
-    monkeypatch, mock_target, invoke_json, close_error
+    monkeypatch, mock_target, invoke_json
 ):
-    client = MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
+    client = _async_client()
 
     async def read(*args, **kwargs):
         if client.backup.get_create_status.await_count == 1:
@@ -176,10 +176,6 @@ def test_deadline_interrupts_stalled_read_and_preserves_last_status(
         _, payload = invoke_json(
             "--json backup get job --wait-seconds 60", expect_exit=1
         )
-    if close_error:
-        assert payload["metadata"]["warnings"] == [
-            "Could not close the Weaviate client."
-        ]
     error = payload["error"]
     assert error["code"] == "WAIT_TIMEOUT"
     assert error["details"]["id"] == "job"

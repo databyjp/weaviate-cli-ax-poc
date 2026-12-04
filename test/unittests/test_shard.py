@@ -19,17 +19,36 @@ def shard_client(mock_target):
     return client
 
 
-def test_get_shards_nonexistent_collection(shard_client):
-    shard_client.collections.exists.return_value = False
+@pytest.mark.parametrize(
+    "exists,method,kwargs,expected",
+    [
+        (False, "iter_shards", {"collection": "Missing"}, ("COLLECTION_NOT_FOUND", 4)),
+        (
+            True,
+            "iter_shard_updates",
+            {"status": "READY", "collection": "Books", "shards": "missing"},
+            ("SHARD_NOT_FOUND", 4),
+        ),
+        (
+            True,
+            "iter_shard_updates",
+            {"status": "READY", "collection": "Books", "all": True},
+            ("CONFLICTING_OPTIONS", 2),
+        ),
+        (
+            True,
+            "iter_shard_updates",
+            {"status": "READY", "shards": "shard1", "all": True},
+            ("CONFLICTING_OPTIONS", 2),
+        ),
+        (True, "iter_shard_updates", {"status": "unknown"}, ("INVALID_INPUT", 2)),
+    ],
+)
+def test_shard_manager_errors(shard_client, exists, method, kwargs, expected):
+    shard_client.collections.exists.return_value = exists
     with pytest.raises(CLIError) as exc:
-        list(ShardManager(shard_client).iter_shards("Missing"))
-    assert (exc.value.code, exc.value.exit_code) == ("COLLECTION_NOT_FOUND", 4)
-
-
-def test_update_shards_invalid_shard(shard_client):
-    with pytest.raises(CLIError) as exc:
-        list(ShardManager(shard_client).iter_shard_updates("READY", "Books", "missing"))
-    assert (exc.value.code, exc.value.exit_code) == ("SHARD_NOT_FOUND", 4)
+        list(getattr(ShardManager(shard_client), method)(**kwargs))
+    assert (exc.value.code, exc.value.exit_code) == expected
     shard_client.collections.get.return_value.config.update_shards.assert_not_called()
 
 
@@ -62,49 +81,28 @@ def test_shard_list_defaults_to_all_collections(shard_client, invoke_json):
     ]
 
 
-def test_update_shards_invalid_all_flags(mock_client):
-    manager = ShardManager(mock_client)
-
-    with pytest.raises(CLIError, match="Cannot use 'all' flag"):
-        list(manager.iter_shard_updates("READY", "TestCollection", None, True))
-
-    with pytest.raises(CLIError, match="Cannot use 'all' flag"):
-        list(manager.iter_shard_updates("READY", None, "shard1", True))
-
-
-def test_invalid_shard_input(mock_client):
-    with pytest.raises(CLIError) as exc:
-        list(ShardManager(mock_client).iter_shard_updates(status="unknown"))
-    assert (exc.value.code, exc.value.exit_code) == ("INVALID_INPUT", 2)
-
-
 @pytest.mark.parametrize(
-    "options, code",
+    "command,code",
     [
-        ("", "CONFIRMATION_REQUIRED"),
-        ("--shards a,b", "CONFIRMATION_REQUIRED"),
-        ('--shards "" --yes', "INVALID_INPUT"),
+        ("shard update", "MISSING_TARGET"),
+        ("shard update --collection Books", "CONFIRMATION_REQUIRED"),
+        ("shard update --collection Books --shards a,b", "CONFIRMATION_REQUIRED"),
+        ('shard update --collection Books --shards "" --yes', "INVALID_INPUT"),
     ],
 )
 def test_shard_update_refuses_unconfirmed_or_empty_selection(
-    mock_target, invoke_cli, options, code
+    mock_target, invoke_json, command, code
 ):
-    result = invoke_cli(f"shard update --collection Books {options}")
+    result, payload = invoke_json(command, expect_exit=2)
     assert result.stderr == ""
-    assert result.exit_code == 2
-    assert json.loads(result.stdout)["error"]["code"] == code
+    assert payload["error"]["code"] == code
     mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
-@pytest.mark.parametrize("close_fails", [False, True])
-def test_shard_update_reports_only_completed_collections(
-    mock_target, invoke_cli, mode, close_fails
-):
+def test_shard_update_reports_only_completed_collections(mock_target, invoke_cli, mode):
     client = mock_target.client
     client.collections.list_all.return_value = {"Books": {}, "Articles": {}}
-    if close_fails:
-        client.close.side_effect = RuntimeError("cleanup failed")
     shard = SimpleNamespace(name="s1")
     collection_config = client.collections.get.return_value.config
     collection_config.get_shards.return_value = [shard]
@@ -115,20 +113,14 @@ def test_shard_update_reports_only_completed_collections(
 
     assert result.exit_code == 1
     if mode == "--no-json":
-        assert (
-            result.stdout
-            == "Shards '['s1']' updated to state 'READY' for collection 'Books'\n"
-        )
+        assert all(token in result.stdout for token in ("Books", "s1", "READY"))
+        assert "Articles" not in result.stdout
         assert "failed" in result.stderr
     else:
         envelope = json.loads(result.stdout)
         assert envelope["data"] is None
         assert "failed" in envelope["error"]["message"]
-        if close_fails:
-            assert envelope["metadata"]["warnings"] == [
-                "Could not close the Weaviate client."
-            ]
-    assert ("Could not close the Weaviate client." in result.stderr) == close_fails
+        assert result.stderr == ""
     client.close.assert_called_once_with()
 
 

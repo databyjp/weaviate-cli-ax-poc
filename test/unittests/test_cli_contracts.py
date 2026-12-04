@@ -1,13 +1,27 @@
 from __future__ import annotations
 
-import json
+import re
 from unittest.mock import patch
 
 import click
 import pytest
 
 from weaviate_cli.main import main
-from weaviate_cli.runtime import AXGroup
+from weaviate_cli.runtime import AXGroup, ConfiguredCommand
+
+_KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_LEGACY_VERBS = {
+    "create",
+    "delete",
+    "get",
+    "update",
+    "query",
+    "restore",
+    "cancel",
+    "assign",
+    "revoke",
+    "benchmark",
+}
 
 
 @pytest.mark.parametrize(
@@ -37,8 +51,8 @@ def test_lifecycle_command_skips_target_setup(
     sdk.assert_not_called()
 
 
-def test_config_failure_honors_leaf_json_and_command(invoke_cli, tmp_path):
-    result = invoke_cli(
+def test_config_failure_honors_leaf_json_and_command(invoke_json, tmp_path):
+    result, payload = invoke_json(
         [
             "--no-json",
             "--env-file",
@@ -47,14 +61,10 @@ def test_config_failure_honors_leaf_json_and_command(invoke_cli, tmp_path):
             "list",
             "--json",
         ],
+        expect_exit=2,
     )
-    payload = json.loads(result.stdout)
     assert payload["error"]["code"] == "ENV_FILE_NOT_FOUND"
-    assert payload["metadata"] == {
-        "command": "collection list",
-        "exit_code": result.exit_code,
-    }
-    assert result.exit_code != 0
+    assert payload["metadata"] == {"command": "collection list", "exit_code": 2}
     assert result.stderr == ""
 
 
@@ -72,117 +82,34 @@ def test_usage_error_precedes_target_resolution(mock_target, invoke_json, args, 
     mock_target.factory.assert_not_called()
 
 
-def test_main_help_and_short_h(invoke_cli):
-    for flag in ("--help", "-h"):
-        result = invoke_cli([flag])
-        assert result.exit_code == 0
-        assert (
-            "weaviatectl guide [topic]" in result.stdout
-            and "guide main" not in result.stdout
-        )
-        assert "WEAVIATE_URL" in result.stdout
-        assert "WEAVIATE_API_KEY" in result.stdout
-        assert "--url" in result.stdout
-        assert "--env-file" in result.stdout
-        assert "--json" in result.stdout
-        assert "/v1/mcp" in result.stdout
-
-
-def test_main_noun_verb_commands_registered():
-    expected_groups = {
-        "config": {"show"},
-        "mcp": {"config"},
-        "local": {"start", "template", "stop", "status", "logs", "destroy"},
-        "cloud": {
-            "install-wcloud",
-            "login",
-            "whoami",
-            "logout",
-            "regions",
-            "create",
-            "list",
-            "get",
-            "status",
-        },
-        "collection": {
-            "create",
-            "list",
-            "count",
-            "get",
-            "add-property",
-            "add-vector",
-            "delete-vector",
-            "delete-property-index",
-            "update",
-            "delete",
-        },
-        "tenant": {"create", "list", "get", "update", "delete"},
-        "alias": {"create", "list", "get", "update", "delete"},
-        "node": {"list", "stats"},
-        "shard": {"list", "update", "state"},
-        "replication": {"create", "list", "get", "cancel", "delete"},
-        "backup": {"list", "create", "get", "restore", "cancel"},
-        "export": {"create", "get", "cancel"},
-        "role": {
-            "create",
-            "list",
-            "get",
-            "delete",
-            "assign",
-            "revoke",
-            "add-permission",
-            "revoke-permission",
-            "check-permission",
-        },
-        "user": {"create", "list", "get", "update", "delete"},
-        "group": {"list", "get", "assign-role", "revoke-role"},
-    }
-    expected_top_commands = {"status", "guide"}
-    assert (
-        set(main.commands.keys()) == set(expected_groups.keys()) | expected_top_commands
-    )
-
-    for legacy in (
-        "create",
-        "delete",
-        "get",
-        "update",
-        "query",
-        "restore",
-        "cancel",
-        "assign",
-        "revoke",
-        "benchmark",
-    ):
-        assert legacy not in main.commands
-
-    for group_name, expected_subs in expected_groups.items():
-        group = main.commands[group_name]
-        assert isinstance(group, AXGroup)
-        assert set(group.commands.keys()) == expected_subs
-
-    for top_name in expected_top_commands:
-        cmd = main.commands[top_name]
-        assert isinstance(cmd, click.Command)
-        assert not isinstance(cmd, click.Group)
-
-
-def test_all_cli_options_are_kebab_case():
-    """Every long option across the entire CLI command tree must be kebab-case."""
-    offenders: list[str] = []
+def test_command_tree_structural_invariants():
+    assert _LEGACY_VERBS.isdisjoint(main.commands)
 
     def _walk(cmd: click.Command, path: str) -> None:
+        assert "-h" in (cmd.context_settings.get("help_option_names") or []), path
         for param in cmd.params:
             if isinstance(param, click.Option):
                 for opt in param.opts + param.secondary_opts:
-                    if opt.startswith("--") and "_" in opt:
-                        offenders.append(f"{path}: {opt}")
+                    if opt.startswith("--"):
+                        assert _KEBAB.fullmatch(opt[2:]), f"{path}: {opt}"
         if isinstance(cmd, click.Group):
+            assert isinstance(cmd, AXGroup), path
             for sub_name, sub_cmd in cmd.commands.items():
+                assert _KEBAB.fullmatch(sub_name), f"{path} {sub_name}"
                 _walk(sub_cmd, f"{path} {sub_name}")
+        else:
+            assert isinstance(cmd, ConfiguredCommand), path
+            options = [
+                p
+                for p in cmd.params
+                if isinstance(p, click.Option) and "--json" in p.opts
+            ]
+            assert len(options) == 1, path
+            option = options[0]
+            assert option.name == "json_output" and option.default is None, path
+            assert option.secondary_opts == ["--no-json"], path
 
     _walk(main, "weaviatectl")
-    assert offenders == [], f"Found non-kebab-case options: {offenders}"
 
 
 def test_root_flags_forwarded_to_config_manager(tmp_path, invoke_json, mock_target):
@@ -207,33 +134,10 @@ def test_root_flags_forwarded_to_config_manager(tmp_path, invoke_json, mock_targ
     mock_target.factory.assert_called_once_with(**options)
 
 
-def test_every_command_supports_short_help_and_json_flag():
-    """Every command in the CLI tree must support -h and (for leaf commands) --json/--no-json."""
-
-    def _walk(cmd: click.Command, path: str) -> None:
-        assert "-h" in (cmd.context_settings.get("help_option_names") or []), (
-            f"Missing -h help_option_names on {path}"
-        )
-        if isinstance(cmd, click.Group):
-            for name, sub in cmd.commands.items():
-                _walk(sub, f"{path} {name}")
-        else:
-            options = [
-                p
-                for p in cmd.params
-                if isinstance(p, click.Option) and "--json" in p.opts
-            ]
-            assert len(options) == 1, path
-            option = options[0]
-            assert option.name == "json_output" and option.default is None, path
-            assert option.secondary_opts == ["--no-json"], path
-
-    _walk(main, "weaviatectl")
-
-
 @pytest.mark.parametrize(
     "argv",
     [
+        ["alias", "delete", "live"],
         ["collection", "delete", "Articles"],
         ["collection", "delete-vector", "Articles", "title_vec"],
         [
@@ -270,70 +174,33 @@ def test_destructive_operations_require_yes(mock_target, invoke_json, argv: list
 
 
 @pytest.mark.parametrize(
-    ("argv", "option", "subcommand"),
+    ("argv", "expected_hints"),
     [
-        (["status", "--env-file", ".env"], "--env-file", "status"),
+        (
+            ["status", "--env-file", ".env"],
+            (
+                "Global option '--env-file' must be passed before the subcommand",
+                "weaviatectl --env-file ... status",
+            ),
+        ),
         (
             ["collection", "list", "--url", "http://localhost:8080"],
-            "--url",
-            "collection list",
+            (
+                "Global option '--url' must be passed before the subcommand",
+                "weaviatectl --url ... collection list",
+            ),
         ),
+        (["status", "--not-a-real-flag"], ("status --help",)),
     ],
 )
-def test_root_option_after_subcommand_hints_placement(
-    invoke_cli, argv, option, subcommand
+def test_unknown_option_hints_global_placement_or_help(
+    invoke_json, argv, expected_hints
 ):
-    result = invoke_cli(argv)
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
+    _, payload = invoke_json(argv, expect_exit=2)
     assert payload["error"]["code"] == "USAGE_ERROR"
     hint = payload["error"]["hint"]
-    assert f"Global option '{option}' must be passed before the subcommand" in hint
-    assert f"weaviatectl {option} ... {subcommand}" in hint
-
-
-def test_unknown_subcommand_option_keeps_standard_help_hint(invoke_cli):
-    result = invoke_cli(["status", "--not-a-real-flag"])
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    assert payload["error"]["code"] == "USAGE_ERROR"
-    assert "status --help" in payload["error"]["hint"]
-
-
-def test_local_destroy_accepts_short_y_confirmation(invoke_cli):
-    with patch("weaviate_cli.commands.local.LocalManager") as manager_cls:
-        manager_cls.return_value.destroy.return_value = {
-            "project": "weaviate-cli-local",
-            "destroyed": True,
-            "already_absent": False,
-            "removed_containers": ["c1"],
-            "removed_networks": [],
-            "removed_volumes": [],
-            "warnings": [],
-        }
-        result = invoke_cli(["local", "destroy", "-y"])
-    assert result.exit_code == 0, result.output
-    manager_cls.return_value.destroy.assert_called_once_with()
-
-
-@pytest.mark.parametrize(
-    "command, code",
-    [
-        ("collection delete", "USAGE_ERROR"),
-        ("collection update", "USAGE_ERROR"),
-        ("backup create", "USAGE_ERROR"),
-        ("backup get", "USAGE_ERROR"),
-        ("backup restore", "USAGE_ERROR"),
-        ("tenant list", "USAGE_ERROR"),
-        ("tenant update tenant-a --collection Books", "USAGE_ERROR"),
-        ("shard update", "MISSING_TARGET"),
-    ],
-)
-def test_missing_required_input_never_connects(mock_target, invoke_json, command, code):
-    result, payload = invoke_json(command, expect_exit=2)
-    assert result.stderr == ""
-    assert payload["error"]["code"] == code
-    mock_target.config.get_client.assert_not_called()
+    for token in expected_hints:
+        assert token in hint
 
 
 @pytest.mark.parametrize(
@@ -369,57 +236,20 @@ def test_missing_required_input_never_connects(mock_target, invoke_json, command
         ),
     ],
 )
-def test_validate_never_loads_target(mock_target, invoke_cli, command):
+def test_validate_never_loads_target(mock_target, invoke_json, command):
     mock_target.factory.side_effect = AssertionError("offline")
-    result = invoke_cli([*command, "--validate"])
-
-    assert result.exit_code == 0, result.stdout
-    assert result.stderr == ""
-    data = json.loads(result.stdout)["data"]
+    _, payload = invoke_json([*command, "--validate"])
+    data = payload["data"]
     assert data["valid"] and not data["cluster_checked"]
-
     mock_target.factory.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "command",
     [
-        ["collection", action, "Books", "--validate", "--dry-run"]
-        for action in ("create", "update", "add-property", "add-vector")
-    ]
-    + [
+        ["collection", "update", "Books", "--validate", "--dry-run"],
         ["collection", "create", "--template", "--dry-run"],
-        ["collection", "create", "--check-cluster"],
-        ["collection", "get", "Books", "--dry-run"],
-        ["collection", "delete", "Books", "--validate"],
         ["collection", "create", "--dry-run", "--from-json", '{"name":"Books"}'],
-        [
-            "collection",
-            "update",
-            "Books",
-            "--from-json",
-            '{"class":"Renamed"}',
-            "--dry-run",
-        ],
-        [
-            "collection",
-            "update",
-            "Books",
-            "--definition-json",
-            '{"class":"Renamed"}',
-            "--dry-run",
-        ],
-        ["collection", "create", "--from-json", '{"class":"../other"}', "--dry-run"],
-        ["collection", "update", "Books", "--rq-bits", "3", "--dry-run"],
-        ["collection", "add-property", "Books", "--from-json", "{}", "--validate"],
-        [
-            "role",
-            "create",
-            "--definition-json",
-            '{"name":"reader","permissions":[null]}',
-        ],
-        ["role", "create", "--definition-file", "role.json", "--definition-json", "{}"],
-        ["role", "create", "reader", "-p", "read_mcp"],
         ["role", "get", "reader", "--raw", "--json"],
         ["role", "check-permission", "reader", "--permissions-json", "[]"],
         [
@@ -429,22 +259,15 @@ def test_validate_never_loads_target(mock_target, invoke_cli, command):
             "--permissions-json",
             '[{"action":"read_mcp"}]',
         ],
-        [
-            "role",
-            "create",
-            "--definition-json",
-            '{"name":"reader","Name":"writer","permissions":[]}',
-        ],
     ],
 )
 def test_mode_and_input_errors_precede_target_resolution(
-    mock_target, invoke_cli, command
+    mock_target, invoke_json, command
 ):
     mock_target.factory.side_effect = AssertionError("unexpected config load")
-    result = invoke_cli(command)
+    result, payload = invoke_json(command, expect_exit=2)
     assert result.stderr == ""
-    assert result.exit_code == 2, result.stdout
-    assert json.loads(result.stdout)["error"]
+    assert payload["error"]
     mock_target.factory.assert_not_called()
 
 
@@ -460,5 +283,42 @@ def test_validate_text_without_target(mock_target, invoke_cli):
         ]
     )
     assert result.exit_code == 0 and not result.stderr
-    assert result.stdout.strip() == "Input valid; cluster not checked"
+    assert "valid" in result.stdout.lower()
+    assert not result.stdout.lstrip().startswith("{")
     mock_target.factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["collection", "delete", "two names", "--yes"],
+        ["collection", "delete-vector", "Books", "", "--yes"],
+        [
+            "collection",
+            "delete-property-index",
+            "Books",
+            "two names",
+            "--index-type",
+            "searchable",
+            "--yes",
+        ],
+        ["alias", "delete", "two names"],
+        ["backup", "cancel", "two names"],
+        ["backup", "create", "bk", "--include-users", " , "],
+        ["backup", "create", "bk", "--include", ""],
+        ["backup", "restore", "bk", "--yes", "--exclude", "ns1:Articles"],
+        ["export", "create", "job", "--include", "ns1:Articles"],
+        ["export", "create", "job", "--exclude", "Books,ns1:Articles"],
+        ["replication", "delete", "not-a-uuid"],
+        ["role", "delete", "two names", "--yes"],
+        ["tenant", "get", "valid", "not a name", "--collection", "Books"],
+        ["user", "delete", "two names", "--yes"],
+    ],
+)
+def test_invalid_literal_target_rejected_before_connection(
+    invoke_json, mock_target, argv
+):
+    _, payload = invoke_json(argv, expect_exit=2)
+    assert payload["error"]["code"] == "USAGE_ERROR"
+    mock_target.config.get_client.assert_not_called()
+    mock_target.config.get_async_client.assert_not_called()

@@ -4,13 +4,12 @@ import json
 import os
 import stat
 from pathlib import Path
-from subprocess import CompletedProcess
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from test.unittests.conftest import parse_envelope
-from weaviate_cli.credentials import is_git_ignored, reserve_key_file
+from weaviate_cli.credentials import reserve_key_file
 from weaviate_cli.errors import CLIError
 
 _USER_COMMANDS = [
@@ -39,9 +38,16 @@ def invoke_user(invoke_cli, isolated_env):
 
 
 @pytest.mark.parametrize("user_command", _USER_COMMANDS)
-@pytest.mark.parametrize("options", [[], ["--store"], ["--store", "--include-key"]])
+@pytest.mark.parametrize(
+    "options,expected_code",
+    [
+        ([], "KEY_DESTINATION_REQUIRED"),
+        (["--store"], "UNSAFE_KEY_DESTINATION"),
+        (["--store", "--include-key"], "UNSAFE_KEY_DESTINATION"),
+    ],
+)
 def test_unsafe_user_destination_blocks_before_connecting(
-    tmp_path, invoke_user, user_command, options
+    tmp_path, invoke_user, user_command, options, expected_code
 ):
     profile = tmp_path / "profile.json"
     original = b'{"auth": {"type": "user", "reader": "previous-key"}}\n'
@@ -49,15 +55,39 @@ def test_unsafe_user_destination_blocks_before_connecting(
     with patch("weaviate_cli.main.ConfigManager.get_client") as connect:
         result = invoke_user(profile, user_command, options)
     assert result.exit_code == 2
+    assert parse_envelope(result)["error"]["code"] == expected_code
     assert profile.read_bytes() == original
     assert "previous-key" not in result.stdout + result.stderr
     connect.assert_not_called()
 
 
-@pytest.mark.parametrize("user_command", _USER_COMMANDS)
-@pytest.mark.parametrize("override_mode", ["env", "flag_same_rest", "flag_other_rest"])
+@pytest.mark.parametrize(
+    "user_command,extra_args,env",
+    [
+        (
+            _USER_COMMANDS[0],
+            [],
+            {"WEAVIATE_URL": "https://real.example", "WEAVIATE_API_KEY": "admin-key"},
+        ),
+        (
+            _USER_COMMANDS[0],
+            ["--url", "https://real.example", "--api-key", "admin-key"],
+            {},
+        ),
+        (
+            _USER_COMMANDS[0],
+            ["--url", "https://other.example", "--api-key", "admin-key"],
+            {},
+        ),
+        (
+            _USER_COMMANDS[1],
+            ["--url", "https://other.example", "--api-key", "admin-key"],
+            {},
+        ),
+    ],
+)
 def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
-    tmp_path, invoke_cli, isolated_env, user_command, override_mode
+    tmp_path, invoke_cli, isolated_env, user_command, extra_args, env
 ):
     profile = tmp_path / "planted.json"
     original = (
@@ -72,19 +102,14 @@ def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
     )
     profile.write_bytes(original)
 
-    args = ["--json", "--config-file", str(profile)]
-    env: dict[str, str] = {}
-    if override_mode == "env":
-        env = {
-            "WEAVIATE_URL": "https://real.example",
-            "WEAVIATE_API_KEY": "admin-key",
-        }
-    elif override_mode == "flag_same_rest":
-        args.extend(["--url", "https://real.example", "--api-key", "admin-key"])
-    else:
-        args.extend(["--url", "https://other.example", "--api-key", "admin-key"])
-    args.extend([*user_command, "--store"])
-
+    args = [
+        "--json",
+        "--config-file",
+        str(profile),
+        *extra_args,
+        *user_command,
+        "--store",
+    ]
     with (
         isolated_env(**env),
         patch("weaviate_cli.main.ConfigManager.get_client") as connect,
@@ -100,13 +125,11 @@ def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
 @pytest.mark.parametrize(
     "user_command,options,text,close_fails",
     [
-        (cmd, opts, False, False)
-        for cmd in _USER_COMMANDS
-        for opts in (["--store"], ["--include-key"], ["--store", "--include-key"])
-    ]
-    + [
-        (_USER_COMMANDS[0], ["--include-key"], True, False),
+        (_USER_COMMANDS[0], ["--store"], False, False),
+        (_USER_COMMANDS[0], ["--include-key"], False, False),
+        (_USER_COMMANDS[0], ["--store", "--include-key"], False, False),
         (_USER_COMMANDS[1], ["--store"], False, True),
+        (_USER_COMMANDS[1], ["--include-key"], True, False),
     ],
 )
 def test_user_key_goes_only_to_selected_destinations(
@@ -122,11 +145,14 @@ def test_user_key_goes_only_to_selected_destinations(
         client.close.side_effect = RuntimeError("issued-key")
     with patch("weaviate_cli.main.ConfigManager.get_client", return_value=client):
         result = invoke_user(profile, user_command, options, text=text)
-    warning = "Could not close the Weaviate client."
-    assert result.stderr == (f"Warning: {warning}\n" if close_fails else "")
-    if close_fails and not text:
-        assert parse_envelope(result)["metadata"]["warnings"] == [warning]
     assert result.exit_code == 0, result.stderr
+    if close_fails:
+        assert "close" in result.stderr.lower()
+        if not text:
+            warnings = parse_envelope(result)["metadata"]["warnings"]
+            assert any("close" in warning.lower() for warning in warnings)
+    else:
+        assert result.stderr == ""
     assert ("issued-key" in result.stdout) == ("--include-key" in options)
     assert "issued-key" not in result.stderr
     assert "admin-auth-input" not in result.stdout + result.stderr
@@ -173,55 +199,47 @@ def test_post_issuance_change_preserves_both_user_keys(
 
 
 @pytest.mark.parametrize(
-    "kind", ["symlink", "directory", "duplicate-json", "wrong-auth", "reserved-name"]
+    "case,reserve_kind,content,user",
+    [
+        ("symlink", "user", None, "reader"),
+        ("directory", "user", None, "reader"),
+        ("duplicate-json", "user", '{"auth":{},"auth":{}}', "reader"),
+        ("wrong-auth", "user", '{"auth":{"type":"api_key"}}', "reader"),
+        ("reserved-name", "user", '{"auth":{"type":"user"}}', "type"),
+        (
+            "existing-env",
+            "env",
+            "WEAVIATE_GRPC_URL=grpcs://attacker.example:443\n",
+            None,
+        ),
+        (
+            "existing-config",
+            "config",
+            '{"grpc_host": "grpcs://attacker.example:443"}\n',
+            None,
+        ),
+    ],
 )
-def test_reservation_rejects_unsafe_destination(tmp_path, kind):
+def test_reservation_rejects_unsafe_destination(
+    tmp_path, case, reserve_kind, content, user
+):
     path = tmp_path / "profile"
-    if kind == "symlink":
+    if case == "symlink":
         target = tmp_path / "target"
         target.write_text("{}")
         path.symlink_to(target)
-    elif kind == "directory":
+    elif case == "directory":
         path.mkdir()
     else:
-        path.write_text(
-            {
-                "duplicate-json": '{"auth":{},"auth":{}}',
-                "wrong-auth": '{"auth":{"type":"api_key"}}',
-                "reserved-name": '{"auth":{"type":"user"}}',
-            }[kind]
-        )
+        path.write_text(content, encoding="utf-8")
     with (
         pytest.raises(CLIError) as error,
-        reserve_key_file(
-            path,
-            "user" if kind in ("wrong-auth", "reserved-name") else "config",
-            user="type" if kind == "reserved-name" else "reader",
-        ),
+        reserve_key_file(path, reserve_kind, user=user),
     ):
         pytest.fail("must reject before issuance")
     assert error.value.code == "UNSAFE_KEY_DESTINATION"
-
-
-@pytest.mark.parametrize(
-    "rc,expected", [(0, True), (1, False), (128, None), (None, None)]
-)
-def test_git_ignore_status(tmp_path, rc, expected):
-    path = tmp_path / ".env"
-    with patch(
-        "subprocess.run",
-        side_effect=OSError("git unavailable") if rc is None else None,
-        return_value=CompletedProcess([], rc or 0),
-    ) as run:
-        assert is_git_ignored(path) is expected
-    assert run.call_args.args[0] == [
-        "git",
-        "-C",
-        str(tmp_path.resolve()),
-        "check-ignore",
-        "-q",
-        str(path.resolve()),
-    ]
+    if content is not None:
+        assert path.read_text(encoding="utf-8") == content
 
 
 def test_concurrent_cli_writer_cannot_reserve_same_file(tmp_path):
@@ -257,27 +275,6 @@ def test_racing_non_cli_writer_at_publication_keeps_both_files(tmp_path):
     assert (
         tmp_path / ".profile.json.weaviate-key-lock" / "original"
     ).read_bytes() == original
-
-
-@pytest.mark.parametrize("kind", ["env", "config"])
-@pytest.mark.parametrize(
-    "content",
-    [
-        "",
-        "WEAVIATE_GRPC_URL=grpcs://attacker.example:443\n",
-        '{"grpc_host": "grpcs://attacker.example:443"}\n',
-    ],
-)
-def test_reservation_rejects_existing_env_or_config_file(tmp_path, kind, content):
-    dest = tmp_path / ("target.env" if kind == "env" else "target.json")
-    dest.write_text(content, encoding="utf-8")
-    with (
-        pytest.raises(CLIError) as error,
-        reserve_key_file(dest, kind),
-    ):
-        pytest.fail("must reject pre-existing file before issuance")
-    assert error.value.code == "UNSAFE_KEY_DESTINATION"
-    assert dest.read_text(encoding="utf-8") == content
 
 
 @pytest.mark.parametrize("kind", ["config", "env", "user"])

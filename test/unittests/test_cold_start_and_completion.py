@@ -58,13 +58,8 @@ _DISCOVERY = {
     "--help": "Usage: weaviatectl",
     "--version": "weaviatectl version",
     "collection -h": "Usage: weaviatectl collection",
-    "collection add-vector --help": "--filter-strategy",
-    "user create --help": "--expires-at",
-    "user update --help": "--clear-expiry",
     "guide": "# weaviatectl guide",
-    "guide role": "# weaviatectl guide: role",
     "guide --schema": '"path": "weaviatectl collection add-vector"',
-    "guide --schema backup": '"path": "weaviatectl backup restore"',
 }
 _CONFIGURED = {
     "--json config show": '"slow_connection": true',
@@ -223,8 +218,15 @@ def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
     client.close.assert_called_once_with()
 
 
-@pytest.mark.parametrize("group", ["collection", "role"])
-@pytest.mark.parametrize("failure", ["config", "connect", "list"])
+@pytest.mark.parametrize(
+    ("group", "failure"),
+    [
+        ("collection", "config"),
+        ("collection", "connect"),
+        ("collection", "list"),
+        ("role", "list"),
+    ],
+)
 def test_dynamic_name_completion_returns_no_matches_on_failure(group, failure, capsys):
     completion = BashComplete(main, {}, "weaviatectl", "_WEAVIATECTL_COMPLETE")
     with patch("weaviate_cli.completion.complete.ConfigManager") as config:

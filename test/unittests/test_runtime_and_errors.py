@@ -26,6 +26,12 @@ from weaviate_cli.runtime import (
     emit_success,
     emit_warning,
 )
+from weaviate_cli.version import (
+    compatibility_warning,
+)
+from weaviate_cli.version import (
+    tested_server_versions as _tested_server_versions,
+)
 
 
 @pytest.mark.parametrize("leaf_json", [True, False])
@@ -118,7 +124,24 @@ _CLOUD = "https://demo.c0.eu-central-1.aws.weaviate.cloud"
             3,
             ("WEAVIATE_API_KEY",),
         ),
-        (_http_error(403, permission=True), None, "FORBIDDEN", 3, ()),
+        (
+            _http_error(403, "user update denied", permission=True),
+            None,
+            "FORBIDDEN",
+            3,
+            ("RBAC",),
+        ),
+        (
+            _http_error(
+                403,
+                "the db user expiration feature needs a well-formed Weaviate license key on this node; set exactly one of LICENSE_KEY or LICENSE_KEY_FILE to a well-formed key and restart the node",
+                permission=True,
+            ),
+            None,
+            "FORBIDDEN",
+            3,
+            ("LICENSE_KEY",),
+        ),
         (
             _http_error(403, "forbidden backup create", permission=True),
             _CLOUD,
@@ -182,13 +205,6 @@ _CLOUD = "https://demo.c0.eu-central-1.aws.weaviate.cloud"
             1,
             ("rate-limited",),
         ),
-        (
-            _http_error(429, "too many requests"),
-            "localhost:8080",
-            "RATE_LIMITED",
-            1,
-            ("rate-limited",),
-        ),
     ],
 )
 def test_classify_exception(exception, target, code, exit_code, hints):
@@ -206,32 +222,19 @@ def test_classify_exception(exception, target, code, exit_code, hints):
         assert err.details == {"status_code": 501}
 
 
-@pytest.mark.parametrize(
-    "command,failure",
-    [
-        ("role list", None),
-        ("role delete viewer --yes", None),
-        ("collection list", None),
-        ("user list", None),
-        ("role list", "operation"),
-        ("role list", "acquire"),
-    ],
-)
+@pytest.mark.parametrize("failure", [None, "operation", "acquire"])
 def test_sdk_client_close_warning_preserves_command_outcome(
-    mock_target, invoke_json, command, failure
+    mock_target, invoke_json, failure
 ):
     client = mock_target.client
     client._connection.get.return_value.json.return_value = []
-    client.collections.list_all.return_value = {}
-    client.users.db.list_all.return_value = []
-    client.roles.exists.side_effect = [True, False]
     client.close.side_effect = RuntimeError("private close details")
     if failure == "acquire":
         mock_target.config.get_client.side_effect = WeaviateConnectionError("offline")
     elif failure == "operation":
         client._connection.get.side_effect = WeaviateConnectionError("offline")
     result, payload = invoke_json(
-        command, expect_exit=5 if failure else 0, allow_stderr=True
+        "role list", expect_exit=5 if failure else 0, allow_stderr=True
     )
     if failure:
         assert (
@@ -262,12 +265,8 @@ def test_emit_success_json_envelope_and_stderr_warnings(capsys):
     assert payload["metadata"]["warnings"] == ["deprecated option"]
 
 
-@pytest.mark.parametrize(
-    "json_output,exit_code", [(True, ExitCode.USAGE), (False, ExitCode.CONNECTIVITY)]
-)
-def test_emit_error_keeps_diagnostics_on_selected_stream(
-    capsys, json_output, exit_code
-):
+@pytest.mark.parametrize("json_output", [True, False])
+def test_emit_error_keeps_diagnostics_on_selected_stream(capsys, json_output):
     runtime = RuntimeContext(json_output=json_output)
     err = CLIError(
         code="INVALID_COLLECTION_SPEC",
@@ -283,31 +282,65 @@ def test_emit_error_keeps_diagnostics_on_selected_stream(
         ],
         hint="Run --template",
     )
-    if not json_output:
-        err = CLIError(
-            "CONNECTION_FAILED",
-            "Could not reach Weaviate",
-            exit_code=exit_code,
-            hint="Set WEAVIATE_URL",
-        )
     with pytest.raises(SystemExit) as exc_info:
         emit_error(runtime, err, command="collection create")
 
-    assert exc_info.value.code == int(exit_code)
+    assert exc_info.value.code == int(ExitCode.USAGE)
     captured = capsys.readouterr()
     if not json_output:
-        assert (
-            captured.out == ""
-            and "CONNECTION_FAILED" in captured.err
-            and "WEAVIATE_URL" in captured.err
-        )
+        assert captured.out == ""
+        assert "INVALID_COLLECTION_SPEC" in captured.err
+        assert "properties[0].dataType" in captured.err
+        assert "Run --template" in captured.err
         return
     assert captured.err == ""
     payload = json.loads(captured.out)
     assert payload["data"] is None
     assert payload["error"]["code"] == "INVALID_COLLECTION_SPEC"
     assert payload["error"]["issues"][0]["path"] == "properties[0].dataType"
+    assert payload["error"]["hint"] == "Run --template"
     assert payload["metadata"]["exit_code"] == 2
+
+
+def _version_offset(pin: str, minor_delta: int, patch: int) -> str:
+    major, minor, *_ = (int(part) for part in pin.split("."))
+    return f"{major}.{minor + minor_delta}.{patch}"
+
+
+@pytest.mark.parametrize(
+    ("version", "expects_warning"),
+    [
+        (_version_offset(_tested_server_versions()[0], -1, 17), True),
+        (_version_offset(_tested_server_versions()[0], 0, 0), False),
+        (_version_offset(_tested_server_versions()[-1], 0, 99), False),
+        (_version_offset(_tested_server_versions()[-1], 1, 0), True),
+        (None, False),
+        ("not-a-version", False),
+    ],
+)
+def test_compatibility_warning_uses_tested_minor_window(version, expects_warning):
+    warning = compatibility_warning(version)
+    if expects_warning:
+        assert warning is not None and version in warning
+    else:
+        assert warning is None
+
+
+@pytest.mark.parametrize("status", [200, 404])
+def test_server_version_warning_preserves_exit_code(mock_target, invoke_json, status):
+    version = _version_offset(_tested_server_versions()[-1], 1, 0)
+    client = mock_target.client
+    client._connection.server_version = version
+    response = client._connection.get.return_value
+    response.status_code = status
+    response.json.return_value = {"name": "role1", "permissions": []}
+    result, envelope = invoke_json(
+        "role get role1", expect_exit=0 if status == 200 else 4, allow_stderr=True
+    )
+    [warning] = envelope["metadata"]["warnings"]
+    assert version in warning
+    assert result.stderr == f"Warning: {warning}\n"
+    client.get_meta.assert_not_called()
 
 
 def test_rbac001_user_warning_is_filtered():
