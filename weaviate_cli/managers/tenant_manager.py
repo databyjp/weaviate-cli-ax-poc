@@ -1,10 +1,13 @@
+import re
 from collections.abc import Sequence
 
+from grpc import StatusCode
 from weaviate import WeaviateClient
 from weaviate.collections import Collection
 from weaviate.collections.classes.tenants import Tenant, TenantActivityStatus
+from weaviate.exceptions import WeaviateTenantGetError
 
-from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.errors import CLIError, ExitCode, grpc_failure_details
 
 TENANT_MUTABLE_STATE_MAP: dict[str, TenantActivityStatus] = {
     "hot": TenantActivityStatus.ACTIVE,
@@ -53,6 +56,34 @@ def _named_tenants(
                 exit_code=ExitCode.NOT_FOUND,
             )
     return found
+
+
+def _list_tenants(collection: Collection) -> dict[str, Tenant]:
+    try:
+        return collection.tenants.get()
+    except WeaviateTenantGetError as exc:
+        # Forwarded reads wrap the leader's reason and append the Raft sentinel.
+        reason = (
+            r"could not get tenants: could not get tenants: "
+            r'multi-tenancy is not enabled for class "[^"\r\n]+"'
+        )
+        prefix = "get tenants: failed to execute query: "
+        for status, pattern in (
+            (StatusCode.UNKNOWN, prefix + reason),
+            (
+                StatusCode.FAILED_PRECONDITION,
+                prefix
+                + "rpc error: code = FailedPrecondition desc = "
+                + reason
+                + "\nmulti-tenancy is not enabled",
+            ),
+        ):
+            message = grpc_failure_details(exc, status)
+            if message and re.fullmatch(pattern, message):
+                raise CLIError(
+                    "MULTI_TENANCY_DISABLED", message, exit_code=ExitCode.USAGE
+                ) from exc
+        raise
 
 
 def _mutation_names(tenants: Sequence[str]) -> list[str]:
@@ -255,7 +286,7 @@ class TenantManager:
                 )
             missing_names = [n for n in requested_names if n not in all_tenants]
         else:
-            all_tenants = self.client.collections.get(collection).tenants.get()
+            all_tenants = _list_tenants(self.client.collections.get(collection))
 
         has_filter = prefix is not None or target_state is not None
         if has_filter:

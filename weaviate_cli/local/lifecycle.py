@@ -43,17 +43,11 @@ ProgressCallback = Callable[[str], None]
 
 
 def _default_port_in_use(port: int) -> bool:
-    """Return True if something is already listening on or bound to 127.0.0.1:<port>."""
+    """Return True if a TCP listener accepts a connection on 127.0.0.1:<port>."""
+    # A bind can fail during TIME_WAIT even when Docker can publish the port.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.settimeout(0.25)
-        if probe.connect_ex(("127.0.0.1", port)) == 0:
-            return True
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as binder:
-        try:
-            binder.bind(("127.0.0.1", port))
-        except OSError:
-            return True
-    return False
+        return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
 def _default_http_ready_checker(url: str) -> int | None:

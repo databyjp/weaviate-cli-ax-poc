@@ -80,7 +80,7 @@ def _read_schema_input(
 
 def _render_collections_table(rows: list[dict[str, Any]]) -> None:
     if not rows:
-        click.echo("No collections found.")
+        click.echo("No collections visible to this identity.")
         return
 
     table_rows = []
@@ -104,7 +104,7 @@ def _render_collections_table(rows: list[dict[str, Any]]) -> None:
             ]
         )
     render_table(headers, table_rows, align="l")
-    click.echo(f"Total: {len(rows)} collections")
+    click.echo(f"Visible collections: {len(rows)}")
 
 
 @click.group("collection", cls=AXGroup)
@@ -257,7 +257,10 @@ def create_collection_cli(
 
 @collection_group.command("list")
 def list_collections_cli(app: CommandContext) -> None:
-    """List collections and their schema settings, without tenant or object counts."""
+    """List collections and schema settings visible to the current identity.
+
+    The total counts returned collections, not all collections on the cluster.
+    """
     from weaviate_cli.managers.collection_manager import CollectionManager
 
     with app.sdk_client() as client:

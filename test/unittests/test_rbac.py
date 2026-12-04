@@ -181,6 +181,14 @@ def test_role_get_and_list_text(mock_target, invoke_cli):
                 "data": {"collection": "Articles", "tenant": "tenant-a"},
             },
             {
+                "data": {"tenant": "tenant-a", "collection": "Articles"},
+                "action": "read_data",
+            },
+            {
+                "action": "read_data",
+                "data": {"collection": "Articles", "tenant": "tenant-b"},
+            },
+            {
                 "action": "read_replicate",
                 "replicate": {"collection": "Articles", "shard": "shard-1"},
             },
@@ -192,11 +200,18 @@ def test_role_get_and_list_text(mock_target, invoke_cli):
             {"action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
         ],
     }
-    mock_target.client._connection.get.return_value.json.side_effect = [raw, [raw], []]
+    mock_target.client._connection.get.return_value.json.side_effect = [
+        raw,
+        [raw],
+        raw,
+        [],
+    ]
     out = invoke_cli("role get mcp-ops --no-json").stdout
     assert invoke_cli("role list --no-json").stdout == out
     assert "Role: mcp-ops" in out
-    assert "Tenant: tenant-a" in out
+    assert "Tenant: tenant-a" in out and "Tenant: tenant-b" in out
+    assert out.count("read_data") == 2
+    assert json.loads(invoke_cli("role get mcp-ops --raw").stdout) == raw
     assert "Shard: shard-1" in out
     assert "MCP Permissions:" in out
     assert "create_mcp, read_mcp, update_mcp" in out
@@ -206,7 +221,10 @@ def test_role_get_and_list_text(mock_target, invoke_cli):
         in out
     )
     assert "Namespace: sales, Action: manage_namespaces" in out
-    assert invoke_cli("role list --no-json").stdout == "No roles found.\n"
+    assert (
+        invoke_cli("role list --no-json").stdout
+        == "No roles returned for this request.\n"
+    )
 
 
 @pytest.mark.parametrize(

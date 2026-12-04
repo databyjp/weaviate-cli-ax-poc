@@ -36,7 +36,7 @@ def _render_status_text(status: dict[str, Any]) -> None:
             if len(names) > 10:
                 preview += f", ... (+{len(names) - 10} more)"
             suffix = f" ({preview})" if preview else ""
-            click.echo(f"Collections: {cols['count']}{suffix}")
+            click.echo(f"Visible collections: {cols['count']}{suffix}")
         else:
             click.echo(f"Collections: unavailable ({cols.get('error', 'forbidden')})")
 
@@ -82,7 +82,10 @@ def _render_status_text(status: dict[str, Any]) -> None:
     ),
 )
 def status_command(app: CommandContext) -> None:
-    """Inspect cluster connectivity, health, identity, enabled modules, and /v1/mcp."""
+    """Inspect cluster health, identity, visible collections, modules, and /v1/mcp.
+
+    A count of zero does not establish that the cluster has no collections.
+    """
     config = app.config
     with app.sdk_client() as client:
         manager = StatusManager(

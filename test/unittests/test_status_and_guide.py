@@ -248,6 +248,7 @@ def test_status_cli_json_and_text_modes(invoke_cli, mock_target):
         res_text = invoke_cli(["--no-json", "status"])
         assert res_text.exit_code == 0
         assert "https://demo.weaviate.cloud" in res_text.stdout
+        assert "Visible collections: 0" in res_text.stdout
         assert "Vectorizers: text2vec-weaviate" in res_text.stdout
         assert "Native MCP: available" in " ".join(res_text.stdout.split())
 

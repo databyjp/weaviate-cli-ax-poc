@@ -14,7 +14,13 @@ from weaviate_cli.errors import CLIError, ExitCode
 def _project(role: dict[str, Any]) -> dict:
     # Keep the CLI's grouped actions, but group only identical server scopes.
     groups: dict[str, dict[str, dict]] = {}
+    seen: set[str] = set()
     for permission in role["permissions"] or []:
+        # Built-in roles can repeat exact permission objects in the REST response.
+        identity = json.dumps(permission, sort_keys=True)
+        if identity in seen:
+            continue
+        seen.add(identity)
         action = permission["action"]
         family = action.rsplit("_", 1)[-1]
         scope = {key: value for key, value in permission.items() if key != "action"}
