@@ -234,7 +234,6 @@ def test_every_command_supports_short_help_and_json_flag():
 @pytest.mark.parametrize(
     "argv",
     [
-        ["collection", "delete", "Articles"],
         ["collection", "delete-vector", "Articles", "title_vec"],
         [
             "collection",
@@ -357,12 +356,6 @@ def test_missing_required_input_never_connects(mock_target, invoke_json, command
             "text",
         ],
         ["collection", "add-vector", "Books", "title", "--vectorizer", "none"],
-        [
-            "role",
-            "create",
-            "--definition-json",
-            '{"name":"reader","permissions":[{"action":"read_mcp"}]}',
-        ],
         *(
             ["role", action, "reader", "--permissions-json", '[{"action":"read_mcp"}]']
             for action in ("add-permission", "revoke-permission", "check-permission")

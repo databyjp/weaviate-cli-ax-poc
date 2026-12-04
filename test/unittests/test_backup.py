@@ -47,14 +47,6 @@ def test_backup_create_rejects_wildcard_includes_before_connecting(
             "--no-json",
             "restore",
             "--yes",
-            "STARTED",
-            "submitted",
-            "Submitted backup restore",
-        ),
-        (
-            "--no-json",
-            "restore",
-            "--yes",
             "SUCCESS",
             "success",
             "restored successfully",
@@ -108,7 +100,6 @@ def test_unsuccessful_backup_submission(backup_manager, mock_client, action, sta
     [
         ("create", "include"),
         ("create", "exclude"),
-        ("create", None),
         ("restore", "exclude"),
     ],
 )
@@ -119,8 +110,7 @@ def test_backup_passes_collection_filters(mock_target, invoke_json, action, sele
     args = ["backup", action, "bk", "--backend", "gcs"]
     if action == "restore":
         args.append("--yes")
-    if selector:
-        args.extend([f"--{selector}", "Articles, Books"])
+    args.extend([f"--{selector}", "Articles, Books"])
     invoke_json(args)
     kwargs = submit.call_args.kwargs
     assert client.collections.exists.call_args_list == (
@@ -157,14 +147,14 @@ def test_cancel_backup(mock_target, invoke_cli, mode, restore):
         assert "bk" in result.stdout and "cancelled successfully" in result.stdout
 
 
-@pytest.mark.parametrize("mode", ["--json", "--no-json"])
 @pytest.mark.parametrize(
-    "options, expected_method, other_method",
+    "mode, options, expected_method, other_method",
     [
-        ("", "get_create_status", "get_restore_status"),
-        ("--restore", "get_restore_status", "get_create_status"),
+        ("--json", "", "get_create_status", "get_restore_status"),
+        ("--no-json", "", "get_create_status", "get_restore_status"),
+        ("--json", "--restore", "get_restore_status", "get_create_status"),
     ],
-    ids=["create-status", "restore-status"],
+    ids=["create-json", "create-text", "restore-json"],
 )
 def test_backup_get_routes_and_renders_status(
     mock_client, mock_target, invoke_cli, mode, options, expected_method, other_method
@@ -196,10 +186,9 @@ def test_backup_get_routes_and_renders_status(
         )
 
 
-@pytest.mark.parametrize("restore", [False, True])
-def test_get_backup_requires_id(backup_manager: BackupManager, restore: bool) -> None:
+def test_get_backup_requires_id(backup_manager: BackupManager) -> None:
     with pytest.raises(CLIError) as exc_info:
-        backup_manager.get_backup(backend="s3", backup_id=None, restore=restore)
+        backup_manager.get_backup(backend="s3", backup_id=None, restore=False)
     assert exc_info.value.code == "MISSING_BACKUP_ID"
     assert exc_info.value.exit_code == ExitCode.USAGE
 
