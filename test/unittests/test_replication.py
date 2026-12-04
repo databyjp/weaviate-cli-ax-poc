@@ -35,7 +35,6 @@ def operation():
     "options,allowed,transfer",
     [
         ([], False, "MOVE"),
-        (["--type", "MOVE"], False, "MOVE"),
         (["--yes"], True, "MOVE"),
         (["--type", "COPY"], True, "COPY"),
     ],

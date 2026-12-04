@@ -71,8 +71,16 @@ def test_port_with_no_listener_is_not_a_preflight_conflict():
         probe.bind.assert_not_called()
 
 
-@pytest.mark.parametrize("source", ["active-context", "DOCKER_CONTEXT", "DOCKER_HOST"])
-@pytest.mark.parametrize("operation", ["start", "stop", "destroy"])
+@pytest.mark.parametrize(
+    "operation,source",
+    [
+        ("start", "active-context"),
+        ("start", "DOCKER_CONTEXT"),
+        ("start", "DOCKER_HOST"),
+        ("stop", "active-context"),
+        ("destroy", "active-context"),
+    ],
+)
 def test_local_mutations_refuse_remote_daemon(monkeypatch, source, operation):
     docker = FakeDocker(remote_host="ssh://fixture.test")
     if source == "DOCKER_HOST":

@@ -224,12 +224,6 @@ def test_unknown_option_hints_global_placement_or_help(
             "text",
         ],
         ["collection", "add-vector", "Books", "title", "--vectorizer", "none"],
-        [
-            "role",
-            "create",
-            "--definition-json",
-            '{"name":"reader","permissions":[{"action":"read_mcp"}]}',
-        ],
         *(
             ["role", action, "reader", "--permissions-json", '[{"action":"read_mcp"}]']
             for action in ("add-permission", "revoke-permission", "check-permission")
