@@ -300,6 +300,8 @@ def local_destroy(
 ) -> None:
     """Remove CLI-owned local containers, networks, and volumes.
 
+    Docker images are retained because other projects may use them.
+
     If any resource in the Compose project lacks the CLI ownership label, nothing
     is removed. Inspect and clean up unmarked legacy stacks manually; --yes does
     not adopt them.

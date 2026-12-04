@@ -93,13 +93,17 @@ Once you've confirmed the disposable target, give your agent this prompt:
 
 > Use `weaviatectl` on the disposable cluster I've configured. First check whether `PilotNotes` exists. If it does, stop and ask me before changing it. If the CLI confirms it's missing, create it with one text property called `body` and no vectorizer. Read the schema back from the server and tell me the property name, its type and the vectorizer. Leave the collection in place. Don't start, stop or destroy any clusters.
 
-The evidence is the schema returned by `weaviatectl collection get PilotNotes`, not the create command's success message. Expect `body` with `dataType: ["text"]` and `vectorizer: "none"`. If you started the local stack for this task, `weaviatectl local stop` stops it and keeps its data. `local destroy --yes` removes its managed volumes as well.
+The evidence is the schema returned by `weaviatectl collection get PilotNotes`, not the create command's success message. Expect `body` with `dataType: ["text"]` and `vectorizer: "none"`. If you started the local stack for this task, `weaviatectl local stop` stops it and keeps its data. `local destroy --yes` removes its managed volumes and retains the Docker images, which other projects may use.
+
+The default local stack does not enable RBAC, backups, or exports. Run `weaviatectl guide local` for Compose recipes to enable these features on a fresh stack. The recipes do not reconfigure an existing default stack.
 
 ### Other tasks to give your agent
 
-- **Inspect without changing anything:** "Use `weaviatectl` to show me which cluster I'm targeting, whether it's ready, and which collections my identity can see. Distinguish a permissions error from an empty list. Don't change anything."
+- **Inspect without changing anything:** "Use `weaviatectl` to show me which cluster I'm targeting, whether it's ready, and which collections my identity can see. Report explicit permission errors. Don't assume an empty list means the cluster has no collections. Don't change anything."
 - **Prepare a Cloud sandbox:** "Use `weaviatectl guide cloud` and check whether I'm signed in. Show me the proposed region and where you'll save the one-time admin key. Ask before provisioning anything, and don't print the key." Cloud provisioning delegates to `wcloud`. Complete `cloud login` in an interactive terminal if needed. Use a new, gitignored file with `--wait --write-env <path>` to capture the key. This fork provisions sandboxes; it does not delete Cloud clusters.
 - **Inspect backups:** "Use `weaviatectl` to list backups on the filesystem backend and report the most recent successful backup you can find. If that backend isn't configured, tell me. Don't start a backup or restore one."
+
+The `collection list` total and `status` collection count cover only the collections Weaviate returns to your identity. In `status` JSON, `collections.accessible: true` means the list request succeeded, not that the list is complete.
 
 `backup create`, `backup restore` and `export create` submit the job once. To observe it, use `backup get` (add `--restore` for a restore) or `export get` with the original ID, backend and storage location. By default `get` checks once; `--wait-seconds 60` polls for up to 60 seconds, then allows one extra second for client cleanup. Cleanup warnings do not change the job result. `WAIT_TIMEOUT` means the CLI did not observe completion, not that the remote job failed. Retry `get`, not the mutation.
 

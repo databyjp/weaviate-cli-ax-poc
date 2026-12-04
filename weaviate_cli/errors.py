@@ -6,7 +6,10 @@ import errno
 import sys
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from grpc import StatusCode
 
 
 class ExitCode(IntEnum):
@@ -89,6 +92,17 @@ def is_permission_denied_socket_error(exc: BaseException) -> bool:
     return False
 
 
+def grpc_failure_details(exc: Exception, *statuses: StatusCode) -> str | None:
+    """Read the underlying RPC message if the SDK wrapper carries a matching status."""
+    from grpc import Call
+    from grpc.aio import AioRpcError
+
+    cause = exc.__cause__ or exc.__context__
+    if isinstance(cause, (Call, AioRpcError)) and cause.code() in statuses:
+        return cause.details()
+    return None
+
+
 def _connection_hint(
     target: str | None,
     config_source: str | None,
@@ -117,6 +131,13 @@ def _connection_hint(
 
 
 def _forbidden_hint(message: str, target: str | None) -> str:
+    if (
+        "the db user expiration feature needs a well-formed Weaviate license key on this node;"
+        in message
+    ):
+        return (
+            "Set LICENSE_KEY or LICENSE_KEY_FILE on the Weaviate server and restart it."
+        )
     is_cloud = bool(target and "weaviate.cloud" in target.lower())
     if is_cloud and "backup" in message.lower():
         return (

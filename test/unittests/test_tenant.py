@@ -3,9 +3,11 @@ from unittest.mock import MagicMock, Mock, call
 
 import httpx
 import pytest
+from grpc import StatusCode
+from grpc.aio import AioRpcError, Metadata
 from weaviate.collections.classes.tenants import Tenant
 from weaviate.collections.classes.tenants import TenantActivityStatus as State
-from weaviate.exceptions import InsufficientPermissionsError
+from weaviate.exceptions import InsufficientPermissionsError, WeaviateTenantGetError
 
 from test.unittests.fakes import fake_collection_config
 from weaviate_cli.errors import CLIError, ExitCode
@@ -390,6 +392,52 @@ def test_tenant_commands_require_explicit_names(
 ):
     invoke_json(["tenant", action, "--collection", "Docs", *options], expect_exit=2)
     mock_target.config.get_client.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "status,message,code,exit_code",
+    [
+        pytest.param(
+            StatusCode.UNKNOWN,
+            'get tenants: failed to execute query: could not get tenants: could not get tenants: multi-tenancy is not enabled for class "Docs"',
+            "MULTI_TENANCY_DISABLED",
+            2,
+            id="leader",
+        ),
+        pytest.param(
+            StatusCode.FAILED_PRECONDITION,
+            "get tenants: failed to execute query: rpc error: code = FailedPrecondition desc = "
+            'could not get tenants: could not get tenants: multi-tenancy is not enabled for class "Docs"\n'
+            "multi-tenancy is not enabled",
+            "MULTI_TENANCY_DISABLED",
+            2,
+            id="follower",
+        ),
+        pytest.param(
+            StatusCode.FAILED_PRECONDITION,
+            "get tenants: failed to execute query: rpc error: code = FailedPrecondition desc = collection is suspended",
+            "RUNTIME_ERROR",
+            1,
+            id="other-precondition",
+        ),
+    ],
+)
+def test_tenant_list_classifies_non_mt_without_preflight(
+    mock_target, invoke_json, status, message, code, exit_code
+):
+    error = WeaviateTenantGetError(message)
+    error.__cause__ = AioRpcError(status, Metadata(), Metadata(), message)
+    client = mock_target.client
+    col = client.collections.get.return_value
+    col.tenants.get.side_effect = error
+    _, envelope = invoke_json("tenant list --collection Docs", expect_exit=exit_code)
+    assert envelope["error"]["code"] == code
+    assert message in envelope["error"]["message"]
+    client.collections.get.assert_called_once_with("Docs")
+    col.tenants.get.assert_called_once_with()
+    client.collections.exists.assert_not_called()
+    col.config.get.assert_not_called()
+    client._connection.get.assert_not_called()
 
 
 def test_tenant_list_filters_multi_get_and_delete_yes_cli(invoke_json, mock_target):

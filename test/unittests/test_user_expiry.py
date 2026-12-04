@@ -5,7 +5,7 @@ from unittest.mock import call
 
 import httpx
 import pytest
-from weaviate.exceptions import InsufficientPermissionsError
+from weaviate.exceptions import InsufficientPermissionsError, UnexpectedStatusCodeError
 from weaviate.users.users import OwnUser
 
 from test.unittests.fakes import make_db_user
@@ -58,6 +58,37 @@ def test_expiry_update_only_calls_expiration_endpoint(
         call.update_user_expiration(user_id="agent", user_expires_at=expected)
     ]
     assert payload["data"]["user_name"] == "agent"
+
+
+@pytest.mark.parametrize(
+    "status,message,code,hint_token",
+    [
+        (
+            403,
+            "the db user expiration feature needs a well-formed Weaviate license key on this node; set exactly one of LICENSE_KEY or LICENSE_KEY_FILE to a well-formed key and restart the node",
+            "FORBIDDEN",
+            "LICENSE_KEY",
+        ),
+        (403, "user update denied", "FORBIDDEN", "RBAC"),
+        (401, "invalid credential", "AUTH_FAILED", "WEAVIATE_API_KEY"),
+    ],
+)
+def test_expiry_update_denial_points_to_the_right_remediation(
+    mock_target, invoke_json, status, message, code, hint_token
+):
+    response = httpx.Response(status, json={"error": [{"message": message}]})
+    mock_target.client.users.db.update_user_expiration.side_effect = (
+        InsufficientPermissionsError(response)
+        if status == 403
+        else UnexpectedStatusCodeError("set user expiration", response)
+    )
+    _, envelope = invoke_json(
+        "user update agent --expires-at 2030-01-31T12:00:00Z", expect_exit=3
+    )
+    error = envelope["error"]
+    assert error["code"] == code
+    assert message in error["message"]
+    assert hint_token in error["hint"]
 
 
 @pytest.mark.parametrize(

@@ -1,5 +1,6 @@
 """Local lifecycle ownership, readiness and CLI contracts, without a Docker daemon."""
 
+import errno
 import json
 from subprocess import CompletedProcess
 from unittest.mock import Mock, patch
@@ -26,6 +27,7 @@ from weaviate_cli.local import (
     render_template_compose_yaml,
 )
 from weaviate_cli.local.docker_client import _default_command_runner
+from weaviate_cli.local.lifecycle import _default_port_in_use
 from weaviate_cli.subprocess_runner import CommandResult
 
 
@@ -51,6 +53,15 @@ def after_compose_up(docker, *containers):
             docker.containers = list(containers)
 
     docker.on_call = publish
+
+
+def test_port_with_no_listener_is_not_a_preflight_conflict():
+    with patch("weaviate_cli.local.lifecycle.socket.socket") as socket:
+        probe = socket.return_value.__enter__.return_value
+        probe.connect_ex.return_value = errno.ECONNREFUSED
+        probe.bind.side_effect = OSError(errno.EADDRINUSE, "Address already in use")
+        assert not _default_port_in_use(8080)
+        probe.bind.assert_not_called()
 
 
 def storage(name):

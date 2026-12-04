@@ -11,6 +11,7 @@ from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
     dry_run_option,
+    yes_option,
 )
 
 
@@ -24,8 +25,10 @@ def alias_group() -> None:
 @click.argument("collection", shell_complete=collection_name_complete)
 def create_alias_cli(app: CommandContext, alias_name: str, collection: str) -> None:
     """Create an alias pointing to a collection."""
+    from weaviate_cli.managers.alias_manager import create_alias
+
     with app.sdk_client() as client:
-        client.alias.create(alias_name=alias_name, target_collection=collection)
+        create_alias(client, alias_name, collection)
     app.ok_message(
         f"Alias '{alias_name}' to collection '{collection}' created successfully."
     )
@@ -138,8 +141,17 @@ def update_alias_cli(
 
 @alias_group.command("delete")
 @click.argument("alias_name", type=ALIAS)
-def delete_alias_cli(app: CommandContext, alias_name: str) -> None:
-    """Delete a collection alias."""
+@yes_option("Confirm removal of the alias binding (required).")
+def delete_alias_cli(app: CommandContext, alias_name: str, yes: bool) -> None:
+    """Remove an alias without deleting the collection or its data."""
+    app.require_confirmation(
+        yes=yes, message=f"Deleting alias '{alias_name}' requires --yes."
+    )
     with app.sdk_client() as client:
-        client.alias.delete(alias_name=alias_name)
+        if not client.alias.delete(alias_name=alias_name):
+            raise CLIError(
+                code="ALIAS_NOT_FOUND",
+                message=f"Alias '{alias_name}' not found.",
+                exit_code=ExitCode.NOT_FOUND,
+            )
     app.ok_message(f"Alias '{alias_name}' deleted successfully.")

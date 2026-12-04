@@ -6,8 +6,10 @@ structured Python dictionaries and raises typed CLIError or Weaviate SDK excepti
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from grpc import StatusCode
 from weaviate.client import WeaviateClient
 from weaviate.collections import Collection
 from weaviate.collections.classes.config import _CollectionConfigSimple
@@ -17,9 +19,10 @@ from weaviate.exceptions import (
     InsufficientPermissionsError,
     MissingScopeError,
     UnexpectedStatusCodeError,
+    WeaviateQueryError,
 )
 
-from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.errors import CLIError, ExitCode, grpc_failure_details
 from weaviate_cli.specs.collection.schema import collection_name, require_name
 from weaviate_cli.version import require_server_version
 
@@ -85,7 +88,32 @@ class CollectionManager:
         target = self.client.collections.get(collection)
         if tenant is not None:
             target = target.with_tenant(tenant)
-        return len(target)
+        try:
+            return len(target)
+        except WeaviateQueryError as exc:
+            # These Aggregate failures share UNKNOWN on supported servers.
+            message = grpc_failure_details(exc, StatusCode.UNKNOWN)
+            if message and re.fullmatch(
+                r"parse params: could not find class .+ in schema", message
+            ):
+                raise CLIError(
+                    "COLLECTION_NOT_FOUND", message, exit_code=ExitCode.NOT_FOUND
+                ) from exc
+            if (
+                tenant is None
+                and message
+                and re.fullmatch(
+                    r"aggregate: class .+ has multi-tenancy enabled, but request was without tenant",
+                    message,
+                )
+            ):
+                raise CLIError(
+                    "TENANT_REQUIRED",
+                    message,
+                    exit_code=ExitCode.USAGE,
+                    hint="Pass --tenant <name> to count objects in that tenant.",
+                ) from exc
+            raise
 
     def _find_collection(self, collection: str) -> dict[str, Any] | None:
         # The typed SDK schema discards unknown fields and renames some index
@@ -359,7 +387,7 @@ class CollectionManager:
                 "COLLECTION_IS_ALIAS",
                 f"'{collection}' is an alias, not a collection.",
                 exit_code=ExitCode.USAGE,
-                hint="Use 'alias delete' to remove the mapping without deleting its collection.",
+                hint="Use 'alias delete <alias> --yes' to remove the mapping without deleting its collection.",
             )
 
     def delete_collection(self, collection: str) -> dict[str, Any]:

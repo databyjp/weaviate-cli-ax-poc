@@ -185,7 +185,7 @@ def list_roles_cli(
     user_type: str,
     mine: bool,
 ) -> None:
-    """List all roles, roles for a specific user, or current user's roles."""
+    """List visible roles or roles assigned to a specific user or to yourself."""
     from weaviate_cli.managers.role_inventory import list_roles
 
     if mine and user_name:
@@ -202,7 +202,7 @@ def list_roles_cli(
 
     def _render_text() -> None:
         if not roles_data:
-            click.echo("No roles found.")
+            click.echo("No roles returned for this request.")
             return
         for role_data in roles_data:
             _render_role(role_data)
@@ -489,7 +489,11 @@ def check_permission_cli(
     allow_unknown_fields: bool,
     validate: bool,
 ) -> None:
-    """Check whether a role includes every permission in a native REST array."""
+    """Check whether a role includes every permission in a native REST array.
+
+    Exit 0 means the check completed. Use --json and read data.has_permissions
+    for the answer. False can also mean the named role does not exist.
+    """
     _apply_permissions(
         app,
         role_name,

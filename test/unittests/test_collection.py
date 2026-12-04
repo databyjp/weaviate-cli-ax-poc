@@ -6,8 +6,14 @@ from unittest.mock import call
 
 import httpx
 import pytest
+from grpc import StatusCode
+from grpc.aio import AioRpcError, Metadata
 from weaviate.collections.classes.config_vector_index import VectorIndexType
-from weaviate.exceptions import InsufficientPermissionsError, WeaviateConnectionError
+from weaviate.exceptions import (
+    InsufficientPermissionsError,
+    WeaviateConnectionError,
+    WeaviateQueryError,
+)
 
 from test.unittests.conftest import parse_envelope
 from test.unittests.fakes import fake_collection_config, fake_named_vector
@@ -525,7 +531,7 @@ def test_collection_list_renders_schema_inventory(mock_target, invoke_cli, mode,
             "metadata": {"command": "collection list", "exit_code": 0},
         }
     elif empty:
-        assert result.stdout == "No collections found.\n"
+        assert result.stdout == "No collections visible to this identity.\n"
     else:
         cells = [
             [cell.strip() for cell in line.strip("|").split("|")]
@@ -543,7 +549,7 @@ def test_collection_list_renders_schema_inventory(mock_target, invoke_cli, mode,
             ],
             ["Books", "True", "2", "flat", "False", "None"],
         ]
-        assert result.stdout.endswith("Total: 1 collections\n")
+        assert result.stdout.endswith("Visible collections: 1\n")
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
@@ -582,6 +588,42 @@ def test_collection_count_uses_only_selected_scope(
     else:
         assert result.stdout == f"{expected_count}\n"
     client.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    "message,code,exit_code",
+    [
+        (
+            "parse params: could not find class Books in schema",
+            "COLLECTION_NOT_FOUND",
+            4,
+        ),
+        (
+            "aggregate: class Books has multi-tenancy enabled, but request was without tenant",
+            "TENANT_REQUIRED",
+            2,
+        ),
+        ("aggregate: unrelated failure", "RUNTIME_ERROR", 1),
+    ],
+)
+def test_count_classifies_known_aggregate_errors_without_preflight(
+    mock_target, invoke_json, message, code, exit_code
+):
+    rpc = AioRpcError(StatusCode.UNKNOWN, Metadata(), Metadata(), message)
+    error = WeaviateQueryError(str(rpc), "GRPC search")
+    error.__context__ = rpc
+    client = mock_target.client
+    collection = client.collections.get.return_value
+    collection.__len__.side_effect = error
+    _, envelope = invoke_json("collection count Books", expect_exit=exit_code)
+    assert envelope["error"]["code"] == code
+    assert message in envelope["error"]["message"]
+    if code == "TENANT_REQUIRED":
+        assert "--tenant" in envelope["error"]["hint"]
+    client.collections.get.assert_called_once_with("Books")
+    collection.__len__.assert_called_once_with()
+    client.collections.exists.assert_not_called()
+    collection.config.get.assert_not_called()
 
 
 def test_collection_list_connection_error_exit_code_5(mock_target, invoke_cli):

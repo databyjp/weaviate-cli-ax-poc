@@ -41,7 +41,10 @@ def list_groups_cli(
     app: CommandContext,
     role_name: str | None,
 ) -> None:
-    """List known OIDC groups, or groups assigned to a specific role."""
+    """List known OIDC groups, or groups assigned to a specific role.
+
+    Use a cluster with RBAC enabled, not the default anonymous local stack.
+    """
     from weaviate_cli.managers.group_manager import GroupManager
 
     if role_name:
