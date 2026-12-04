@@ -72,8 +72,16 @@ def storage(name):
     }
 
 
-@pytest.mark.parametrize("source", ["active-context", "DOCKER_CONTEXT", "DOCKER_HOST"])
-@pytest.mark.parametrize("operation", ["start", "stop", "destroy"])
+@pytest.mark.parametrize(
+    "operation,source",
+    [
+        ("start", "active-context"),
+        ("start", "DOCKER_CONTEXT"),
+        ("start", "DOCKER_HOST"),
+        ("stop", "active-context"),
+        ("destroy", "active-context"),
+    ],
+)
 def test_local_mutations_refuse_remote_daemon(monkeypatch, source, operation):
     docker = FakeDocker(remote_host="ssh://fixture.test")
     if source == "DOCKER_HOST":

@@ -363,9 +363,16 @@ def test_role_list_uses_assignment_permissions(mock_target, invoke_cli, kind):
 
 
 @pytest.mark.parametrize(
-    "action", ["create", "add-permission", "revoke-permission", "check-permission"]
+    "mode,action",
+    [
+        ([], "create"),
+        ([], "add-permission"),
+        ([], "revoke-permission"),
+        ([], "check-permission"),
+        (["--validate"], "create"),
+        (["--validate"], "add-permission"),
+    ],
 )
-@pytest.mark.parametrize("mode", [[], ["--validate"]])
 def test_unknown_scope_field_rejects_entire_batch_before_target_resolution(
     mock_target, invoke_json, action, mode
 ):

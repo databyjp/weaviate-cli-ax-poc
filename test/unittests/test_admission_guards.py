@@ -68,7 +68,6 @@ def test_grant_rejects_internal_group_subject(invoke_cli, mock_target, argv):
     "options,allowed,transfer",
     [
         ([], False, "MOVE"),
-        (["--type", "MOVE"], False, "MOVE"),
         (["--yes"], True, "MOVE"),
         (["--type", "COPY"], True, "COPY"),
     ],

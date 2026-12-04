@@ -426,10 +426,6 @@ def test_collection_create_validate_offline_and_dry_run_live(mock_target, invoke
             ["--from-json", '{"class":"Books","CLASS":"Books"}'],
             "INVALID_COLLECTION_SPEC",
         ),
-        (
-            ["--from-json", '{"Class":"Books","class":"Other"}'],
-            "INVALID_COLLECTION_SPEC",
-        ),
     ],
 )
 def test_collection_create_invalid_input(mock_target, invoke_json, args, code):

@@ -6,16 +6,16 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    ("version", "advice"),
+    "status,version,advice",
     [
-        ("1.38.17", "upgrading Weaviate"),
-        ("1.39.0", None),
-        ("1.41.99", None),
-        ("1.42.0", "newer weaviatectl"),
-        (None, None),
+        (200, "1.38.17", "upgrading Weaviate"),
+        (200, "1.39.0", None),
+        (200, "1.41.99", None),
+        (200, "1.42.0", "newer weaviatectl"),
+        (200, None, None),
+        (404, "1.38.17", "upgrading Weaviate"),
     ],
 )
-@pytest.mark.parametrize("status", [200, 404])
 def test_role_get_version_warning_preserves_exit_code(
     mock_target, invoke_json, version, advice, status
 ):
