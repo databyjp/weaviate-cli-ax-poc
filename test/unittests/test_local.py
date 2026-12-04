@@ -122,12 +122,10 @@ def test_compose_model(mode):
         WEAVIATE_PINNED_IMAGE if mode == "template" else WEAVIATE_LATEST_IMAGE
     )
     env = db["environment"]
-    for key in (
-        "MCP_SERVER_ENABLED",
-        "MCP_SERVER_WRITE_ACCESS_ENABLED",
-        "ENABLE_API_BASED_MODULES",
-    ):
-        assert env[key] == "true"
+    assert env["MCP_SERVER_ENABLED"] == env["ENABLE_API_BASED_MODULES"] == "true"
+    assert env["MCP_SERVER_WRITE_ACCESS_ENABLED"] == (
+        "false" if mode == "template" else "true"
+    )
     assert "DEFAULT_VECTORIZER_MODULE" not in env
     if mode == "none":
         assert set(services) == {"weaviate"} and not db.get("depends_on")
@@ -491,9 +489,10 @@ def test_unmarked_project_resource_blocks_all_mutation(action, kind, custom_stac
     assert kind in error.value.message and not docker.mutations
 
 
-def test_template_is_file_ready_unless_json_explicit(invoke_cli, invoke_json):
+@pytest.mark.parametrize("option", ["", " --no-json"])
+def test_template_is_file_ready_unless_json_explicit(invoke_cli, invoke_json, option):
     with patch("weaviate_cli.commands.local.LocalManager") as manager:
-        raw = invoke_cli("local template")
+        raw = invoke_cli(f"local template{option}")
         assert (
             raw.exit_code == 0
             and raw.stderr == ""

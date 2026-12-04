@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from importlib.resources import files
 from typing import Any
 
 import click
@@ -218,11 +219,33 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
         f"- **Managed Compose & pinned image:** Use `weaviatectl local start` (`cr.weaviate.io/semitechnologies/weaviate:latest` + multi-arch `snowflake-snowflake-arctic-embed-m-v1.5-onnx`, or `--vectorizer none`) or `weaviatectl local template` (pinned to `{WEAVIATE_PINNED_VERSION}`) rather than hand-writing legacy Docker Hub Compose files.",
         "- **Staying on the latest release:** By default, `weaviatectl local start` only pulls missing images, so a previously cached `:latest` tag can be stale. Pass `weaviatectl local start --pull` to refresh images, or check the [release matrix](https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases) and [GitHub releases](https://github.com/weaviate/weaviate/releases) to pin the latest compatible server + SDK pair in `local template`.",
         "- **Weaviate 1.40+ server env notes:** `DEFAULT_VECTORIZER_MODULE` is ignored in 1.40+. Set `AUTOSCHEMA_ENABLED=false` for explicit schemas (Weaviate enables auto-schema by default; `weaviatectl local template` sets it to `false`). Self-hosted Weaviate defaults `DEFAULT_QUANTIZATION` to `none` (set `rq-8` or `rq-4` to opt new HNSW indexes in). `LIMIT_RESOURCES=true` can override `GOMEMLIMIT` and sets a soft Go runtime cap only (not sidecars or OS page cache).",
-        "- **Security boundary (`weaviatectl local` defaults):** By default, `weaviatectl local start` and `local template` bind loopback with anonymous access and `/v1/mcp` write access enabled (bare self-hosted Weaviate disables `/v1/mcp` by default). Before exposing beyond local development, disable `AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED`, enable API-key/RBAC auth, and set `MCP_SERVER_WRITE_ACCESS_ENABLED=false` unless writes are needed.",
+        "- **Local access:** Both defaults publish only to host loopback and allow anonymous access. Both enable `/v1/mcp`; easy `local start` enables MCP writes, while `local template` leaves them off. That switch does not restrict REST or gRPC writes. See `weaviatectl guide mcp` to opt in.",
         "",
         "## Configure a fresh local stack",
         "",
-        "Both recipes below are for a fresh stack. Run `weaviatectl local status` first. If a managed stack already exists, keep it if you need its data. `local stop` preserves the stack and does not let you switch from the default mode to `--compose-file`. `local destroy --yes` deletes the managed volumes; it is not a reconfiguration step.",
+        "These recipes are for fresh stacks. For either managed recipe, run `weaviatectl local status` first. If a managed stack already exists, keep it if you need its data. `local stop` preserves the stack and does not let you switch from the default mode to `--compose-file`. `local destroy --yes` deletes the managed volumes; it is not a reconfiguration step.",
+        "",
+        "### Use an existing Docker network with ordinary Compose",
+        "",
+        "Generate `weaviatectl local template > compose.yaml`. Remove the entire `ports:` block under `weaviate`, then add these settings at the indicated levels, keeping the rest of the template:",
+        "",
+        "```yaml",
+        "services:",
+        "  weaviate:",
+        "    networks:",
+        "      - default",
+        "      - app_net",
+        "networks:",
+        "  app_net:",
+        "    external: true",
+        "    name: my-app-network",
+        "```",
+        "",
+        "Replace `my-app-network` with the existing network name; attach the app service to that same external network in its Compose file. Leave `vectorizer` on the implicit default network only, so it is not reachable over `app_net`. From the directory containing `compose.yaml`, run `docker compose -f compose.yaml up -d`; this stack is managed by ordinary Compose, not `weaviatectl local`.",
+        "",
+        "From the app container use REST `http://weaviate:8080` and gRPC `weaviate:50051` (service DNS, not `localhost`). Use a unique service name on the shared network. No published ports does not mean no access: any peer on that network can reach Weaviate. Plaintext and anonymous access are only for an isolated, trusted development network without credentials. Otherwise disable anonymous access, configure authentication and RBAC, and use TLS on both transports before sending credentials.",
+        "",
+        "See `weaviatectl guide collection` for a named-vector definition and an explicitly targeted create/read-back workflow.",
         "",
         "### Enable RBAC",
         "",
@@ -253,9 +276,9 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
     ),
     "mcp": (
         "## Native Weaviate MCP (`/v1/mcp`)",
-        "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (off by default on bare self-hosted Weaviate; enabled by default on Weaviate Cloud and by `weaviatectl local start`).",
-        "- **Exposed tools:** `weaviate-collections-get-config`, `weaviate-tenants-list`, `weaviate-query-hybrid`, and `weaviate-objects-upsert` (authenticated with your Bearer API key under standard RBAC).",
-        "- **Auth & write access:** `/v1/mcp` inherits the cluster's authentication and RBAC settings — enabling MCP does not secure an anonymous deployment. Leave `MCP_SERVER_WRITE_ACCESS_ENABLED` off unless clients need object writes.",
+        "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (off by default on bare self-hosted Weaviate; enabled by default on Weaviate Cloud, easy `weaviatectl local start`, and the exported `local template`).",
+        "- **Exposed tools:** `weaviate-collections-get-config`, `weaviate-tenants-list`, `weaviate-query-hybrid`, and, with MCP write access, `weaviate-objects-upsert`.",
+        '- **Auth & write access:** `/v1/mcp` inherits cluster auth and RBAC. The exported `local template` sets `MCP_SERVER_WRITE_ACCESS_ENABLED: "false"`; easy `local start` sets it to `"true"`. If MCP clients need object writes, change the template setting to `"true"` before startup, or recreate the Weaviate container with the updated Compose file. Turning off MCP writes does not secure anonymous access or restrict REST/gRPC writes.',
         "- **Secret safety (`weaviatectl` default):** When auth comes from the `WEAVIATE_API_KEY` environment variable, `weaviatectl mcp config` emits `${WEAVIATE_API_KEY}` (or `${env:WEAVIATE_API_KEY}` for Cursor and VS Code) so credentials are not printed or committed. When auth comes from `--env-file`, `--config-file`, or `--api-key`, the default snippet omits `Authorization` (with a warning on `stderr`) so clients do not substitute an unrelated ambient key; pass `--include-key` only when explicitly embedding a key into a gitignored client config.",
         "- **File-ready export (`--raw`):** Pass `--raw` to emit only the bare MCP config JSON snippet to `stdout` for direct redirection (e.g., `weaviatectl mcp config --client claude-code --raw > .mcp.json`); warnings and client prerequisites are written to `stderr`. Mutually exclusive with explicit `--json`.",
         '- **Claude Desktop (`--client claude-desktop`):** Bridges Streamable HTTP over stdio using `mcp-proxy` (not bundled with `weaviatectl`). Install it separately (`uv tool install mcp-proxy`, `pipx install mcp-proxy`, or `pip install mcp-proxy`) and, if Claude Desktop\'s GUI `PATH` cannot locate it, set `"command"` to the absolute path from `which mcp-proxy` (macOS/Linux) or `where mcp-proxy` (Windows).',
@@ -284,6 +307,9 @@ def render_guide_markdown(
     if topic is not None:
         target_cmd = root.commands[topic]
         extra_notes = list(_TOPIC_NOTES.get(topic, ()))
+        if topic == "collection":
+            example = files("weaviate_cli").joinpath("named-vector-example.md")
+            extra_notes.extend((example.read_text(encoding="utf-8").rstrip(), ""))
         lines = [
             f"# weaviatectl guide: {topic}",
             "",
@@ -306,7 +332,7 @@ def render_guide_markdown(
         "## Modern Weaviate baseline",
         "- **Versions & live docs:** Check the running server with `weaviatectl status` before choosing APIs. For new deployments or upgrades, check the [release matrix](https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases) (or [GitHub releases](https://github.com/weaviate/weaviate/releases)) for the latest stable server + SDK pair, pull from `cr.weaviate.io/semitechnologies/weaviate` (not Docker Hub), and use [Hosted Docs MCP](https://docs.weaviate.io/weaviate/mcp/docs-mcp-server) when available.",
         f"- **Local images:** Use `weaviatectl local start` (`:latest`; pass `--pull` to refresh a cached tag) or `weaviatectl local template` (pinned `{WEAVIATE_PINNED_VERSION}`) with native `/v1/mcp` enabled rather than legacy Docker Hub Compose files.",
-        "- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`; configure vectors per collection in `vectorConfig` instead of legacy top-level `vectorizer`.",
+        "- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`; configure vectors per collection in `vectorConfig` instead of legacy top-level `vectorizer`. See `weaviatectl guide collection` for a REST JSON and Python SDK example.",
         "- **Indexing & filters:** Prefer `hnsw` + Rotational Quantization (`rq` 8-bit, or 4-bit on 1.40+) for larger RAM-backed indexes, `hfresh` (GA 1.38) for disk-backed workloads, and `pathseer` (1.40+, switchable in place) for heavy/low-selectivity HNSW filters.",
         "- **Topic best practices:** Run `weaviatectl guide <topic>` (`collection`, `local`, `tenant`, `alias`, `node`, `mcp`, `cloud`, `backup`) for version-current rules and gotchas.",
         "",

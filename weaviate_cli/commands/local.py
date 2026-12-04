@@ -193,7 +193,8 @@ def local_start(
         "\b\n"
         "Examples:\n"
         "  weaviatectl local template > docker-compose.yml\n"
-        "  weaviatectl local start --compose-file docker-compose.yml"
+        "  weaviatectl local start --compose-file docker-compose.yml\n"
+        "\nSee 'weaviatectl guide local' for shared-network Compose and MCP settings."
     ),
 )
 @click.option(
@@ -203,7 +204,7 @@ def local_start(
     help="Emit JSON envelope when --json is explicitly set (defaults to raw YAML even when piped).",
 )
 def local_template(app: CommandContext) -> None:
-    """Print a starter docker-compose.yml (with pinned version and commented RBAC settings)."""
+    """Print a starter Compose file with a pinned image and MCP writes off."""
     yaml_body = render_template_compose_yaml()
     if app.explicit_json is True:
         app.ok(
