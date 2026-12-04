@@ -62,6 +62,7 @@ def render_template_compose_yaml() -> str:
         "      # To run without a vectorizer, remove the two settings below, the weaviate\n"
         "      # service's depends_on block, and the vectorizer service. Weaviate 1.40+ ignores\n"
         "      # DEFAULT_VECTORIZER_MODULE; configure vectorConfig per collection.\n"
+        "      # See `weaviatectl guide collection` for the same named vector in REST JSON and Python.\n"
         '      ENABLE_MODULES: "text2vec-transformers"\n'
         '      TRANSFORMERS_INFERENCE_API: "http://vectorizer:8080"\n'
         "\n"
