@@ -54,6 +54,8 @@ The CLI needs `class` to identify the collection. After correcting `name` to `cl
 
 Use native REST field names in collection definitions. `create` and `update` read `class` case-insensitively without rewriting the document. Supply one spelling only. Offline validation reports the name you submitted; a successful create reports the canonical collection name for subsequent commands.
 
+See the [named-vector example](weaviate_cli/named-vector-example.md), also available in `weaviatectl guide collection`, for REST JSON and equivalent typed Python SDK code, plus a targeted validate, preview, create, and read-back workflow.
+
 For `collection update`, export the complete definition, edit it, then submit it. The CLI does not merge patches or accept individual update flags. If the definition enables object TTL, apply requires `--yes` because it can delete objects.
 
 ```bash
@@ -95,7 +97,7 @@ Once you've confirmed the disposable target, give your agent this prompt:
 
 The evidence is the schema returned by `weaviatectl collection get PilotNotes`, not the create command's success message. Expect `body` with `dataType: ["text"]` and `vectorizer: "none"`. If you started the local stack for this task, `weaviatectl local stop` stops it and keeps its data. `local destroy --yes` removes its managed volumes and retains the Docker images, which other projects may use.
 
-The default local stack does not enable RBAC, backups, or exports. Run `weaviatectl guide local` for Compose recipes to enable these features on a fresh stack. The recipes do not reconfigure an existing default stack.
+The default local stack does not enable RBAC, backups, or exports. Run `weaviatectl guide local` for fresh-stack Compose recipes, including how to join an app's existing Docker network without publishing host ports. The exported `local template` enables the MCP endpoint but leaves MCP writes off; easy `local start` still enables them. See `weaviatectl guide mcp` for how to opt in on an edited template.
 
 ### Other tasks to give your agent
 

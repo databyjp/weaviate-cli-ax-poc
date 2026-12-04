@@ -26,6 +26,7 @@ from weaviate_cli.runtime import (
     validate_option,
     yes_option,
 )
+from weaviate_cli.sdk_warnings import prepare_sdk
 
 
 def _resolve_spec_input(
@@ -114,6 +115,7 @@ def collection_group() -> None:
 
 @collection_group.command(
     "create",
+    requires_sdk=False,
     epilog=(
         "\b\n"
         "Examples:\n"
@@ -126,7 +128,8 @@ def collection_group() -> None:
         "  # Create a collection from a JSON file (or '-' for stdin)\n"
         "  weaviatectl collection create --from-file schema.json\n"
         "\n\b\n"
-        '  weaviatectl collection create --from-json \'{"class": "Articles", "vectorConfig": {"default": {"vectorizer": {"none": {}}}}}\''
+        '  weaviatectl collection create --from-json \'{"class": "Articles", "vectorConfig": {"default": {"vectorizer": {"none": {}}}}}\'\n'
+        "\nSee 'weaviatectl guide collection' for a named transformer vector in REST JSON and Python."
     ),
 )
 @click.option(
@@ -167,7 +170,6 @@ def create_collection_cli(
     if_not_exists: bool,
 ) -> None:
     """Create a collection from a Weaviate /v1/schema JSON definition."""
-    from weaviate_cli.managers.collection_manager import CollectionManager
     from weaviate_cli.specs.collection import (
         get_collection_template,
         parse_collection_json,
@@ -211,6 +213,9 @@ def create_collection_cli(
     if validate:
         app.valid_input(collection=collection_name, schema=prepared_spec)
         return
+
+    prepare_sdk()
+    from weaviate_cli.managers.collection_manager import CollectionManager
 
     exists = None
     result = None

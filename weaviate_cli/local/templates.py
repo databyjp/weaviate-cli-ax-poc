@@ -55,11 +55,14 @@ def render_template_compose_yaml() -> str:
         '      AUTOSCHEMA_ENABLED: "false"\n'
         '      ENABLE_API_BASED_MODULES: "true"\n'
         '      MCP_SERVER_ENABLED: "true"\n'
-        '      MCP_SERVER_WRITE_ACCESS_ENABLED: "true"\n'
+        "      # Opt in to MCP object writes only if needed: change this to true and\n"
+        "      # recreate the Weaviate container with the updated Compose file.\n"
+        '      MCP_SERVER_WRITE_ACCESS_ENABLED: "false"\n'
         "\n"
         "      # To run without a vectorizer, remove the two settings below, the weaviate\n"
         "      # service's depends_on block, and the vectorizer service. Weaviate 1.40+ ignores\n"
         "      # DEFAULT_VECTORIZER_MODULE; configure vectorConfig per collection.\n"
+        "      # See `weaviatectl guide collection` for the same named vector in REST JSON and Python.\n"
         '      ENABLE_MODULES: "text2vec-transformers"\n'
         '      TRANSFORMERS_INFERENCE_API: "http://vectorizer:8080"\n'
         "\n"
@@ -69,9 +72,10 @@ def render_template_compose_yaml() -> str:
         '      # LIMIT_RESOURCES: "true"       # soft Go memory limit (can override GOMEMLIMIT)\n'
         '      # OBJECTS_TTL_DELETE_SCHEDULE: "@every 1h"\n'
         "\n"
-        "      # Authentication & RBAC (this weaviatectl template enables anonymous local access and MCP writes;\n"
-        "      # bare self-hosted Weaviate disables /v1/mcp by default. Before exposing beyond loopback,\n"
-        '      # disable anonymous access, enable RBAC, and set MCP_SERVER_WRITE_ACCESS_ENABLED: "false" unless writes are needed)\n'
+        "      # Anonymous REST/gRPC access is for isolated local development only. MCP\n"
+        "      # write access is separate; turning it off does not restrict REST/gRPC.\n"
+        "      # For non-isolated deployments, disable anonymous access, enable auth/RBAC,\n"
+        "      # and use TLS for both REST and gRPC before sending credentials.\n"
         '      AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "true"\n'
         '      # To enable API key auth, DB users, and RBAC, set AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED: "false"\n'
         "      # and uncomment the lines below:\n"
@@ -88,6 +92,10 @@ def render_template_compose_yaml() -> str:
         '      # RUNTIME_OVERRIDES_LOAD_INTERVAL: "30s"\n'
         "\n"
         "  vectorizer:\n"
+        "    # This model can encode both documents and queries for a fresh collection.\n"
+        "    # For existing vectors, match the corpus encoder model/revision and its expected\n"
+        "    # query preprocessing (including any prefix). Matching dimensions and readiness\n"
+        "    # do not prove compatibility: test ranking with known queries and documents.\n"
         f"    image: {TRANSFORMERS_IMAGE}\n"
         "    environment:\n"
         '      ENABLE_CUDA: "0"\n'

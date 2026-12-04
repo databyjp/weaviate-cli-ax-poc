@@ -656,7 +656,7 @@ weaviatectl config show     # resolved target, redacted auth</pre>
           </div>
 
           <p class="prompt-check">
-            <strong>Expect:</strong> Ports <code>8080</code> and <code>50051</code> must be free for default <code>local start</code> (if busy, generate a custom-port stack with <code>weaviatectl local template</code> + <code>local start --compose-file &lt;path&gt;</code>). The first run downloads the ~1.2 GB ONNX model; use <code>--vectorizer none</code> to download only the Weaviate image (~150 MB). Use <code>weaviatectl local stop</code> to keep the data or <code>weaviatectl local destroy --yes</code> to remove managed volumes. Both retain Docker images.
+            <strong>Expect:</strong> Ports <code>8080</code> and <code>50051</code> must be free for default <code>local start</code> (if busy, generate a custom-port stack with <code>weaviatectl local template</code> + <code>local start --compose-file &lt;path&gt;</code>, and update both target endpoints). The exported template leaves MCP writes off; for Step B, see <code>weaviatectl guide mcp</code> to opt in before starting it. The first run downloads the ~1.2 GB ONNX model; use <code>--vectorizer none</code> to download only the Weaviate image (~150 MB). Use <code>weaviatectl local stop</code> to keep the data or <code>weaviatectl local destroy --yes</code> to remove managed volumes. Both retain Docker images.
           </p>
         </div>
 

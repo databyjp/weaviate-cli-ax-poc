@@ -59,6 +59,7 @@ _DISCOVERY = {
     "--version": "weaviatectl version",
     "collection -h": "Usage: weaviatectl collection",
     "guide": "# weaviatectl guide",
+    "guide collection": "Configure.Vectors.text2vec_transformers",
     "guide --schema": '"path": "weaviatectl collection add-vector"',
 }
 _CONFIGURED = {
@@ -91,6 +92,12 @@ def cold_start_results(tmp_path_factory):
         *(case(cmd, cmd, clean, SLOW_CONNECTION="1") for cmd in _CONFIGURED),
         case("read failure", "--json config show", unreadable),
         *(case(cmd, f"--json {cmd}", malformed) for cmd in _PARSE_ERRORS),
+        case("collection template", "collection create --template", malformed),
+        case(
+            "validate native collection",
+            'collection create --from-json {"class":"Articles"} --validate',
+            malformed,
+        ),
         case(
             "validate native role",
             'role create --definition-json {"name":"reader","permissions":[{"action":"read_cluster"}]} --validate',
@@ -162,6 +169,11 @@ def test_cli_parses_command_before_loading_profile(
     assert payload["data"] is None
     assert payload["error"]["code"] == error_code
     assert payload["metadata"] == {"command": command, "exit_code": 2}
+
+
+def test_collection_template_and_validation_without_sdk_or_profile(cold_start_results):
+    _stdout(cold_start_results["collection template"])
+    _stdout(cold_start_results["validate native collection"])
 
 
 def test_role_validation_without_sdk_or_profile(cold_start_results):
