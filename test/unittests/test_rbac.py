@@ -1,24 +1,28 @@
 import json
 from datetime import UTC, datetime
-from operator import attrgetter
 from types import SimpleNamespace
-from unittest.mock import call, patch
+from unittest.mock import call
 
 import httpx
 import pytest
 from weaviate.exceptions import UnexpectedStatusCodeError
 from weaviate.users.users import OwnUser
 
-from test.unittests.conftest import parse_envelope
 from test.unittests.fakes import make_db_user, make_role
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.group_manager import GroupManager
 from weaviate_cli.managers.role_manager import RoleManager
-from weaviate_cli.managers.user_manager import (
-    UserManager,
-    db_user_to_dict,
-    own_user_to_dict,
-)
+from weaviate_cli.managers.user_manager import UserManager
+
+
+@pytest.fixture
+def sdk_version(monkeypatch):
+    def set_version(ver: str) -> None:
+        monkeypatch.setattr("weaviate_cli.managers.user_manager.version", lambda _: ver)
+
+    set_version("4.25.0")
+    return set_version
+
 
 # Roles
 
@@ -28,121 +32,45 @@ def role_manager(mock_client):
     return RoleManager(mock_client)
 
 
-def test_delete_role_checks_existence_before_and_after(role_manager, mock_client):
-    mock_client.roles.exists.side_effect = [True, False]
-
-    role_manager.delete_role(role_name="test-role")
-
-    assert mock_client.roles.method_calls == [
-        call.exists(role_name="test-role"),
-        call.delete(role_name="test-role"),
-        call.exists(role_name="test-role"),
-    ]
-
-
-def test_delete_role_not_found(role_manager, mock_client):
-    mock_client.roles.exists.return_value = False
-
-    with pytest.raises(CLIError) as exc_info:
-        role_manager.delete_role(role_name="nonexistent-role")
-
-    assert exc_info.value.code == "ROLE_NOT_FOUND"
-    assert exc_info.value.exit_code == ExitCode.NOT_FOUND
-    assert "does not exist" in str(exc_info.value)
-    mock_client.roles.delete.assert_not_called()
-
-
-def test_delete_role_still_exists(role_manager, mock_client):
-    mock_client.roles.exists.return_value = True
-    with pytest.raises(CLIError) as exc:
-        role_manager.delete_role("reader")
-    mock_client.roles.delete.assert_called_once_with(role_name="reader")
-    assert exc.value.code == "ROLE_DELETE_UNVERIFIED"
-    assert exc.value.exit_code == ExitCode.RUNTIME
-
-
-def test_get_roles_rejects_unsupported_user_type(role_manager):
-    with pytest.raises(CLIError) as exc:
-        role_manager.get_roles_from_user("reader", "unknown")
-    assert exc.value.code == "INVALID_USER_TYPE"
-    assert exc.value.exit_code == ExitCode.USAGE
-
-
-def test_role_permission_projection():
-    from weaviate.rbac.models import (
-        BackupsAction,
-        BackupsPermissionOutput,
-        DataAction,
-        DataPermissionOutput,
-        GroupAction,
-        GroupsPermissionOutput,
-        MCPAction,
-        MCPPermissionOutput,
-        ReplicateAction,
-        ReplicatePermissionOutput,
-    )
-
-    role = make_role(
-        name="mcp-ops",
-        data_permissions=[
-            DataPermissionOutput(
-                collection="Articles",
-                tenant="tenant-a",
-                actions={DataAction.READ},
-            )
-        ],
-        backups_permissions=[
-            BackupsPermissionOutput(
-                collection="Articles",
-                actions={BackupsAction.READ},
-            )
-        ],
-        mcp_permissions=[
-            MCPPermissionOutput(
-                actions={MCPAction.READ, MCPAction.CREATE, MCPAction.UPDATE}
-            )
-        ],
-        replicate_permissions=[
-            ReplicatePermissionOutput(
-                collection="Articles",
-                shard="shard-1",
-                actions={ReplicateAction.READ},
-            )
-        ],
-        groups_permissions=[
-            GroupsPermissionOutput(
-                group="engineering",
-                group_type="oidc",
-                actions={GroupAction.READ, GroupAction.ASSIGN_AND_REVOKE},
-            )
-        ],
-    )
-
-    as_dict = RoleManager.role_to_dict(role)
-    assert as_dict["name"] == "mcp-ops"
-    assert as_dict["permissions"]["data"] == [
-        {"collection": "Articles", "tenant": "tenant-a", "actions": ["read_data"]}
-    ]
-    assert as_dict["permissions"]["backups"] == [
-        {"collection": "Articles", "actions": ["read_backups"]}
-    ]
-    assert as_dict["permissions"]["replicate"] == [
-        {
-            "collection": "Articles",
-            "shard": "shard-1",
-            "actions": ["read_replicate"],
-        }
-    ]
-    assert as_dict["permissions"]["mcp"] == [
-        {"actions": ["create_mcp", "read_mcp", "update_mcp"]}
-    ]
-    assert as_dict["permissions"]["groups"] == [
-        {
-            "group": "engineering",
-            "group_type": "oidc",
-            "actions": ["assign_and_revoke_groups", "read_groups"],
-        }
-    ]
+@pytest.mark.parametrize(
+    "exists_seq,expected_calls,error",
+    [
+        (
+            [True, False],
+            [
+                call.exists(role_name="reader"),
+                call.delete(role_name="reader"),
+                call.exists(role_name="reader"),
+            ],
+            None,
+        ),
+        (
+            [False],
+            [call.exists(role_name="reader")],
+            ("ROLE_NOT_FOUND", ExitCode.NOT_FOUND),
+        ),
+        (
+            [True, True],
+            [
+                call.exists(role_name="reader"),
+                call.delete(role_name="reader"),
+                call.exists(role_name="reader"),
+            ],
+            ("ROLE_DELETE_UNVERIFIED", ExitCode.RUNTIME),
+        ),
+    ],
+)
+def test_delete_role_verification(
+    role_manager, mock_client, exists_seq, expected_calls, error
+):
+    mock_client.roles.exists.side_effect = exists_seq
+    if error is None:
+        role_manager.delete_role(role_name="reader")
+    else:
+        with pytest.raises(CLIError) as exc:
+            role_manager.delete_role(role_name="reader")
+        assert (exc.value.code, exc.value.exit_code) == error
+    assert mock_client.roles.method_calls == expected_calls
 
 
 def test_role_export_can_be_submitted_as_a_definition(
@@ -172,7 +100,7 @@ def test_role_export_can_be_submitted_as_a_definition(
     assert connection.post.call_args.kwargs["weaviate_object"] == definition
 
 
-def test_role_get_and_list_text(mock_target, invoke_cli):
+def test_role_get_and_list_projection(mock_target, invoke_json, invoke_cli):
     raw = {
         "name": "mcp-ops",
         "permissions": [
@@ -200,49 +128,68 @@ def test_role_get_and_list_text(mock_target, invoke_cli):
             {"action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
         ],
     }
-    mock_target.client._connection.get.return_value.json.side_effect = [
-        raw,
-        [raw],
-        raw,
-        [],
-    ]
-    out = invoke_cli("role get mcp-ops --no-json").stdout
-    assert invoke_cli("role list --no-json").stdout == out
-    assert "Role: mcp-ops" in out
-    assert "Tenant: tenant-a" in out and "Tenant: tenant-b" in out
-    assert out.count("read_data") == 2
-    assert json.loads(invoke_cli("role get mcp-ops --raw").stdout) == raw
-    assert "Shard: shard-1" in out
-    assert "MCP Permissions:" in out
-    assert "create_mcp, read_mcp, update_mcp" in out
-    assert "Groups Permissions:" in out
-    assert (
-        "Group: engineering (oidc), Action: assign_and_revoke_groups, read_groups"
-        in out
-    )
-    assert "Namespace: sales, Action: manage_namespaces" in out
-    assert (
-        invoke_cli("role list --no-json").stdout
-        == "No roles returned for this request.\n"
-    )
+    expected = {
+        "name": "mcp-ops",
+        "permissions": {
+            "data": [
+                {
+                    "collection": "Articles",
+                    "tenant": "tenant-a",
+                    "actions": ["read_data"],
+                },
+                {
+                    "collection": "Articles",
+                    "tenant": "tenant-b",
+                    "actions": ["read_data"],
+                },
+            ],
+            "replicate": [
+                {
+                    "collection": "Articles",
+                    "shard": "shard-1",
+                    "actions": ["read_replicate"],
+                }
+            ],
+            "mcp": [{"actions": ["create_mcp", "read_mcp", "update_mcp"]}],
+            "groups": [
+                {
+                    "group": "engineering",
+                    "group_type": "oidc",
+                    "actions": ["assign_and_revoke_groups", "read_groups"],
+                }
+            ],
+            "namespaces": [{"namespace": "sales", "actions": ["manage_namespaces"]}],
+        },
+    }
+    get = mock_target.client._connection.get
+    get.return_value = httpx.Response(200, json=raw)
+    _, got = invoke_json("role get mcp-ops")
+    assert got["data"] == expected
+
+    text = invoke_cli("role get mcp-ops --no-json")
+    assert text.exit_code == 0 and not text.stderr
+    for token in ("mcp-ops", "tenant-a", "tenant-b", "shard-1", "engineering", "sales"):
+        assert token in text.stdout
+
+    get.return_value = httpx.Response(200, json=[raw])
+    _, listed = invoke_json("role list")
+    assert listed["data"] == {"roles": [expected]}
 
 
 @pytest.mark.parametrize(
     "args",
     [
-        ["role", "list", "--user", ""],
+        ["role", "list", "--user", "  "],
         ["role", "list", "--mine", "--user", ""],
         ["group", "list", "--role", ""],
         ["user", "list", "--role", ""],
-        ["role", "list", "--user", "  "],
     ],
 )
 def test_blank_list_selector_is_rejected_before_target_resolution(
-    mock_target, invoke_cli, args
+    mock_target, invoke_json, args
 ):
-    result = invoke_cli(["--json", *args])
-    assert result.exit_code == 2, result.stdout
-    assert "filter must name a resource" in parse_envelope(result)["error"]["message"]
+    _, envelope = invoke_json(args, expect_exit=2)
+    assert envelope["error"]["code"] == "USAGE_ERROR"
     mock_target.factory.assert_not_called()
 
 
@@ -255,6 +202,48 @@ def _permission_args(action, permissions):
             json.dumps({"name": "viewer", "permissions": permissions}),
         ]
     return ["role", action, "viewer", "--permissions-json", json.dumps(permissions)]
+
+
+@pytest.mark.parametrize(
+    "args,code",
+    [
+        (
+            [
+                "role",
+                "create",
+                "--definition-json",
+                '{"name":"reader","permissions":[null]}',
+            ],
+            "INVALID_ROLE_INPUT",
+        ),
+        (
+            [
+                "role",
+                "create",
+                "--definition-json",
+                '{"name":"reader","Name":"writer","permissions":[]}',
+            ],
+            "INVALID_ROLE_INPUT",
+        ),
+        (
+            [
+                "role",
+                "create",
+                "--definition-file",
+                "role.json",
+                "--definition-json",
+                "{}",
+            ],
+            "INVALID_OPTIONS",
+        ),
+    ],
+)
+def test_role_definition_input_errors_precede_target_resolution(
+    mock_target, invoke_json, args, code
+):
+    _, envelope = invoke_json(args, expect_exit=2)
+    assert envelope["error"]["code"] == code
+    mock_target.factory.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -335,23 +324,22 @@ def test_unknown_action_is_sent_and_server_rejection_is_preserved(
     client.close.assert_called_once_with()
 
 
-def test_role_list_rejects_mine_with_user_before_connecting(mock_target, invoke_cli):
-    result = invoke_cli(["--json", "role", "list", "--mine", "--user", "alex"])
-    assert result.exit_code == 2
-    assert parse_envelope(result)["error"]["code"] == "CONFLICTING_OPTIONS"
+def test_role_list_rejects_mine_with_user_before_connecting(mock_target, invoke_json):
+    _, envelope = invoke_json(
+        ["role", "list", "--mine", "--user", "alex"], expect_exit=2
+    )
+    assert envelope["error"]["code"] == "CONFLICTING_OPTIONS"
     mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize("kind", ["db", "oidc"])
-def test_role_list_uses_assignment_permissions(mock_target, invoke_cli, kind):
+def test_role_list_uses_assignment_permissions(mock_target, invoke_json, kind):
     client = mock_target.client
-    client.get_meta.return_value = {"version": "1.40.7"}
     client._connection.get.return_value.json.return_value = [
         {"name": "reader", "permissions": []}
     ]
-    result = invoke_cli(["role", "list", "--user", "alex", "--user-type", kind])
-    assert result.exit_code == 0, result.stdout
-    assert parse_envelope(result)["data"]["roles"][0]["name"] == "reader"
+    _, envelope = invoke_json(["role", "list", "--user", "alex", "--user-type", kind])
+    assert envelope["data"]["roles"][0]["name"] == "reader"
     assert (
         client._connection.get.call_args.kwargs["path"]
         == f"/authz/users/alex/roles/{kind}"
@@ -447,115 +435,108 @@ def test_allow_unknown_fields_does_not_bypass_restrictions_on_known_scopes(
     mock_target.factory.assert_not_called()
 
 
-def test_empty_user_selector_is_not_an_implicit_wildcard(mock_target, invoke_json):
-    permission = {"action": "read_users", "users": {"users": ""}}
-    _, envelope = invoke_json(_permission_args("create", [permission]), expect_exit=2)
+@pytest.mark.parametrize(
+    "action,invalid_perm,field,valid_perm",
+    [
+        (
+            "create",
+            {"action": "read_users", "users": {"users": ""}},
+            "users.users",
+            {"action": "read_users", "users": {"users": "*"}},
+        ),
+        (
+            "check-permission",
+            {"action": "read_roles", "roles": {"scope": "all"}},
+            "roles.role",
+            {"action": "read_roles", "roles": {"scope": "all", "role": "*"}},
+        ),
+    ],
+)
+def test_implicit_wildcard_scope_requires_explicit_star(
+    mock_target, invoke_json, action, invalid_perm, field, valid_perm
+):
+    _, envelope = invoke_json(_permission_args(action, [invalid_perm]), expect_exit=2)
     assert envelope["error"]["code"] == "INVALID_ROLE_INPUT"
-    assert "permissions[0].users.users" in envelope["error"]["message"]
+    assert f"permissions[0].{field}" in envelope["error"]["message"]
     assert "'*'" in envelope["error"]["message"]
     mock_target.factory.assert_not_called()
 
-    permission["users"]["users"] = "*"
-    invoke_json(_permission_args("create", [permission]))
-    posted = mock_target.client._connection.post.call_args.kwargs["weaviate_object"]
-    assert posted["permissions"] == [permission]
-
-
-def test_check_permission_requires_role_when_scope_is_explicit(
-    mock_target, invoke_json
-):
-    permission = {"action": "read_roles", "roles": {"scope": "all"}}
-    _, envelope = invoke_json(
-        _permission_args("check-permission", [permission]), expect_exit=2
-    )
-    assert envelope["error"]["code"] == "INVALID_ROLE_INPUT"
-    assert "permissions[0].roles.role" in envelope["error"]["message"]
-    mock_target.factory.assert_not_called()
-
-    permission["roles"]["role"] = "*"
     post = mock_target.client._connection.post
     post.return_value = httpx.Response(200, json=False)
-    _, envelope = invoke_json(_permission_args("check-permission", [permission]))
-    assert post.call_args.kwargs["weaviate_object"] == permission
-    assert envelope["data"]["has_permissions"] is False
-
-
-@pytest.mark.parametrize("mode", ["--json", "--no-json"])
-def test_role_delete_success_output(mock_target, invoke_cli, mode):
-    client = mock_target.client
-    client.roles.exists.side_effect = [True, False]
-    result = invoke_cli([mode, "role", "delete", "viewer", "--yes"])
-
-    assert result.exit_code == 0, result.stdout
-    assert result.stderr == ""
-    client.roles.delete.assert_called_once_with(role_name="viewer")
-    client.close.assert_called_once_with()
-    message = "Role 'viewer' deleted successfully."
-    if mode == "--json":
-        assert parse_envelope(result) == {
-            "data": {"status": "success", "message": message},
-            "error": None,
-            "metadata": {
-                "command": "role delete",
-                "exit_code": 0,
-            },
-        }
+    _, envelope = invoke_json(_permission_args(action, [valid_perm]))
+    posted = post.call_args.kwargs["weaviate_object"]
+    if action == "create":
+        assert posted["permissions"] == [valid_perm]
     else:
-        assert result.stdout == message + "\n"
+        assert posted == valid_perm
+        assert envelope["data"]["has_permissions"] is False
+
+
+@pytest.mark.parametrize("scope", [{}, {"namespaces": {"namespace": ""}}])
+def test_namespace_selector_must_be_explicit(mock_target, invoke_json, scope):
+    args = [
+        *_permission_args("add-permission", [{"action": "manage_namespaces", **scope}]),
+        "--validate",
+    ]
+    _, envelope = invoke_json(args, expect_exit=2)
+    assert envelope["error"]["code"] == "INVALID_ROLE_INPUT"
+    assert "namespaces.namespace" in envelope["error"]["message"]
+    mock_target.factory.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    "mode,action,kind",
-    [
-        ("--json", action, kind)
-        for action in ("assign", "revoke")
-        for kind in ("db", "oidc", "group")
-    ]
-    + [("--no-json", "assign", "group")],
+    "action", ["create", "add-permission", "revoke-permission", "check-permission"]
 )
-def test_role_mutation_output(mock_target, invoke_cli, mode, action, kind):
-    target, subject, api, identity = {
-        "db": (
-            ["--user", "alex"],
-            "db user 'alex'",
-            mock_target.client.users.db,
-            {"user_id": "alex"},
-        ),
+def test_namespace_guard_precedes_entire_batch(mock_target, invoke_json, action):
+    client = mock_target.client
+    client.get_meta.return_value = {"version": "1.39.17"}
+    permissions = [
+        {"action": "read_mcp"},
+        {"Action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
+    ]
+    _, envelope = invoke_json(_permission_args(action, permissions), expect_exit=2)
+    assert envelope["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
+    client._connection.post.assert_not_called()
+
+
+def test_role_delete_success_output(mock_target, invoke_json):
+    client = mock_target.client
+    client.roles.exists.side_effect = [True, False]
+    _, envelope = invoke_json(["role", "delete", "viewer", "--yes"])
+
+    client.roles.delete.assert_called_once_with(role_name="viewer")
+    assert envelope["data"]["status"] == "success"
+    assert envelope["metadata"]["command"] == "role delete"
+
+
+@pytest.mark.parametrize("action", ["assign", "revoke"])
+@pytest.mark.parametrize("kind", ["db", "oidc", "group"])
+def test_role_mutation_output(mock_target, invoke_json, sdk_version, action, kind):
+    target, api, identity = {
+        "db": (["--user", "alex"], mock_target.client.users.db, {"user_id": "alex"}),
         "oidc": (
             ["--user", "alex", "--user-type", "oidc"],
-            "oidc user 'alex'",
             mock_target.client.users.oidc,
             {"user_id": "alex"},
         ),
         "group": (
             ["--group", "eng"],
-            "OIDC group 'eng'",
             mock_target.client.groups.oidc,
             {"group_id": "eng"},
         ),
     }[kind]
-    verb = "assigned to" if action == "assign" else "revoked from"
-    with patch("weaviate_cli.managers.user_manager.version", return_value="4.25.0"):
-        result = invoke_cli(
-            [mode, "role", action, *target, "--role", "viewer", "--role", "writer"]
-        )
+    _, envelope = invoke_json(
+        ["role", action, *target, "--role", "viewer", "--role", "writer"]
+    )
     getattr(api, f"{action}_roles").assert_called_once_with(
         **identity, role_names=["viewer", "writer"]
     )
-    assert result.exit_code == 0, result.stdout
-    assert result.stderr == ""
-    message = f"Role(s) ['viewer', 'writer'] {verb} {subject} successfully."
-    if mode == "--json":
-        data: dict[str, object] = {"status": "success", "message": message}
-        if target[0] == "--group":
-            data.update(group_id="eng", group_type="oidc", roles=["viewer", "writer"])
-        assert parse_envelope(result) == {
-            "data": data,
-            "error": None,
-            "metadata": {"command": f"role {action}", "exit_code": 0},
-        }
-    else:
-        assert result.stdout == message + "\n"
+    assert envelope["data"]["status"] == "success"
+    assert envelope["metadata"]["command"] == f"role {action}"
+    if kind == "group":
+        assert envelope["data"]["group_id"] == "eng"
+        assert envelope["data"]["group_type"] == "oidc"
+        assert envelope["data"]["roles"] == ["viewer", "writer"]
 
 
 def test_missing_role(mock_target, invoke_json):
@@ -568,32 +549,18 @@ def test_missing_role(mock_target, invoke_json):
 
 
 @pytest.fixture
-def user_manager(mock_client, monkeypatch):
-    monkeypatch.setattr(
-        "weaviate_cli.managers.user_manager.version", lambda _: "4.25.0"
-    )
+def user_manager(mock_client, sdk_version):
     return UserManager(mock_client)
 
 
-def test_create_user_success(user_manager):
-    user_name = "test_user"
-    expected_api_key = "test_api_key"
-    user_manager.client.users.db.create.return_value = expected_api_key
-
-    result = user_manager.create_user(user_name)
-
-    assert result == expected_api_key
-    user_manager.client.users.db.create.assert_called_once_with(
-        user_id=user_name, user_expires_at=None
-    )
-
-
-def test_revoke_role_rejects_affected_sdk(user_manager, monkeypatch):
-    monkeypatch.setattr(
-        "weaviate_cli.managers.user_manager.version", lambda _: "4.24.1"
-    )
-    with pytest.raises(Exception, match=r"4\.25\.0"):
+def test_revoke_role_rejects_affected_sdk(user_manager, sdk_version):
+    sdk_version("4.24.1")
+    with pytest.raises(CLIError, match=r"4\.25\.0") as exc:
         user_manager.revoke_role(("reader",), "alex")
+    assert (exc.value.code, exc.value.exit_code) == (
+        "UNSUPPORTED_CLIENT",
+        ExitCode.CONNECTIVITY,
+    )
     assert not user_manager.client.method_calls
 
 
@@ -613,83 +580,42 @@ def test_get_user_assignments_from_role(user_manager):
     "flags",
     [["--activate"], ["--deactivate"], ["--deactivate", "--revoke-key", "--yes"]],
 )
-def test_unchanged_user_has_no_success_receipt(mock_target, invoke_cli, flags):
+def test_unchanged_user_has_no_success_receipt(mock_target, invoke_json, flags):
     db = mock_target.client.users.db
     db.activate.return_value = db.deactivate.return_value = False
-    result = invoke_cli(["user", "update", "reader", *flags])
-    assert result.exit_code == 4
-    payload = parse_envelope(result)
+    _, payload = invoke_json(["user", "update", "reader", *flags], expect_exit=4)
     assert payload["data"] is None
     assert payload["error"]["code"] == "CONFLICT"
 
 
 @pytest.mark.parametrize("deleted", [True, False])
-def test_user_delete_reports_sdk_outcome(invoke_cli, mock_target, deleted):
+def test_user_delete_reports_sdk_outcome(invoke_json, mock_target, deleted):
     delete = mock_target.client.users.db.delete
     delete.return_value = deleted
-    result = invoke_cli(["user", "delete", "reader", "--yes"])
+    _, envelope = invoke_json(
+        ["user", "delete", "reader", "--yes"], expect_exit=0 if deleted else 4
+    )
     delete.assert_called_once_with(user_id="reader")
-    envelope = parse_envelope(result)
     if deleted:
-        assert result.exit_code == 0 and envelope["data"]["status"] == "success"
+        assert envelope["data"]["status"] == "success"
     else:
-        assert result.exit_code == 4 and envelope["error"]["code"] == "USER_NOT_FOUND"
+        assert envelope["error"]["code"] == "USER_NOT_FOUND"
         assert envelope["data"] is None
 
 
 @pytest.mark.parametrize(
-    "method,args,kwargs,code",
+    "kwargs,code",
     [
-        *(
-            (method, (None,), {}, "MISSING_USER_NAME")
-            for method in ("create_user", "update_user", "delete_user")
-        ),
-        ("get_user_assignments_from_role", (None,), {}, "MISSING_ROLE_NAME"),
-        (
-            "update_user",
-            ("alice",),
-            {"rotate_api_key": True, "activate": True},
-            "CONFLICTING_OPTIONS",
-        ),
-        (
-            "update_user",
-            ("alice",),
-            {"activate": True, "deactivate": True},
-            "CONFLICTING_OPTIONS",
-        ),
-        (
-            "update_user",
-            ("alice",),
-            {"activate": True, "revoke_key": True},
-            "INVALID_OPTIONS",
-        ),
-        *(
-            (method, (("reader",), "alice", "unknown"), {}, "INVALID_USER_TYPE")
-            for method in ("add_role", "revoke_role")
-        ),
+        ({"rotate_api_key": True, "activate": True}, "CONFLICTING_OPTIONS"),
+        ({"activate": True, "deactivate": True}, "CONFLICTING_OPTIONS"),
+        ({"activate": True, "revoke_key": True}, "INVALID_OPTIONS"),
     ],
 )
-def test_invalid_user_operation(user_manager, method, args, kwargs, code):
+def test_invalid_user_operation(user_manager, kwargs, code):
     with pytest.raises(CLIError) as exc:
-        getattr(user_manager, method)(*args, **kwargs)
-    assert (exc.value.code, exc.value.exit_code) == (code, 2)
+        user_manager.update_user("alice", **kwargs)
+    assert (exc.value.code, exc.value.exit_code) == (code, ExitCode.USAGE)
     assert not user_manager.client.method_calls
-
-
-@pytest.mark.parametrize(
-    "method,user_type,sdk_path",
-    [
-        ("add_role", "db", "db.assign_roles"),
-        ("add_role", "oidc", "oidc.assign_roles"),
-        ("revoke_role", "db", "db.revoke_roles"),
-        ("revoke_role", "oidc", "oidc.revoke_roles"),
-    ],
-)
-def test_user_role_dispatch(user_manager, method, user_type, sdk_path):
-    getattr(user_manager, method)(("reader",), "alice", user_type)
-    assert user_manager.client.users.method_calls == [
-        attrgetter(sdk_path)(call)(user_id="alice", role_names=["reader"])
-    ]
 
 
 @pytest.mark.parametrize(
@@ -713,76 +639,137 @@ def test_user_update_dispatch(user_manager, options, sdk_method, kwargs, outcome
     assert db.method_calls == [getattr(call, sdk_method)(user_id="alice", **kwargs)]
 
 
-def test_user_audit_metadata(mock_target, invoke_cli):
+def test_create_requests_expiry_in_the_key_issuing_call(mock_target, invoke_json):
+    db = mock_target.client.users.db
+    db.create.return_value = "issued-key"
+    _, payload = invoke_json(
+        "user create agent --expires-at 2030-01-31T12:00:00Z --include-key"
+    )
+    assert db.method_calls == [
+        call.create(
+            user_id="agent", user_expires_at=datetime(2030, 1, 31, 12, tzinfo=UTC)
+        )
+    ]
+    assert payload["data"]["api_key"] == "issued-key"
+
+
+@pytest.mark.parametrize(
+    "flags,expected",
+    [
+        ("--expires-at 2000-01-01T12:34:56", datetime(2000, 1, 1, 12, 34, 56)),
+        (
+            "--expires-at 2030-01-31T12:00:00.123+02:00",
+            datetime.fromisoformat("2030-01-31T12:00:00.123+02:00"),
+        ),
+        ("--clear-expiry", None),
+    ],
+)
+def test_expiry_update_only_calls_expiration_endpoint(
+    mock_target, invoke_json, flags, expected
+):
+    _, payload = invoke_json(f"user update agent {flags}")
+    assert mock_target.client.users.db.method_calls == [
+        call.update_user_expiration(user_id="agent", user_expires_at=expected)
+    ]
+    assert payload["data"]["user_name"] == "agent"
+
+
+@pytest.mark.parametrize(
+    "command,code",
+    [
+        (
+            "user update agent --clear-expiry --expires-at 2030-01-31T12:00:00Z",
+            "CONFLICTING_OPTIONS",
+        ),
+        (
+            "user update agent --clear-expiry --rotate-api-key --include-key",
+            "CONFLICTING_OPTIONS",
+        ),
+        ("user update agent --clear-expiry --deactivate", "CONFLICTING_OPTIONS"),
+        ("user update agent --clear-expiry --revoke-key", "INVALID_OPTIONS"),
+        (
+            "user create agent --expires-at not-a-date --include-key",
+            "USAGE_ERROR",
+        ),
+    ],
+)
+def test_invalid_expiry_invocations_do_not_connect(
+    mock_target, invoke_json, command, code
+):
+    _, payload = invoke_json(command, expect_exit=2)
+    assert payload["error"]["code"] == code and payload["data"] is None
+    mock_target.config.get_client.assert_not_called()
+
+
+@pytest.mark.parametrize("expires_at", [None, datetime(2000, 1, 1, tzinfo=UTC)])
+def test_user_audit_metadata(mock_target, invoke_json, invoke_cli, expires_at):
     user = make_db_user(
         "svc-bot",
+        active=True,
         role_names=["reader"],
         created_at=datetime(2026, 11, 1, 12, tzinfo=UTC),
         last_used_time=datetime(2026, 11, 27, 8, 30, tzinfo=UTC),
         api_key_first_letters="wv_abc",
+        user_expires_at=expires_at,
     )
-    data = db_user_to_dict(user)
-    assert (
-        data["created_at"] == "2026-11-01T12:00:00+00:00"
-        and data["last_used_time"] == "2026-11-27T08:30:00+00:00"
-    )
-    assert data["api_key_first_letters"] == "wv_abc"
-    mock_target.client.users.db.get.return_value = user
-    out = invoke_cli("user get svc-bot --no-json")
-    assert out.exit_code == 0
-    assert all(
-        token in out.stdout
-        for token in (
-            "API Key Prefix: wv_abc",
-            "Created At: 2026-11-01T12:00:00+00:00",
-            "Last Used: 2026-11-27T08:30:00+00:00",
-        )
-    )
+    db = mock_target.client.users.db
+    db.get.return_value = user
+    db.list_all.return_value = [user]
+
+    _, got = invoke_json("user get svc-bot")
+    _, listed = invoke_json("user list")
+    expected_expiry = expires_at.isoformat() if expires_at is not None else None
+    for data in (got["data"], listed["data"]["users"][0]):
+        assert data["active"] is True
+        assert data["created_at"] == "2026-11-01T12:00:00+00:00"
+        assert data["last_used_time"] == "2026-11-27T08:30:00+00:00"
+        assert data["api_key_first_letters"] == "wv_abc"
+        if expected_expiry is None:
+            assert "user_expires_at" not in data
+        else:
+            assert data["user_expires_at"] == expected_expiry
+
+    text = invoke_cli("user get svc-bot --no-json")
+    assert text.exit_code == 0 and not text.stderr
+    for token in ("wv_abc", "2026-11-01T12:00:00+00:00", "2026-11-27T08:30:00+00:00"):
+        assert token in text.stdout
+    if expected_expiry is None:
+        assert "Expires" not in text.stdout
+    else:
+        assert expected_expiry in text.stdout
 
 
-def test_own_user_groups_and_roles(mock_target, invoke_json, invoke_cli):
+@pytest.mark.parametrize("expires_at", [None, datetime(2000, 1, 1, tzinfo=UTC)])
+def test_own_user_groups_and_roles(mock_target, invoke_json, invoke_cli, expires_at):
     own = OwnUser(
-        user_id="agent1", roles={"admin": make_role("admin")}, groups=["eng", "ml"]
+        user_id="agent1",
+        roles={"admin": make_role("admin")},
+        groups=["eng", "ml"],
+        user_expires_at=expires_at,
     )
     mock_target.client.users.get_my_user.return_value = own
     _, envelope = invoke_json("user get")
-    assert (
-        envelope["data"]
-        == own_user_to_dict(own)
-        == {"user_id": "agent1", "roles": ["admin"], "groups": ["eng", "ml"]}
-    )
+    expected: dict[str, object] = {
+        "user_id": "agent1",
+        "roles": ["admin"],
+        "groups": ["eng", "ml"],
+    }
+    if expires_at is not None:
+        expected["user_expires_at"] = expires_at.isoformat()
+    assert envelope["data"] == expected
     assert envelope["metadata"]["command"] == "user get"
-    out = invoke_cli("user get --no-json")
-    assert (
-        out.exit_code == 0
-        and " - Group: eng" in out.stdout
-        and " - Group: ml" in out.stdout
-    )
+
+    text = invoke_cli("user get --no-json")
+    assert text.exit_code == 0 and not text.stderr
+    for token in ("agent1", "admin", "eng", "ml"):
+        assert token in text.stdout
+    if expires_at is None:
+        assert "Expires" not in text.stdout
+    else:
+        assert expires_at.isoformat() in text.stdout
 
 
 # Groups
-
-
-def test_group_inventory(mock_client):
-    client = mock_client
-    client.groups.oidc.get_known_group_names.return_value = ["ml", "eng"]
-    client.roles.get_group_assignments.return_value = [
-        SimpleNamespace(group_id="eng", group_type=SimpleNamespace(value="oidc"))
-    ]
-    client.groups.oidc.get_assigned_roles.return_value = {
-        "viewer": SimpleNamespace(name="viewer")
-    }
-
-    gm = GroupManager(client)
-    assert gm.list_known_groups() == ["eng", "ml"]
-    assert gm.get_groups_for_role("viewer") == [
-        {"group_id": "eng", "group_type": "oidc"}
-    ]
-    assert gm.get_group_roles("eng") == {
-        "group_id": "eng",
-        "group_type": "oidc",
-        "roles": ["viewer"],
-    }
 
 
 def test_group_inventory_preserves_unrecognized_permission_and_scope(mock_client):
@@ -814,30 +801,41 @@ def test_group_inventory_preserves_unrecognized_permission_and_scope(mock_client
     client.roles.get.assert_not_called()
 
 
-@pytest.mark.parametrize("action", ["assign", "revoke"])
-def test_group_role_dispatch(mock_client, action):
-    result = getattr(GroupManager(mock_client), action + "_roles")("eng", ("viewer",))
-    assert result["status"] == "success"
-    assert mock_client.groups.oidc.method_calls == [
-        getattr(call, action + "_roles")(group_id="eng", role_names=["viewer"])
-    ]
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["group", "assign-role", "group:engineering"],
+        ["role", "assign", "--group", "group:engineering"],
+    ],
+)
+def test_grant_rejects_internal_group_subject(invoke_json, mock_target, argv):
+    _, envelope = invoke_json([*argv, "--role", "reader"], expect_exit=2)
+    error = envelope["error"]
+    assert error["code"] == "CONFLICTING_OPTIONS" and "group:" in error["message"]
+    mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize(
     "args,key,expected",
     [
-        ("list", "groups", ["eng"]),
+        ("list", "groups", ["eng", "ml"]),
         ("list --role viewer", "groups", [{"group_id": "eng", "group_type": "oidc"}]),
         ("get eng", "roles", ["viewer"]),
         ("assign-role eng --role viewer", "status", "success"),
+        ("revoke-role eng --role viewer", "status", "success"),
     ],
 )
 def test_group_commands(mock_target, invoke_json, args, key, expected):
     client = mock_target.client
-    client.groups.oidc.get_known_group_names.return_value = ["eng"]
+    client.groups.oidc.get_known_group_names.return_value = ["ml", "eng"]
     client.roles.get_group_assignments.return_value = [
         SimpleNamespace(group_id="eng", group_type=SimpleNamespace(value="oidc"))
     ]
     client.groups.oidc.get_assigned_roles.return_value = {"viewer": make_role("viewer")}
     _, result = invoke_json(f"group {args}")
     assert result["data"][key] == expected
+    if args.startswith(("assign-role", "revoke-role")):
+        sdk_method = "assign_roles" if args.startswith("assign") else "revoke_roles"
+        getattr(client.groups.oidc, sdk_method).assert_called_once_with(
+            group_id="eng", role_names=["viewer"]
+        )

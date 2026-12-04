@@ -1,7 +1,7 @@
 import json
 from collections.abc import Sequence
 from types import SimpleNamespace
-from typing import Any, Protocol, TypedDict, Unpack
+from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import httpx
@@ -32,38 +32,8 @@ def parse_envelope(result: Result) -> dict:
     return envelope
 
 
-class InvokeCli(Protocol):
-    """Run the root command in-process and capture its output streams."""
-
-    def __call__(
-        self,
-        args: str | Sequence[str],
-        *,
-        env: dict[str, str] | None = None,
-        input: str | None = None,
-    ) -> Result: ...
-
-
-class _InvokeOptions(TypedDict, total=False):
-    env: dict[str, str] | None
-    input: str | None
-
-
-class InvokeJson(Protocol):
-    """Run the root command and return its result and a validated JSON envelope."""
-
-    def __call__(
-        self,
-        args: str | Sequence[str],
-        *,
-        expect_exit: int | None = 0,
-        allow_stderr: bool = False,
-        **kwargs: Unpack[_InvokeOptions],
-    ) -> tuple[Result, dict[str, Any]]: ...
-
-
 @pytest.fixture
-def invoke_cli(cli_runner: CliRunner) -> InvokeCli:
+def invoke_cli(cli_runner: CliRunner):
     from weaviate_cli.main import main
 
     def invoke(
@@ -78,7 +48,7 @@ def invoke_cli(cli_runner: CliRunner) -> InvokeCli:
 
 
 @pytest.fixture
-def invoke_json(invoke_cli: InvokeCli) -> InvokeJson:
+def invoke_json(invoke_cli):
     """Forwards `env` and `input` to `invoke_cli`. Asserts the exit code unless
     `expect_exit` is None, and asserts empty stderr on expected success unless
     `allow_stderr` is set.
@@ -89,9 +59,10 @@ def invoke_json(invoke_cli: InvokeCli) -> InvokeJson:
         *,
         expect_exit: int | None = 0,
         allow_stderr: bool = False,
-        **kwargs: Unpack[_InvokeOptions],
+        env: dict[str, str] | None = None,
+        input: str | None = None,
     ) -> tuple[Result, dict[str, Any]]:
-        result = invoke_cli(args, **kwargs)
+        result = invoke_cli(args, env=env, input=input)
         envelope = parse_envelope(result)
         if expect_exit is not None:
             assert result.exit_code == expect_exit, (result.stdout, result.stderr)
@@ -107,6 +78,7 @@ def mock_target(mock_client):
     with patch("weaviate_cli.main.ConfigManager") as factory:
         config = factory.return_value
         config.target_description = "https://demo.weaviate.cloud"
+        config.rest_base_url = "https://demo.weaviate.cloud"
         config.source = "env"
         config.get_client.return_value = mock_client
         yield SimpleNamespace(config=config, client=mock_client, factory=factory)
@@ -123,17 +95,7 @@ def isolated_env(tmp_path):
 @pytest.fixture
 def reads(mock_target):
     # Only read methods exist. Accidentally taking a write path fails the invocation.
-    schema = SimpleNamespace(
-        properties=[],
-        references=[],
-        vector_config={},
-        vectorizer=None,
-        replication_config=SimpleNamespace(factor=1),
-        multi_tenancy_config=SimpleNamespace(
-            enabled=False, auto_tenant_creation=False, auto_tenant_activation=False
-        ),
-    )
-    config_get = Mock(return_value=schema)
+    config_get = Mock()
     collections = SimpleNamespace(
         exists=Mock(return_value=True),
         get=Mock(return_value=SimpleNamespace(config=SimpleNamespace(get=config_get))),
@@ -147,9 +109,8 @@ def reads(mock_target):
             get=Mock(return_value=httpx.Response(200, json={"class": "Books"}))
         ),
     )
-    mock_target.config.rest_base_url = "https://review.example:8443"
     mock_target.config.get_client.return_value = client
-    yield SimpleNamespace(client=client, schema=schema, config_get=config_get)
+    yield SimpleNamespace(client=client, config_get=config_get)
     client.close.assert_called_once()
 
 
@@ -162,7 +123,7 @@ def invoke_preview(invoke_json):
             return envelope["error"]
         data = envelope["data"]
         assert data["dry_run"] and data["cluster_checked"]
-        assert data["target"] == "https://review.example:8443"
+        assert data["target"] == "https://demo.weaviate.cloud"
         return data
 
     return preview

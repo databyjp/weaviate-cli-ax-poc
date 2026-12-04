@@ -10,7 +10,7 @@ from weaviate.collections.classes.tenants import TenantActivityStatus as State
 from weaviate.exceptions import InsufficientPermissionsError, WeaviateTenantGetError
 
 from test.unittests.fakes import fake_collection_config
-from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.tenant_manager import TenantManager
 
 
@@ -128,21 +128,29 @@ def test_create_verifies_only_new_names(mock_client, observation):
     names = ["t1", "t2"]
     expected = [Tenant(name=name, activity_status=State.ACTIVE) for name in names]
     store = TenantStore(
-        {"unrelated": State.INACTIVE},
+        {"existing": State.ACTIVE, "unrelated": State.INACTIVE},
         lost={"t2"} if observation == "missing" else (),
         observed={"t2": State.INACTIVE} if observation == "wrong-state" else None,
     )
     manager, col = _make_manager_and_collection(mock_client, store)
 
     if observation == "verified":
-        result = manager.create_tenants("Books", ["t1", "t2", "t1"], state="active")
+        result = manager.create_tenants(
+            "Books", ["existing", "t1", "t2", "t1"], state="active"
+        )
         assert result["tenants_created"] == 2
     else:
         with pytest.raises(CLIError) as exc:
-            manager.create_tenants("Books", ["t1", "t2", "t1"], state="active")
+            manager.create_tenants(
+                "Books", ["existing", "t1", "t2", "t1"], state="active"
+            )
         assert (exc.value.code, exc.value.exit_code) == ("TENANT_CREATE_UNVERIFIED", 1)
     col.tenants.create.assert_called_once_with(expected)
-    assert col.tenants.get_by_name.call_args_list == [call("t1"), call("t2")]
+    assert col.tenants.get_by_name.call_args_list == [
+        call("existing"),
+        call("t1"),
+        call("t2"),
+    ]
     col.tenants.get.assert_not_called()
     col.tenants.get_by_names.assert_called_once_with(names)
 
@@ -180,9 +188,10 @@ def test_delete_verifies_only_requested_names(mock_client, verified):
         result = manager.delete_tenants("Books", ["t1", "t2", "t1"])
         assert result["tenants_deleted"] == 2
     else:
-        with pytest.raises(CLIError, match="still present: t2") as exc:
+        with pytest.raises(CLIError) as exc:
             manager.delete_tenants("Books", ["t1", "t2", "t1"])
         assert (exc.value.code, exc.value.exit_code) == ("TENANT_DELETE_UNVERIFIED", 1)
+        assert "t2" in exc.value.message
     col.tenants.remove.assert_called_once_with(["t1", "t2"])
     _assert_named_checks(col)
 
@@ -204,44 +213,8 @@ def test_create_batches_only_missing_names(mock_client):
     ]
 
 
-def test_happy_path_all_tenants_result(mock_client: MagicMock) -> None:
-    """get_tenants returns tenant rows and summary counts."""
-    states = {"Tenant-0": State.ACTIVE, "Tenant-1": State.INACTIVE}
-    manager, _ = _make_manager_and_collection(mock_client, TenantStore(states))
-
-    result = manager.get_tenants(
-        collection="TestCollection",
-        tenant_id=None,
-    )
-
-    assert result["tenants"] == [
-        {"name": name, "activity_status": state.value} for name, state in states.items()
-    ]
-
-    assert result["summary"]["total"] == 2
-    assert result["summary"]["active"] == 1
-    assert result["summary"]["inactive"] == 1
-    assert len(result["tenants"]) == 2
-
-
-def test_happy_path_all_tenants_verbose_text_output(
-    mock_client: MagicMock, mock_target, invoke_cli
-) -> None:
-    """get_tenants with verbose=True prints per-tenant rows."""
-    _make_manager_and_collection(mock_client, TenantStore({"Tenant-0": State.ACTIVE}))
-
-    result = invoke_cli("--no-json tenant list --collection TestCollection --verbose")
-
-    assert result.exit_code == 0 and result.stderr == ""
-    out = result.stdout
-    assert "Tenant-0" in out
-    assert "ACTIVE" in out
-
-
-def test_happy_path_all_tenants_summary_text_output(
-    mock_client: MagicMock, mock_target, invoke_cli
-) -> None:
-    """get_tenants with verbose=False prints the summary row."""
+@pytest.mark.parametrize("verbose", [False, True])
+def test_tenant_list_text_output(mock_target, invoke_cli, verbose):
     store = TenantStore(
         {
             "Tenant-0": State.ACTIVE,
@@ -249,34 +222,25 @@ def test_happy_path_all_tenants_summary_text_output(
             "Tenant-2": State.OFFLOADED,
         }
     )
-    _make_manager_and_collection(mock_client, store)
+    _make_manager_and_collection(mock_target.client, store)
+    args = ["--no-json", "tenant", "list", "--collection", "TestCollection"]
+    if verbose:
+        args.append("--verbose")
 
-    result = invoke_cli("--no-json tenant list --collection TestCollection")
+    result = invoke_cli(args)
 
-    # Summary header, data row, and compact tenant preview should be present
     assert result.exit_code == 0 and result.stderr == ""
-    out = result.stdout
-    assert "Number Tenants" in out
-    assert "3" in out
-    assert "Tenants:" in out
-    assert "Tenant-0 (ACTIVE)" in out
-    assert "Tenant-1 (INACTIVE)" in out
-    assert "Tenant-2 (OFFLOADED)" in out
-
-
-def test_with_tenant_id_found(mock_client: MagicMock) -> None:
-    """get_tenants returns the single tenant when tenant_id is given and found."""
-    manager, mock_collection = _make_manager_and_collection(
-        mock_client, TenantStore({"Tenant-5": State.ACTIVE})
-    )
-
-    result = manager.get_tenants(
-        collection="TestCollection",
-        tenant_id="Tenant-5",
-    )
-
-    mock_collection.tenants.get_by_name.assert_called_once_with("Tenant-5")
-    assert result["tenants"][0]["name"] == "Tenant-5"
+    for token in (
+        "Tenant-0",
+        "ACTIVE",
+        "Tenant-1",
+        "INACTIVE",
+        "Tenant-2",
+        "OFFLOADED",
+    ):
+        assert token in result.stdout
+    if not verbose:
+        assert "3" in result.stdout
 
 
 @pytest.mark.parametrize("operation", ["update", "delete"])
@@ -308,80 +272,6 @@ def test_duplicate_names_and_pending_offload(mock_client):
     collection.tenants.update.assert_called_once_with(
         [Tenant(name="a", activity_status=State.OFFLOADED)]
     )
-
-
-def test_create_tenants_checks_unique_names_without_full_scan(
-    mock_client: MagicMock,
-) -> None:
-    manager, mock_collection = _make_manager_and_collection(
-        mock_client, TenantStore({"t-existing": State.ACTIVE})
-    )
-
-    result = manager.create_tenants(
-        collection="TestCollection",
-        tenants=["t-existing", "t-new", "t-new"],
-        state="active",
-    )
-
-    mock_collection.tenants.get.assert_not_called()
-    assert [c.args[0] for c in mock_collection.tenants.get_by_name.call_args_list] == [
-        "t-existing",
-        "t-new",
-    ]
-    mock_collection.tenants.get_by_names.assert_called_once_with(["t-new"])
-    assert result["tenants_created"] == 1
-
-
-def test_get_tenants_filters_state_prefix_limit_and_transitional_counts(
-    mock_client: MagicMock,
-) -> None:
-    store = TenantStore(
-        {
-            "acme-1": State.ACTIVE,
-            "acme-2": State.OFFLOADING,
-            "acme-3": State.OFFLOADING,
-            "beta-1": State.ONLOADING,
-        }
-    )
-    manager, _ = _make_manager_and_collection(mock_client, store)
-
-    result = manager.get_tenants(
-        collection="TestCollection",
-        prefix="acme-",
-        state="offloading",
-        limit=1,
-    )
-
-    assert result["tenants"] == [{"name": "acme-2", "activity_status": "OFFLOADING"}]
-    assert result["summary"]["total"] == 2
-    assert result["summary"]["offloading"] == 2
-    assert result["summary"]["onloading"] == 0
-    assert result["summary"]["returned"] == 1
-    assert result["summary"]["truncated"] is True
-    assert result["summary"]["total_unfiltered"] == 4
-
-
-def test_get_tenants_multiple_ids_reports_missing_and_not_found(
-    mock_client: MagicMock,
-) -> None:
-    store = TenantStore({"t1": State.ACTIVE, "t2": State.ONLOADING})
-    manager, _ = _make_manager_and_collection(mock_client, store)
-
-    result = manager.get_tenants(
-        collection="TestCollection",
-        tenant_ids=["t1", "t2", "t3"],
-    )
-    assert [t["name"] for t in result["tenants"]] == ["t1", "t2"]
-    assert result["summary"]["onloading"] == 1
-    assert result["missing"] == ["t3"]
-
-    with pytest.raises(CLIError) as exc_info:
-        manager.get_tenants(
-            collection="TestCollection",
-            tenant_ids=["missing-1", "missing-2"],
-        )
-    assert exc_info.value.code == "TENANT_NOT_FOUND"
-    assert exc_info.value.exit_code == ExitCode.NOT_FOUND
 
 
 @pytest.mark.parametrize(
@@ -442,7 +332,12 @@ def test_tenant_list_classifies_non_mt_without_preflight(
 
 def test_tenant_list_filters_multi_get_and_delete_yes_cli(invoke_json, mock_target):
     store = TenantStore(
-        {"acme-1": State.ACTIVE, "acme-2": State.OFFLOADING, "beta-1": State.ONLOADING}
+        {
+            "acme-1": State.ACTIVE,
+            "acme-2": State.OFFLOADING,
+            "acme-3": State.OFFLOADING,
+            "beta-1": State.ONLOADING,
+        }
     )
     _make_manager_and_collection(mock_target.client, store)
     _, listed = invoke_json(
@@ -452,14 +347,19 @@ def test_tenant_list_filters_multi_get_and_delete_yes_cli(invoke_json, mock_targ
     assert listed["data"]["tenants"] == [
         {"name": "acme-2", "activity_status": "OFFLOADING"}
     ]
-    assert (
-        listed["data"]["summary"]["offloading"] == 1
-        and listed["data"]["summary"]["total_unfiltered"] == 3
-    )
-    _, found = invoke_json("tenant get acme-1 missing --collection Docs")
-    assert [t["name"] for t in found["data"]["tenants"]] == ["acme-1"] and found[
-        "data"
-    ]["missing"] == ["missing"]
+    summary = listed["data"]["summary"]
+    assert summary["truncated"] is True
+    assert summary["total"] == 2
+    assert summary["offloading"] == 2
+    assert summary["onloading"] == 0
+    assert summary["returned"] == 1
+    assert summary["total_unfiltered"] == 4
+
+    _, found = invoke_json("tenant get acme-1 beta-1 missing --collection Docs")
+    assert [t["name"] for t in found["data"]["tenants"]] == ["acme-1", "beta-1"]
+    assert found["data"]["summary"]["onloading"] == 1
+    assert found["data"]["missing"] == ["missing"]
+
     _, deleted = invoke_json("tenant delete acme-1 --collection Docs --yes")
     assert deleted["data"]["tenants_deleted"] == 1
     _, absent = invoke_json("tenant get acme-1 --collection Docs", expect_exit=4)
@@ -490,25 +390,37 @@ def test_named_tenant_denial_preserved_before_mutation(
     col.tenants.remove.assert_not_called()
 
 
-def test_tenant_create_defaults_to_active(mock_target, invoke_json):
+@pytest.mark.parametrize(
+    "command,method,expected",
+    [
+        (
+            "tenant create a b --collection Books",
+            "create",
+            [
+                Tenant(name="a", activity_status=State.ACTIVE),
+                Tenant(name="b", activity_status=State.ACTIVE),
+            ],
+        ),
+        (
+            "tenant update a --collection Books --state cold",
+            "update",
+            [Tenant(name="a", activity_status=State.INACTIVE)],
+        ),
+        (
+            "tenant update a --collection Books --state frozen",
+            "update",
+            [Tenant(name="a", activity_status=State.OFFLOADED)],
+        ),
+    ],
+)
+def test_tenant_cli_dispatches_expected_states(
+    mock_target, invoke_json, command, method, expected
+):
     client = mock_target.client
-    _, collection = _make_manager_and_collection(client)
-    expected = [Tenant(name=name, activity_status=State.ACTIVE) for name in ("a", "b")]
+    initial = {"a": State.ACTIVE} if method == "update" else None
+    _, collection = _make_manager_and_collection(client, TenantStore(initial))
 
-    invoke_json("tenant create a b --collection Books")
+    invoke_json(command)
 
     client.collections.get.assert_called_once_with("Books")
-    collection.tenants.create.assert_called_once_with(expected)
-
-
-def test_tenant_update_uses_requested_state(mock_target, invoke_json):
-    client = mock_target.client
-    _, collection = _make_manager_and_collection(
-        client, TenantStore({"a": State.ACTIVE})
-    )
-    inactive = Tenant(name="a", activity_status=State.INACTIVE)
-
-    invoke_json("tenant update a --collection Books --state cold")
-
-    client.collections.get.assert_called_once_with("Books")
-    collection.tenants.update.assert_called_once_with([inactive])
+    getattr(collection.tenants, method).assert_called_once_with(expected)

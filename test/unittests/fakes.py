@@ -197,8 +197,6 @@ class FakeDocker:
     compose_config_output: str | None = None
     logs: dict[str, str] = field(default_factory=dict)
     failures: dict[tuple[str, ...], CommandResult] = field(default_factory=dict)
-    docker_version: str = "29.5.2"
-    compose_version: str = "Docker Compose version 5.6.0"
     remote_host: str = "unix:///fixture/docker.sock"
     on_call: Callable[[list[str]], None] | None = None
     calls: list[tuple[list[str], str | None]] = field(default_factory=list, init=False)
@@ -230,9 +228,9 @@ class FakeDocker:
     def _run(self, command: list[str], stdin_text: str | None) -> CommandResult:
         match command:
             case ["info", "--format", "{{.ServerVersion}}"]:
-                output = self.docker_version
+                output = "29.5.2"
             case ["compose", "version"]:
-                output = self.compose_version
+                output = "Docker Compose version 5.6.0"
             case ["ps", "-a", "--filter", str(label), "--format", "{{.ID}}"] if (
                 label == _PROJECT_FILTER
             ):

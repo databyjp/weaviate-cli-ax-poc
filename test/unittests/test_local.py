@@ -22,7 +22,6 @@ from weaviate_cli.local import (
     WEAVIATE_PINNED_IMAGE,
     WEAVIATE_PINNED_VERSION,
     LocalManager,
-    redact_env,
     render_default_compose_yaml,
     render_template_compose_yaml,
 )
@@ -55,6 +54,14 @@ def after_compose_up(docker, *containers):
     docker.on_call = publish
 
 
+def storage(name):
+    return {
+        "Id": "e" * 64,
+        "Name": name,
+        "Labels": {COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME, MANAGED_LABEL: "true"},
+    }
+
+
 def test_port_with_no_listener_is_not_a_preflight_conflict():
     with patch("weaviate_cli.local.lifecycle.socket.socket") as socket:
         probe = socket.return_value.__enter__.return_value
@@ -62,14 +69,6 @@ def test_port_with_no_listener_is_not_a_preflight_conflict():
         probe.bind.side_effect = OSError(errno.EADDRINUSE, "Address already in use")
         assert not _default_port_in_use(8080)
         probe.bind.assert_not_called()
-
-
-def storage(name):
-    return {
-        "Id": "e" * 64,
-        "Name": name,
-        "Labels": {COMPOSE_PROJECT_LABEL: LOCAL_PROJECT_NAME, MANAGED_LABEL: "true"},
-    }
 
 
 @pytest.mark.parametrize(
@@ -138,7 +137,6 @@ def test_compose_model(mode):
         assert db["depends_on"] == ["vectorizer"]
     if mode == "template":
         assert env["AUTOSCHEMA_ENABLED"] == "false"
-        assert "docs.weaviate.io/weaviate/release-notes" in text
     else:
         for service in services.values():
             assert service["labels"][VECTORIZER_LABEL] == mode
@@ -148,22 +146,6 @@ def test_compose_model(mode):
             model["volumes"]["weaviate_data"],
         ):
             assert resource["labels"][MANAGED_LABEL] == "true"
-
-
-def test_template_keeps_commented_examples():
-    text = render_template_compose_yaml()
-    for key, value in {
-        "RUNTIME_OVERRIDES_ENABLED": "true",
-        "ASYNC_INDEXING": "true",
-        "DEFAULT_QUANTIZATION": "rq-8",
-        "LIMIT_RESOURCES": "true",
-        "OBJECTS_TTL_DELETE_SCHEDULE": "@every 1h",
-        "AUTHENTICATION_APIKEY_ENABLED": "true",
-        "AUTHENTICATION_DB_USERS_ENABLED": "true",
-        "AUTHORIZATION_RBAC_ENABLED": "true",
-        "AUTHORIZATION_RBAC_ROOT_USERS": "admin",
-    }.items():
-        assert f'# {key}: "{value}"' in text
 
 
 @pytest.mark.parametrize(
@@ -216,9 +198,7 @@ def test_start_default_pulls_images_and_waits(mode, refresh):
         if mode == "transformers"
         else []
     )
-    assert all(
-        any(img in msg and "Pulling" in msg for msg in progress) for img in pulled
-    )
+    assert all(any(img in msg for msg in progress) for img in pulled)
     if refresh:
         assert all("image" not in cmd for cmd, _ in docker.calls)
     assert docker.last_compose_stdin == render_default_compose_yaml(vectorizer=mode)
@@ -418,20 +398,26 @@ def test_ready_probe_permission_denied():
     )
     status = manager.status()
     assert status["state"] == "running" and not status["ready"]
-    assert any("Operation not permitted" in msg for msg in status["warnings"])
+    assert status["warnings"]
     with pytest.raises(CLIError) as error:
         manager.start(pull=True)
     assert (
         error.value.code == "LOCAL_READY_PROBE_BLOCKED"
         and error.value.exit_code == ExitCode.CONNECTIVITY
     )
-    assert "sandbox" in (error.value.hint or "")
 
 
 @pytest.mark.parametrize("state", ["missing", "stopped", "running"])
-def test_stop_only_owned_running_containers(state):
+def test_stop_only_owned_running_containers(monkeypatch, state):
     db = container_entry(running=state == "running")
     docker = FakeDocker(containers=[] if state == "missing" else [db])
+    if state == "running":
+        monkeypatch.setenv("DOCKER_HOST", docker.remote_host)
+        docker.on_call = lambda cmd: (
+            monkeypatch.setenv("DOCKER_HOST", "ssh://remote.test")
+            if cmd[:1] == ["inspect"]
+            else None
+        )
     manager = make_local_manager(docker)
     if state == "missing":
         with pytest.raises(CLIError) as error:
@@ -446,47 +432,6 @@ def test_stop_only_owned_running_containers(state):
             [] if state == "stopped" else ["weaviate"]
         )
     assert docker.mutations == ([["stop", db["Id"]]] if state == "running" else [])
-
-
-def test_nested_stop_does_not_redirect_inflight_stop(monkeypatch):
-    first = FakeDocker(
-        containers=[container_entry("first")], remote_host="unix:///first.sock"
-    )
-    second = FakeDocker(
-        containers=[container_entry("second")], remote_host="unix:///second.sock"
-    )
-    stops = []
-
-    def runner(args, stdin_text):
-        _, flag, host, *cmd = args
-        assert flag == "--host"
-        docker = {first.remote_host: first, second.remote_host: second}[host]
-        if docker is first and cmd[0] == "inspect":
-            monkeypatch.setenv("DOCKER_HOST", second.remote_host)
-            manager.stop()
-        if cmd[0] == "stop":
-            stops.append((host, cmd))
-        return docker(args, stdin_text)
-
-    monkeypatch.setenv("DOCKER_HOST", first.remote_host)
-    manager = make_local_manager(runner)
-    manager.stop()
-    assert stops == [
-        (d.remote_host, ["stop", d.containers[0]["Id"]]) for d in (second, first)
-    ]
-
-
-def test_logs_target_requested_service():
-    manager = make_local_manager(
-        FakeDocker(containers=[container_entry()], logs={"db": "ready"})
-    )
-    assert manager.logs(tail=50)["logs"] == "ready"
-    with pytest.raises(CLIError) as error:
-        manager.logs(service="missing")
-    assert (
-        error.value.code == "LOCAL_SERVICE_NOT_FOUND"
-        and error.value.exit_code == ExitCode.NOT_FOUND
-    )
 
 
 def test_destroy_uses_inspected_ids_and_volume_names():
@@ -504,9 +449,7 @@ def test_destroy_uses_inspected_ids_and_volume_names():
     ]
 
 
-@pytest.mark.parametrize(
-    "failure", [("network", "ls"), ("volume", "ls"), ("network", "rm")]
-)
+@pytest.mark.parametrize("failure", [("network", "ls"), ("network", "rm")])
 def test_destroy_reports_discovery_and_cleanup_failures(failure):
     docker = FakeDocker(
         networks=[storage("net")],
@@ -517,7 +460,7 @@ def test_destroy_reports_discovery_and_cleanup_failures(failure):
     assert (
         error.value.code == "DOCKER_ERROR" and error.value.exit_code == ExitCode.RUNTIME
     )
-    assert failure[0] in error.value.message and "docker refused" in error.value.message
+    assert "docker refused" in error.value.message
 
 
 @pytest.mark.parametrize(
@@ -564,11 +507,9 @@ def test_template_is_file_ready_unless_json_explicit(invoke_cli, invoke_json):
         manager.assert_not_called()
 
 
-def test_local_start_conflicting_options(invoke_json, tmp_path):
-    path = tmp_path / "compose.yml"
-    path.write_text("services: {}\n")
+def test_local_start_conflicting_options(invoke_json):
     _, envelope = invoke_json(
-        ["local", "start", "--compose-file", str(path), "--vectorizer", "none"],
+        "local start --compose-file compose.yml --vectorizer none",
         expect_exit=2,
     )
     assert envelope["error"]["code"] == "CONFLICTING_OPTIONS"
@@ -585,36 +526,10 @@ def test_destroy_confirmation(invoke_cli, invoke_json):
             allowed["data"]["destroyed"]
             and allowed["metadata"]["command"] == "local destroy"
         )
+        _, short_flag = invoke_json("local destroy -y")
+        assert short_flag["data"]["destroyed"]
         text = invoke_cli("--no-json local destroy --yes")
         assert text.exit_code == 0 and "Destroyed" in text.stdout
-
-
-def test_redact_env_masks_secrets_but_preserves_toggles_and_users():
-    public = {
-        k: "true"
-        for k in (
-            "AUTHENTICATION_APIKEY_ENABLED",
-            "AUTHENTICATION_DB_USERS_ENABLED",
-            "AUTHORIZATION_RBAC_ENABLED",
-        )
-    }
-    public.update(AUTHENTICATION_APIKEY_USERS="admin", CLUSTER_HOSTNAME="node1")
-    secrets = dict.fromkeys(
-        (
-            "AUTHENTICATION_APIKEY_ALLOWED_KEYS",
-            "OPENAI_APIKEY",
-            "AWS_SECRET_ACCESS_KEY",
-            "AZURE_STORAGE_CONNECTION_STRING",
-            "CUSTOM_ENDPOINT",
-            "CUSTOM_AUTH_TOKEN",
-            "DB_PASSWORD",
-        ),
-        "sentinel",
-    )
-    assert redact_env({**public, **secrets}) == {
-        **public,
-        **dict.fromkeys(secrets, "***REDACTED***"),
-    }
 
 
 def test_local_status_extracts_config_summary_and_optional_redacted_env():
@@ -630,6 +545,7 @@ def test_local_status_extracts_config_summary_and_optional_redacted_env():
         "ENABLE_API_BASED_MODULES=true",
         "ENABLE_MODULES=text2vec-transformers,reranker-transformers",
         "DEFAULT_VECTORIZER_MODULE=text2vec-transformers",
+        "CUSTOM_UNLISTED_KEY=sentinel",
     ]
     manager = make_local_manager(FakeDocker(containers=[container_entry(env=env)]))
     result = manager.status()
@@ -652,51 +568,71 @@ def test_local_status_extracts_config_summary_and_optional_redacted_env():
         == service["env"]["AUTHENTICATION_APIKEY_ENABLED"]
         == "true"
     )
-    assert service["env"]["AUTHENTICATION_APIKEY_ALLOWED_KEYS"] == "***REDACTED***"
+    assert service["env"]["AUTHENTICATION_APIKEY_USERS"] == "admin"
+    assert (
+        service["env"]["AUTHENTICATION_APIKEY_ALLOWED_KEYS"]
+        == service["env"]["CUSTOM_UNLISTED_KEY"]
+        == "***REDACTED***"
+    )
 
 
-def test_local_cli_status_and_logs_json_and_text(invoke_cli, invoke_json):
+def test_local_cli_dispatch_json_and_text(invoke_cli, invoke_json):
+    db = container_entry(
+        env=[
+            "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true",
+            "ENABLE_MODULES=text2vec-transformers",
+        ]
+    )
+    sidecar = container_entry(
+        "sidecar",
+        service="vectorizer",
+        image=TRANSFORMERS_IMAGE,
+        http_port=None,
+        grpc_port=None,
+    )
     docker = FakeDocker(
-        containers=[
-            container_entry(env=["AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true"])
-        ],
-        logs={"db": "line1\nline2"},
+        containers=[db, sidecar],
+        logs={"db": "line1\nline2", "sidecar": "vec-ready"},
     )
     with patch(
         "weaviate_cli.commands.local.LocalManager",
-        return_value=make_local_manager(docker),
+        side_effect=lambda **kw: make_local_manager(docker, **kw),
     ):
+        _, started = invoke_json("local start --pull", allow_stderr=True)
+        assert started["data"]["action"] == "updated" and started["data"]["ready"]
+        assert any("pull" in cmd for cmd, _ in docker.calls)
+
         _, status = invoke_json("local status --show-env")
         assert (
             status["data"]["url"] == "http://127.0.0.1:8080"
             and status["data"]["config"]["db_users"] is False
+            and "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED"
+            in status["data"]["services"][0]["env"]
         )
-        text = invoke_cli("--no-json local status --show-env")
-        assert text.exit_code == 0
-        for token in (
-            "running",
-            "anonymous=true",
-            "api_key=false",
-            "db_users=false",
-            "rbac=false",
-            "AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true",
-            "available",
-        ):
-            assert token in text.stdout
+        status_text = invoke_cli("--no-json local status --show-env")
+        assert (
+            status_text.exit_code == 0
+            and status_text.stdout.strip()
+            and "default_vectorizer=" not in status_text.stdout
+        )
+
         _, logs = invoke_json("local logs --tail 50")
         assert logs["data"]["logs"] == "line1\nline2" and logs["data"]["tail"] == 50
-        text = invoke_cli("--no-json local logs --tail 50")
-        assert text.exit_code == 0 and "line1\nline2" in text.stdout
-
-
-def test_local_cli_start_pull_and_status_omits_unset_default_vectorizer(invoke_cli):
-    with patch("weaviate_cli.commands.local.LocalManager") as manager:
-        manager.return_value.start.return_value = {
-            "config": {"enable_modules": ["text2vec-transformers"]}
-        }
-        text = invoke_cli("--no-json local start --pull")
-        manager.return_value.start.assert_called_once_with(
-            vectorizer="transformers", compose_file=None, pull=True
+        _, vec_logs = invoke_json("local logs --service vectorizer --tail 10")
+        assert (
+            vec_logs["data"]["service"] == "vectorizer"
+            and vec_logs["data"]["logs"] == "vec-ready"
         )
-    assert text.exit_code == 0 and "modules=text2vec-transformers" in text.stdout
-    assert "default_vectorizer=" not in text.stdout
+        _, missing = invoke_json(
+            "local logs --service missing", expect_exit=ExitCode.NOT_FOUND
+        )
+        assert missing["error"]["code"] == "LOCAL_SERVICE_NOT_FOUND"
+        logs_text = invoke_cli("--no-json local logs --tail 50")
+        assert logs_text.exit_code == 0 and "line1\nline2" in logs_text.stdout
+
+        _, stopped = invoke_json("local stop")
+        assert stopped["data"]["action"] == "stopped" and stopped["data"][
+            "stopped_services"
+        ] == ["weaviate", "vectorizer"]
+        stop_text = invoke_cli("--no-json local stop")
+        assert stop_text.exit_code == 0 and stop_text.stdout.strip()

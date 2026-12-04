@@ -3,11 +3,8 @@ import uuid
 
 import pytest
 import weaviate
-from click.testing import CliRunner
 from semver import Version
-from weaviate.users.users import UserDB
 
-from weaviate_cli.main import main
 from weaviate_cli.managers.user_manager import UserManager
 
 
@@ -16,15 +13,12 @@ def user_manager(client: weaviate.WeaviateClient) -> UserManager:
     return UserManager(client)
 
 
-def test_namespace_permission_inventory_and_mutations(client):
-    runner = CliRunner()
+def test_namespace_permission_inventory_and_mutations(client, invoke_cli, invoke_json):
+    def role(*args, expect_exit=0):
+        _, payload = invoke_json(["--json", "role", *args], expect_exit=expect_exit)
+        return payload
 
-    def invoke(*args, expected=0):
-        result = runner.invoke(main, ["--json", "role", *args])
-        assert result.exit_code == expected, result.output
-        return json.loads(result.stdout)
-
-    assert invoke("get", "root")["data"]["permissions"]["namespaces"] == [
+    assert role("get", "root")["data"]["permissions"]["namespaces"] == [
         {"namespace": "*", "actions": ["manage_namespaces"]}
     ]
     name = f"compat-{uuid.uuid4().hex}"
@@ -38,15 +32,18 @@ def test_namespace_permission_inventory_and_mutations(client):
             },
         ],
     }
-    invoke("create", "--definition-json", json.dumps(definition))
+    created = invoke_cli(
+        ["--json", "role", "create", "--definition-json", json.dumps(definition)]
+    )
     try:
-        export = runner.invoke(main, ["role", "get", name, "--raw"])
-        assert export.exit_code == 0, export.output
-        assert json.loads(export.stdout)["name"] == name
+        assert created.exit_code == 0, (created.stdout, created.stderr)
+        assert created.stderr == ""
+        export = invoke_cli(["role", "get", name, "--raw"])
+        assert export.exit_code == 0, (export.stdout, export.stderr)
+        exported = json.loads(export.stdout)
+        assert exported["name"] == name
         [data_permission] = [
-            p
-            for p in json.loads(export.stdout)["permissions"]
-            if p["action"] == "read_data"
+            p for p in exported["permissions"] if p["action"] == "read_data"
         ]
         assert data_permission["data"]["collection"] == "Articles"
         assert data_permission["data"]["tenant"] == "acme"
@@ -55,16 +52,16 @@ def test_namespace_permission_inventory_and_mutations(client):
             [{"action": "manage_namespaces", "namespaces": {"namespace": "sales"}}]
         )
         for action in ("add-permission", "revoke-permission"):
-            result = invoke(
+            result = role(
                 action,
                 name,
                 "--permissions-json",
                 permissions_json,
-                expected=0 if ga else 2,
+                expect_exit=0 if ga else 2,
             )
             if not ga:
                 assert result["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
-            scopes = invoke("get", name)["data"]["permissions"]
+            scopes = role("get", name)["data"]["permissions"]
             assert scopes["cluster"] == [{"actions": ["read_cluster"]}]
             expected_scopes = (
                 [{"namespace": "sales", "actions": ["manage_namespaces"]}]
@@ -73,36 +70,30 @@ def test_namespace_permission_inventory_and_mutations(client):
             )
             assert scopes.get("namespaces", []) == expected_scopes
     finally:
-        client.roles.delete(role_name=name)
+        if created.exit_code == 0:
+            client.roles.delete(role_name=name)
 
 
 def test_user_lifecycle(user_manager: UserManager):
     user_name = f"tmp_weaviate_cli_user_{uuid.uuid4().hex}"
     created = False
     try:
-        # Create user
         api_key = user_manager.create_user(user_name=user_name)
         created = True
         assert user_name in [user.user_id for user in user_manager.get_all_users()]
         assert api_key is not None
 
-        # Update user
         new_api_key = user_manager.update_user(user_name=user_name, rotate_api_key=True)
         assert new_api_key is not None
         assert new_api_key != api_key
 
-        # Deactivate user
         user_manager.update_user(user_name=user_name, deactivate=True)
         user = user_manager.get_user(user_name=user_name)
-        assert isinstance(user, UserDB)
-        assert not user.active
+        assert getattr(user, "active", None) is False
 
-        # Activate user
         user_manager.update_user(user_name=user_name, activate=True)
         user = user_manager.get_user(user_name=user_name)
-        assert isinstance(user, UserDB)
-        assert user.active
-
+        assert getattr(user, "active", None) is True
     finally:
         if created:
             user_manager.delete_user(user_name=user_name)
