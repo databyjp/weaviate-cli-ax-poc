@@ -1,11 +1,13 @@
 """Collection manager behavior, CLI contracts, and read-only mutation previews."""
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import call
 
 import httpx
 import pytest
+import yaml
 from grpc import StatusCode
 from grpc.aio import AioRpcError, Metadata
 from weaviate.collections.classes.config_vector_index import VectorIndexType
@@ -318,23 +320,6 @@ def test_collection_create_from_file_and_stdin(mock_target, invoke_cli, tmp_path
     )
 
 
-@pytest.mark.parametrize(
-    "args,code",
-    [
-        ([], "MISSING_SCHEMA_INPUT"),
-        (["--from-json", '{"name":"Articles"}'], "INVALID_COLLECTION_SPEC"),
-        (
-            ["--from-json", '{"Class":"Books","class":"Other"}'],
-            "INVALID_COLLECTION_SPEC",
-        ),
-    ],
-)
-def test_collection_create_invalid_input(mock_target, invoke_json, args, code):
-    _, result = invoke_json(["collection", "create", *args], expect_exit=2)
-    assert result["error"]["code"] == code
-    mock_target.config.get_client.assert_not_called()
-
-
 @pytest.mark.parametrize("key", ["objectTtlConfig", "objectTTLConfig"])
 def test_replacing_with_ttl_requires_confirmation_before_connecting(
     mock_target, invoke_cli, key
@@ -370,15 +355,6 @@ def test_collection_delete_executes_with_yes(mock_target, invoke_json):
     assert envelope["data"] == {"deleted": ["A"], "count": 1}
     mock_client.collections.delete.assert_called_once_with("A")
     mock_client.collections.list_all.assert_not_called()
-
-
-@pytest.mark.parametrize("args", [["--yes"], ["A", "--all", "--yes"]])
-def test_collection_delete_requires_named_collection_and_rejects_all(
-    mock_target, invoke_json, args
-):
-    _, envelope = invoke_json(["collection", "delete", *args], expect_exit=2)
-    assert envelope["error"]["code"] == "USAGE_ERROR"
-    mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize("mode", ["--json", "--no-json"])
@@ -525,29 +501,44 @@ def test_collection_create_with_malformed_default_profile(
 # Read-only previews
 
 
-@pytest.mark.parametrize(
-    "exists,options,expected",
-    [
-        (False, [], "create"),
-        (True, ["--if-not-exists"], "skip"),
-        (True, [], "COLLECTION_EXISTS"),
-    ],
-)
-def test_create_preview(reads, invoke_preview, exists, options, expected):
-    reads.client._connection.get.return_value = (
-        httpx.Response(200, json={"class": "Books"}) if exists else httpx.Response(404)
-    )
-    conflict = expected == "COLLECTION_EXISTS"
+_PREVIEW_CASE_FILE = Path(__file__).with_name("collection_create_preview.yaml")
+_PREVIEW_CASES = yaml.safe_load(_PREVIEW_CASE_FILE.read_text(encoding="utf-8"))
+_PREVIEW_EXIT_CODES = {"success": 0, "invalid request": 2, "conflict": 4}
+
+
+@pytest.mark.parametrize("case", _PREVIEW_CASES.values(), ids=list(_PREVIEW_CASES))
+def test_create_preview(reads, invoke_preview, case):
+    lookup = reads.client._connection.get
+    match case["lookup"]:
+        case "missing":
+            lookup.return_value = httpx.Response(404)
+        case "exists":
+            lookup.return_value = httpx.Response(200, json={"class": "Books"})
+        case "alias":
+            lookup.return_value = httpx.Response(200, json={"class": case["points_to"]})
+        case "forbidden":
+            lookup.side_effect = InsufficientPermissionsError(
+                httpx.Response(403, json={"error": [{"message": "forbidden"}]})
+            )
+        case other:
+            pytest.fail(f"Unknown collection lookup state: {other!r}")
+
+    expected_fields = case["expect"].copy()
+    exit_code = _PREVIEW_EXIT_CODES[expected_fields.pop("exit")]
     result = invoke_preview(
         "collection",
         "create",
         "--from-json",
         '{"class":"Books"}',
-        *options,
-        exit_code=4 if conflict else 0,
+        *case.get("flags", []),
+        exit_code=exit_code,
     )
-    assert result["code" if conflict else "action"] == expected
-    assert reads.client._connection.get.call_args.kwargs["path"] == "/schema/Books"
+    assert {field: result[field] for field in expected_fields} == expected_fields
+    for token in case.get("message_mentions", []):
+        assert token in result["message"]
+    lookup.assert_called_once()
+    assert lookup.call_args.kwargs["path"] == "/schema/Books"
+    reads.client.alias.get.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -572,20 +563,6 @@ def test_delete_preview_reads_only_the_target_schema(
     assert data["action"] == "delete" and data["collection"] == "Books"
     assert reads.client._connection.get.call_args.kwargs["path"] == "/schema/Books"
     reads.client.collections.get.assert_not_called()
-
-
-def test_forbidden_create_preview_does_not_fall_through_to_create(
-    reads, invoke_preview
-):
-    reads.client._connection.get.side_effect = InsufficientPermissionsError(
-        httpx.Response(403, json={"error": [{"message": "forbidden"}]})
-    )
-    data = invoke_preview(
-        "collection", "create", "--from-json", '{"class":"Books"}', "--if-not-exists"
-    )
-    assert data["action"] == "create"
-    assert data["already_exists"] is None
-    reads.client._connection.get.assert_called_once()
 
 
 @pytest.mark.parametrize(
@@ -626,8 +603,7 @@ def test_property_preview_uses_shared_reference_namespace(
     reads.client._connection.get.assert_called_once()
 
 
-@pytest.mark.parametrize("options", [[], ["--dry-run"]])
-def test_create_if_not_exists_rejects_alias(reads, invoke_json, options):
+def test_create_if_not_exists_rejects_alias(reads, invoke_json):
     reads.client._connection.get.return_value = httpx.Response(
         200, json={"class": "Primary"}
     )
@@ -638,7 +614,6 @@ def test_create_if_not_exists_rejects_alias(reads, invoke_json, options):
             "--from-json",
             '{"class":"Blue"}',
             "--if-not-exists",
-            *options,
         ],
         expect_exit=2,
     )

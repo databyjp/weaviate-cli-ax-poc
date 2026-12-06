@@ -1,0 +1,74 @@
+requires confirmation:
+  - alias delete live
+  - collection delete Articles
+  - collection delete-vector Articles title_vec
+  - collection delete-property-index Articles body --index-type searchable
+  - tenant delete tenant-a --collection Articles
+  - role delete viewer
+  - user delete temp-user
+  - user update temp-user --deactivate --revoke-key
+  - user update temp-user --rotate-api-key --include-key
+  - backup restore bk-1 --backend s3 --include Articles
+  - replication delete --all
+  - shard update --all --status READONLY
+
+validates offline:
+  - collection create --from-json '{"class":"Books"}' --validate
+  - collection update Books --definition-json '{"class":"Books","description":"new"}' --validate
+  - collection add-property Books --name title --data-type text --validate
+  - collection add-vector Books title --vectorizer none --validate
+  - role add-permission reader --permissions-json '[{"action":"read_mcp"}]' --validate
+  - role revoke-permission reader --permissions-json '[{"action":"read_mcp"}]' --validate
+  - role check-permission reader --permissions-json '[{"action":"read_mcp"}]' --validate
+
+rejects invalid input:
+  before loading a target:
+    CONFLICTING_OPTIONS:
+      - collection update Books --validate --dry-run
+      - collection create --template --dry-run
+      - role get reader --raw --json
+    INVALID_COLLECTION_SPEC:
+      - collection create --dry-run --from-json '{"name":"Books"}'
+    INVALID_ROLE_INPUT:
+      - role check-permission reader --permissions-json '[]'
+      - role add-permission ../reader --permissions-json '[{"action":"read_mcp"}]'
+      - role create --definition-json '{"name":"reader","permissions":[null]}'
+      - role create --definition-json '{"name":"reader","Name":"writer","permissions":[]}'
+    INVALID_OPTIONS:
+      - role create --definition-file role.json --definition-json '{}'
+
+  before connecting:
+    MISSING_SCHEMA_INPUT:
+      - collection create
+    INVALID_COLLECTION_SPEC:
+      - collection create --from-json '{"name":"Articles"}'
+      - collection create --from-json '{"Class":"Books","class":"Other"}'
+    CONFLICTING_OPTIONS:
+      - user update agent --clear-expiry --expires-at 2030-01-31T12:00:00Z
+      - user update agent --clear-expiry --rotate-api-key --include-key
+      - user update agent --clear-expiry --deactivate
+    INVALID_OPTIONS:
+      - user update agent --clear-expiry --revoke-key
+    USAGE_ERROR:
+      - collection delete --yes
+      - collection delete A --all --yes
+      - collection delete "two names" --yes
+      - collection delete-vector Books "" --yes
+      - collection delete-property-index Books "two names" --index-type searchable --yes
+      - alias delete "two names"
+      - backup cancel "two names"
+      - backup create bk --include-users " , "
+      - backup create bk --include ""
+      - backup restore bk --yes --exclude ns1:Articles
+      - export create job --include ns1:Articles
+      - export create job --exclude Books,ns1:Articles
+      - replication delete not-a-uuid
+      - role delete "two names" --yes
+      - tenant get valid "not a name" --collection Books
+      - user delete "two names" --yes
+      - user create agent --expires-at not-a-date --include-key
+      - --json backup create job --wait
+      - --json backup restore job --wait
+      - --json export create job --wait
+      - --json backup get job --wait-seconds 0
+      - --json export get job --wait-seconds -3

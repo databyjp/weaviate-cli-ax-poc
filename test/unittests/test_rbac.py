@@ -205,48 +205,6 @@ def _permission_args(action, permissions):
 
 
 @pytest.mark.parametrize(
-    "args,code",
-    [
-        (
-            [
-                "role",
-                "create",
-                "--definition-json",
-                '{"name":"reader","permissions":[null]}',
-            ],
-            "INVALID_ROLE_INPUT",
-        ),
-        (
-            [
-                "role",
-                "create",
-                "--definition-json",
-                '{"name":"reader","Name":"writer","permissions":[]}',
-            ],
-            "INVALID_ROLE_INPUT",
-        ),
-        (
-            [
-                "role",
-                "create",
-                "--definition-file",
-                "role.json",
-                "--definition-json",
-                "{}",
-            ],
-            "INVALID_OPTIONS",
-        ),
-    ],
-)
-def test_role_definition_input_errors_precede_target_resolution(
-    mock_target, invoke_json, args, code
-):
-    _, envelope = invoke_json(args, expect_exit=2)
-    assert envelope["error"]["code"] == code
-    mock_target.factory.assert_not_called()
-
-
-@pytest.mark.parametrize(
     "action,endpoint",
     [
         ("create", "/authz/roles"),
@@ -672,33 +630,6 @@ def test_expiry_update_only_calls_expiration_endpoint(
         call.update_user_expiration(user_id="agent", user_expires_at=expected)
     ]
     assert payload["data"]["user_name"] == "agent"
-
-
-@pytest.mark.parametrize(
-    "command,code",
-    [
-        (
-            "user update agent --clear-expiry --expires-at 2030-01-31T12:00:00Z",
-            "CONFLICTING_OPTIONS",
-        ),
-        (
-            "user update agent --clear-expiry --rotate-api-key --include-key",
-            "CONFLICTING_OPTIONS",
-        ),
-        ("user update agent --clear-expiry --deactivate", "CONFLICTING_OPTIONS"),
-        ("user update agent --clear-expiry --revoke-key", "INVALID_OPTIONS"),
-        (
-            "user create agent --expires-at not-a-date --include-key",
-            "USAGE_ERROR",
-        ),
-    ],
-)
-def test_invalid_expiry_invocations_do_not_connect(
-    mock_target, invoke_json, command, code
-):
-    _, payload = invoke_json(command, expect_exit=2)
-    assert payload["error"]["code"] == code and payload["data"] is None
-    mock_target.config.get_client.assert_not_called()
 
 
 @pytest.mark.parametrize("expires_at", [None, datetime(2000, 1, 1, tzinfo=UTC)])
