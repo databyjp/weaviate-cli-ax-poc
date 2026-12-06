@@ -574,7 +574,7 @@ def add_property_cli(
     "--filter-strategy",
     type=str,
     default=None,
-    help="HNSW filter strategy (PathSeer requires Weaviate 1.40.0+).",
+    help="HNSW filter strategy.",
 )
 @click.option(
     "--if-not-exists",
@@ -733,7 +733,7 @@ def delete_vector_cli(
     vector_name: str,
     yes: bool,
 ) -> None:
-    """Delete a named vector index and its vector data (requires Weaviate 1.40.0+ and --yes)."""
+    """Delete a named vector index and its vector data (requires --yes)."""
     from weaviate_cli.managers.collection_manager import CollectionManager
 
     app.require_confirmation(

@@ -32,9 +32,11 @@ from weaviate_cli.runtime import (
     RuntimeContext,
     resolve_json_output,
 )
+from weaviate_cli.version import MIN_WEAVIATE_VERSION
 
 _CONNECTION_HELP = "\n".join(connection_precedence(markdown=False))
-ROOT_HELP = f"""Weaviate CLI for cluster lifecycle (local Docker & Weaviate Cloud), DDL, and admin.
+_SERVER_SUPPORT = f"Weaviate {MIN_WEAVIATE_VERSION.removesuffix('.0')}+"
+ROOT_HELP = f"""Weaviate CLI ({_SERVER_SUPPORT}) for cluster lifecycle (local Docker & Weaviate Cloud), DDL, and admin.
 
 Scope: manages local Docker clusters, Weaviate Cloud provisioning (via wcloud),
 collections, tenants, aliases, nodes, shards, replication, backups, exports,
@@ -57,7 +59,7 @@ Weaviate's native MCP endpoint (/v1/mcp) or an SDK.
 def print_version(ctx: click.Context, param: click.Parameter, value: bool) -> None:
     if not value or ctx.resilient_parsing:
         return
-    click.echo(f"weaviatectl version {__version__}")
+    click.echo(f"weaviatectl version {__version__} ({_SERVER_SUPPORT})")
     ctx.exit()
 
 

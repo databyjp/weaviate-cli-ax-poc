@@ -24,7 +24,8 @@ from weaviate_cli.specs.collection import parse_collection_json
 # Manager behavior
 
 
-def _live(client, record=None, *, exists=True, version="1.40.7", modules=()):
+def _live(client, record=None, *, exists=True, version="1.41.0", modules=()):
+    client._connection.server_version = version
     client.collections.exists.return_value = exists
     client._connection.get.return_value = (
         httpx.Response(200, json={"class": "Articles"})
@@ -157,17 +158,11 @@ def test_mutation_rejects_missing_collection(mock_client, operation, args):
     mock_client.collections.delete.assert_not_called()
 
 
-@pytest.mark.parametrize("version", ["1.39.17", "1.40.0-rc.1", "1.40.0"])
-def test_delete_vector_only_calls_ga_endpoint(mock_client, version):
-    collection = _live(mock_client, version=version)
-    if version == "1.40.0":
-        CollectionManager(mock_client).delete_vector("Articles", "title_vec")
-        collection.config.delete_vector_index.assert_called_once_with("title_vec")
-        return
-    with pytest.raises(CLIError) as exc_info:
-        CollectionManager(mock_client).delete_vector("Articles", "title_vec")
-    assert exc_info.value.code == "UNSUPPORTED_SERVER_VERSION"
-    mock_client.collections.get.assert_not_called()
+def test_delete_vector_leaves_version_check_to_runtime(mock_client):
+    collection = _live(mock_client)
+    CollectionManager(mock_client).delete_vector("Articles", "title_vec")
+    collection.config.delete_vector_index.assert_called_once_with("title_vec")
+    mock_client.get_meta.assert_not_called()
 
 
 def test_delete_property_index(mock_client):

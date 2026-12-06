@@ -4,7 +4,7 @@ import json
 import os
 import stat
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -133,11 +133,11 @@ def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
     ],
 )
 def test_user_key_goes_only_to_selected_destinations(
-    tmp_path, invoke_user, user_command, options, text, close_fails
+    tmp_path, invoke_user, mock_client, user_command, options, text, close_fails
 ):
     profile = tmp_path / "profile.json"
     profile.write_text('{"auth":{"type":"user","admin":"existing-key"}}')
-    client = MagicMock()
+    client = mock_client
     client.users.db.create.return_value = client.users.db.rotate_key.return_value = (
         "issued-key"
     )
@@ -168,7 +168,7 @@ def test_user_key_goes_only_to_selected_destinations(
 @pytest.mark.parametrize("user_command", _USER_COMMANDS)
 @pytest.mark.parametrize("text", [False, True])
 def test_post_issuance_change_preserves_both_user_keys(
-    tmp_path, invoke_user, user_command, text
+    tmp_path, invoke_user, mock_client, user_command, text
 ):
     profile = tmp_path / "profile.json"
     profile.write_text('{"auth":{"type":"user"}}')
@@ -178,7 +178,7 @@ def test_post_issuance_change_preserves_both_user_keys(
         profile.write_bytes(intervening)
         return "issued-key"
 
-    client = MagicMock()
+    client = mock_client
     client.users.db.create.side_effect = client.users.db.rotate_key.side_effect = (
         issue_key
     )

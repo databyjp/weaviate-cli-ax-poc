@@ -2,7 +2,7 @@
 
 Use `weaviatectl` with a shell-capable coding agent to manage Weaviate clusters, define collections and tenants, and administer access, backups and replication. You can run the same commands yourself. The first prompt below needs neither a cluster nor credentials.
 
-`weaviatectl` installs under its own binary name so it coexists cleanly with legacy `weaviate-cli`.
+`weaviatectl` requires Weaviate `1.41.0+`. It installs under its own binary name so it coexists with legacy `weaviate-cli`.
 
 ## Install this fork
 
@@ -35,9 +35,9 @@ The CLI needs `class` to identify the collection. After correcting `name` to `cl
 
 ### Check server compatibility
 
-`weaviatectl status` shows the connected server version and the three server patches in the CLI's test matrix. Commands that connect through the SDK warn on stderr and in JSON `metadata.warnings` if the server minor falls outside that window. The warning alone does not change the exit code.
+When connecting through the SDK, `weaviatectl` refuses servers older than `1.41.0` before running the requested operation. `weaviatectl status` reports the connected server version and the exact CI server version pinned in [`server_versions.json`](weaviate_cli/server_versions.json). If the cluster runs a newer minor series than the CI pin, `status` warns on stderr and includes the warning in JSON `metadata.warnings` without changing the exit code.
 
-`role get` and `role list` report assigned permissions, not effective access. For example, `manage_namespaces` can appear on `root` in 1.39 even though namespaces were experimental. Submitting that permission requires 1.40 or later. A grant does not enable or license namespaces.
+`role get` and `role list` report assigned permissions, not effective access. Granting `manage_namespaces` does not enable or license namespaces.
 
 ### Validate input or preview a change
 

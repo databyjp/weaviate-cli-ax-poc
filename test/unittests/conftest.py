@@ -16,7 +16,9 @@ def cli_runner() -> CliRunner:
 
 @pytest.fixture
 def mock_client():
-    return MagicMock()
+    client = MagicMock()
+    client._connection.server_version = "1.41.0"
+    return client
 
 
 def parse_envelope(result: Result) -> dict:
@@ -102,11 +104,12 @@ def reads(mock_target):
     )
     client = SimpleNamespace(
         collections=collections,
-        get_meta=Mock(return_value={"version": "1.38.1", "modules": {}}),
+        get_meta=Mock(return_value={"version": "1.41.0", "modules": {}}),
         close=Mock(),
         alias=SimpleNamespace(get=Mock()),
         _connection=SimpleNamespace(
-            get=Mock(return_value=httpx.Response(200, json={"class": "Books"}))
+            server_version="1.41.0",
+            get=Mock(return_value=httpx.Response(200, json={"class": "Books"})),
         ),
     )
     mock_target.config.get_client.return_value = client

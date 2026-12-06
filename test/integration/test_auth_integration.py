@@ -3,7 +3,6 @@ import uuid
 
 import pytest
 import weaviate
-from semver import Version
 
 from weaviate_cli.managers.user_manager import UserManager
 
@@ -14,8 +13,8 @@ def user_manager(client: weaviate.WeaviateClient) -> UserManager:
 
 
 def test_namespace_permission_inventory_and_mutations(client, invoke_cli, invoke_json):
-    def role(*args, expect_exit=0):
-        _, payload = invoke_json(["--json", "role", *args], expect_exit=expect_exit)
+    def role(*args):
+        _, payload = invoke_json(["--json", "role", *args])
         return payload
 
     assert role("get", "root")["data"]["permissions"]["namespaces"] == [
@@ -47,25 +46,16 @@ def test_namespace_permission_inventory_and_mutations(client, invoke_cli, invoke
         ]
         assert data_permission["data"]["collection"] == "Articles"
         assert data_permission["data"]["tenant"] == "acme"
-        ga = Version.parse(client.get_meta()["version"]) >= Version(1, 40, 0)
         permissions_json = json.dumps(
             [{"action": "manage_namespaces", "namespaces": {"namespace": "sales"}}]
         )
         for action in ("add-permission", "revoke-permission"):
-            result = role(
-                action,
-                name,
-                "--permissions-json",
-                permissions_json,
-                expect_exit=0 if ga else 2,
-            )
-            if not ga:
-                assert result["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
+            role(action, name, "--permissions-json", permissions_json)
             scopes = role("get", name)["data"]["permissions"]
             assert scopes["cluster"] == [{"actions": ["read_cluster"]}]
             expected_scopes = (
                 [{"namespace": "sales", "actions": ["manage_namespaces"]}]
-                if ga and action == "add-permission"
+                if action == "add-permission"
                 else []
             )
             assert scopes.get("namespaces", []) == expected_scopes

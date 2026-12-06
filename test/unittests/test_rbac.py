@@ -484,21 +484,6 @@ def test_namespace_selector_must_be_explicit(mock_target, invoke_json, scope):
     mock_target.factory.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "action", ["create", "add-permission", "revoke-permission", "check-permission"]
-)
-def test_namespace_guard_precedes_entire_batch(mock_target, invoke_json, action):
-    client = mock_target.client
-    client.get_meta.return_value = {"version": "1.39.17"}
-    permissions = [
-        {"action": "read_mcp"},
-        {"Action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
-    ]
-    _, envelope = invoke_json(_permission_args(action, permissions), expect_exit=2)
-    assert envelope["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
-    client._connection.post.assert_not_called()
-
-
 def test_role_delete_success_output(mock_target, invoke_json):
     client = mock_target.client
     client.roles.exists.side_effect = [True, False]

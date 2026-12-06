@@ -7,7 +7,7 @@ from typing import Any
 from weaviate import WeaviateAsyncClient
 
 from weaviate_cli.errors import CLIError
-from weaviate_cli.version import connected_server_warning
+from weaviate_cli.version import ensure_supported_server_version
 
 _CLOSE_TIMEOUT_SECONDS = 1
 
@@ -29,8 +29,7 @@ async def wait_for_job(
     try:
         async with deadline:
             await client.connect()
-            if warning := connected_server_warning(client):
-                on_warning(warning)
+            ensure_supported_server_version(client)
             while True:
                 result = await read_status()
                 last_status = result["status"]

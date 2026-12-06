@@ -26,12 +26,7 @@ from weaviate_cli.runtime import (
     emit_success,
     emit_warning,
 )
-from weaviate_cli.version import (
-    compatibility_warning,
-)
-from weaviate_cli.version import (
-    tested_server_versions as _tested_server_versions,
-)
+from weaviate_cli.version import ensure_supported_server_version, newer_server_warning
 
 
 @pytest.mark.parametrize("leaf_json", [True, False])
@@ -302,45 +297,42 @@ def test_emit_error_keeps_diagnostics_on_selected_stream(capsys, json_output):
     assert payload["metadata"]["exit_code"] == 2
 
 
-def _version_offset(pin: str, minor_delta: int, patch: int) -> str:
-    major, minor, *_ = (int(part) for part in pin.split("."))
-    return f"{major}.{minor + minor_delta}.{patch}"
+def test_server_version_helpers(mock_client):
+    assert ensure_supported_server_version(mock_client) == "1.41.0"
+    for version, code, exit_code in (
+        ("1.40.7", "UNSUPPORTED_SERVER_VERSION", 2),
+        ("1.41.0-rc.1", "UNSUPPORTED_SERVER_VERSION", 2),
+        ("not-semver", "UNKNOWN_SERVER_VERSION", 1),
+        (None, "UNKNOWN_SERVER_VERSION", 1),
+    ):
+        mock_client._connection.server_version = version
+        with pytest.raises(CLIError) as error:
+            ensure_supported_server_version(mock_client)
+        assert (error.value.code, error.value.exit_code) == (code, exit_code)
+
+    assert newer_server_warning("1.41.99") is None
+    assert newer_server_warning("not-semver") is None
+    assert newer_server_warning(None) is None
+    warning = newer_server_warning("1.42.0")
+    assert warning and "1.41.x" in warning and "1.42.0" in warning
 
 
-@pytest.mark.parametrize(
-    ("version", "expects_warning"),
-    [
-        (_version_offset(_tested_server_versions()[0], -1, 17), True),
-        (_version_offset(_tested_server_versions()[0], 0, 0), False),
-        (_version_offset(_tested_server_versions()[-1], 0, 99), False),
-        (_version_offset(_tested_server_versions()[-1], 1, 0), True),
-        (None, False),
-        ("not-a-version", False),
-    ],
-)
-def test_compatibility_warning_uses_tested_minor_window(version, expects_warning):
-    warning = compatibility_warning(version)
-    if expects_warning:
-        assert warning is not None and version in warning
-    else:
-        assert warning is None
-
-
-@pytest.mark.parametrize("status", [200, 404])
-def test_server_version_warning_preserves_exit_code(mock_target, invoke_json, status):
-    version = _version_offset(_tested_server_versions()[-1], 1, 0)
+@pytest.mark.parametrize("version,exit_code", [("1.40.7", 2), ("1.42.0", 0)])
+def test_sdk_client_checks_server_version(mock_target, invoke_json, version, exit_code):
     client = mock_target.client
     client._connection.server_version = version
-    response = client._connection.get.return_value
-    response.status_code = status
-    response.json.return_value = {"name": "role1", "permissions": []}
-    result, envelope = invoke_json(
-        "role get role1", expect_exit=0 if status == 200 else 4, allow_stderr=True
-    )
-    [warning] = envelope["metadata"]["warnings"]
-    assert version in warning
-    assert result.stderr == f"Warning: {warning}\n"
+    client._connection.get.return_value.json.return_value = []
+
+    _, envelope = invoke_json("role list", expect_exit=exit_code)
+
+    if exit_code:
+        assert envelope["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
+        client._connection.get.assert_not_called()
+    else:
+        assert "warnings" not in envelope["metadata"]
+        client._connection.get.assert_called_once()
     client.get_meta.assert_not_called()
+    client.close.assert_called_once_with()
 
 
 def test_rbac001_user_warning_is_filtered():

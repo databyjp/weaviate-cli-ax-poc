@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Generator
-from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import Literal
 
 import click
 
@@ -19,16 +17,7 @@ from weaviate_cli.runtime import (
     validate_option,
     yes_option,
 )
-from weaviate_cli.sdk_warnings import prepare_sdk
-from weaviate_cli.specs.role import (
-    load_permissions,
-    load_role_definition,
-    permission_action,
-)
-
-if TYPE_CHECKING:
-    from weaviate import WeaviateClient
-
+from weaviate_cli.specs.role import load_permissions, load_role_definition
 
 _PERMISSION_TEXT = {
     "cluster": ("Cluster Actions", "{actions}"),
@@ -103,19 +92,6 @@ _allow_unknown_fields = click.option(
 )
 
 
-@contextmanager
-def _role_client(
-    app: CommandContext, permissions: list[dict[str, Any]]
-) -> Generator[WeaviateClient, None, None]:
-    prepare_sdk()
-    from weaviate_cli.version import require_server_version
-
-    with app.sdk_client() as client:
-        if any(permission_action(perm) == "manage_namespaces" for perm in permissions):
-            require_server_version(client, "1.40.0", "The manage_namespaces permission")
-        yield client
-
-
 @role_group.command(
     "create",
     requires_sdk=False,
@@ -153,7 +129,7 @@ def create_role_cli(
     if validate:
         app.valid_input(role=name, permission_count=len(permissions))
         return
-    with _role_client(app, permissions) as client:
+    with app.sdk_client() as client:
         from weaviate_cli.managers.role_permissions import create_role
 
         create_role(client, definition)
@@ -411,7 +387,7 @@ def _apply_permissions(
         app.valid_input(role=role_name, permission_count=len(permissions))
         return
 
-    with _role_client(app, permissions) as client:
+    with app.sdk_client() as client:
         from weaviate_cli.managers.role_permissions import (
             change_permissions,
             has_permissions,

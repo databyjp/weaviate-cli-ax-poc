@@ -6,6 +6,8 @@ import semver
 
 from weaviate_cli.errors import CLIError, ExitCode
 
+MIN_WEAVIATE_VERSION = "1.41.0"
+
 
 @cache
 def tested_server_versions() -> tuple[str, ...]:
@@ -23,46 +25,36 @@ def tested_server_versions() -> tuple[str, ...]:
         ) from exc
 
 
-def compatibility_warning(version: object) -> str | None:
-    """Warn outside the tested minor window; an unknown version is not an old one."""
+def newer_server_warning(version: object) -> str | None:
+    """Warn only when the server is from a newer minor series than the CI pin."""
     if not isinstance(version, str) or not semver.Version.is_valid(version):
         return None
-    pins = tested_server_versions()
-    minor = semver.Version.parse(version).to_tuple()[:2]
-    low, high = (
-        semver.Version.parse(pin).to_tuple()[:2] for pin in (pins[0], pins[-1])
-    )
-    if low <= minor <= high:
+    tested = semver.Version.parse(tested_server_versions()[-1])
+    if semver.Version.parse(version).to_tuple()[:2] <= (tested.major, tested.minor):
         return None
-    hint = (
-        "Consider upgrading Weaviate."
-        if minor < low
-        else "Check for a newer weaviatectl release."
-    )
     return (
-        f"This CLI is tested against Weaviate {low[0]}.{low[1]}.x through {high[0]}.{high[1]}.x. "
-        f"This cluster is running {version}, so some commands may behave differently. {hint}"
+        f"This CLI is tested against Weaviate {tested.major}.{tested.minor}.x; "
+        f"the cluster is running {version}. Check for a newer weaviatectl release."
     )
 
 
-def connected_server_warning(client) -> str | None:
-    """Use the SDK handshake's cached version without another metadata request."""
-    return compatibility_warning(
-        getattr(getattr(client, "_connection", None), "server_version", None)
-    )
-
-
-def require_server_version(client, minimum: str, feature: str) -> None:
-    """Reject a request when metadata cannot establish the required GA server version."""
-    version = client.get_meta().get("version")
+def ensure_supported_server_version(client: object) -> str:
+    """Verify the SDK handshake version meets MIN_WEAVIATE_VERSION without another request."""
+    version = getattr(getattr(client, "_connection", None), "server_version", None)
     if not isinstance(version, str) or not semver.Version.is_valid(version):
         raise CLIError(
             "UNKNOWN_SERVER_VERSION",
-            f"Cannot verify that {feature} is supported: server version unavailable.",
+            f"This CLI requires Weaviate {MIN_WEAVIATE_VERSION} or later. "
+            "Could not determine the server version.",
+            exit_code=ExitCode.RUNTIME,
+            hint="Check that the cluster's /v1/meta endpoint reports a valid version.",
         )
-    if semver.Version.parse(version) < semver.Version.parse(minimum):
+    if semver.Version.parse(version) < semver.Version.parse(MIN_WEAVIATE_VERSION):
         raise CLIError(
             "UNSUPPORTED_SERVER_VERSION",
-            f"{feature} requires Weaviate {minimum} or later; the server reports {version}.",
+            f"This CLI requires Weaviate {MIN_WEAVIATE_VERSION} or later. "
+            f"The server reports {version}.",
             exit_code=ExitCode.USAGE,
+            hint=f"Upgrade Weaviate to {MIN_WEAVIATE_VERSION} or later.",
         )
+    return version

@@ -10,7 +10,9 @@ from weaviate_cli.managers import job_wait
 
 
 def _async_client(close_error=None) -> MagicMock:
-    return MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
+    client = MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
+    client._connection.server_version = "1.41.0"
+    return client
 
 
 @pytest.mark.parametrize(
@@ -35,7 +37,7 @@ def test_invalid_job_options_do_not_connect(
     mock_target.config.get_async_client.assert_not_called()
 
 
-@pytest.mark.parametrize("restore,server", [(False, "1.40.7"), (True, "1.42.0")])
+@pytest.mark.parametrize("restore,server", [(False, "1.41.0"), (True, "1.42.0")])
 def test_wait_for_existing_backup_at_selected_location(
     mock_target, invoke_json, restore, server
 ):
@@ -65,13 +67,8 @@ def test_wait_for_existing_backup_at_selected_location(
         args.append("--restore")
     mock_target.config.get_async_client.return_value = client
     with patch("asyncio.sleep", new_callable=AsyncMock):
-        result, payload = invoke_json(args, allow_stderr=server == "1.42.0")
-    if server == "1.42.0":
-        [warning] = payload["metadata"]["warnings"]
-        assert "newer weaviatectl" in warning
-        assert result.stderr == f"Warning: {warning}\n"
-    else:
-        assert result.stderr == ""
+        _, payload = invoke_json(args)
+    assert "warnings" not in payload["metadata"]
     assert payload["data"]["status"] == "SUCCESS"
     assert lookup.await_count == 2
     for call in lookup.await_args_list:
@@ -81,6 +78,31 @@ def test_wait_for_existing_backup_at_selected_location(
     client.close.assert_awaited_once()
     client.backup.create.assert_not_called()
     client.backup.restore.assert_not_called()
+
+
+def test_wait_for_job_rejects_unsupported_server_before_polling():
+    client = _async_client()
+    client._connection.server_version = "1.40.7"
+    read_status = AsyncMock(return_value={"status": "SUCCESS"})
+
+    with pytest.raises(CLIError) as error:
+        asyncio.run(
+            job_wait.wait_for_job(
+                client,
+                read_status,
+                job={"operation": "backup create", "id": "job", "backend": "s3"},
+                seconds=1,
+                on_warning=pytest.fail,
+            )
+        )
+
+    assert (error.value.code, error.value.exit_code) == (
+        "UNSUPPORTED_SERVER_VERSION",
+        2,
+    )
+    read_status.assert_not_called()
+    client.connect.assert_awaited_once_with()
+    client.close.assert_awaited_once_with()
 
 
 @pytest.mark.parametrize(
