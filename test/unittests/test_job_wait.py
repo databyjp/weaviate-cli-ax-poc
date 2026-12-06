@@ -13,28 +13,6 @@ def _async_client(close_error=None) -> MagicMock:
     return MagicMock(connect=AsyncMock(), close=AsyncMock(side_effect=close_error))
 
 
-@pytest.mark.parametrize(
-    "group,action,option",
-    [
-        ("backup", "create", "--wait"),
-        ("backup", "restore", "--wait"),
-        ("export", "create", "--wait"),
-        ("backup", "get", "--wait-seconds 0"),
-        ("export", "get", "--wait-seconds -3"),
-    ],
-)
-def test_invalid_job_options_do_not_connect(
-    mock_target, invoke_json, group, action, option
-):
-    result, payload = invoke_json(
-        ["--json", group, action, "job", *option.split()], expect_exit=2
-    )
-    assert result.stderr == ""
-    assert payload["error"]
-    mock_target.config.get_client.assert_not_called()
-    mock_target.config.get_async_client.assert_not_called()
-
-
 @pytest.mark.parametrize("restore,server", [(False, "1.40.7"), (True, "1.42.0")])
 def test_wait_for_existing_backup_at_selected_location(
     mock_target, invoke_json, restore, server

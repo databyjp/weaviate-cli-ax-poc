@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from unittest.mock import patch
 
 import click
 import pytest
+import yaml
 
 from weaviate_cli.main import main
 from weaviate_cli.runtime import AXGroup, ConfiguredCommand
@@ -22,6 +24,61 @@ _LEGACY_VERBS = {
     "revoke",
     "benchmark",
 }
+_GUARDRAIL_FILE = Path(__file__).with_name("command_guardrails.yaml")
+_GUARDRAILS = yaml.safe_load(_GUARDRAIL_FILE.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("command", _GUARDRAILS["requires confirmation"])
+def test_command_requires_confirmation(mock_target, invoke_json, command):
+    target, key = "https://stage.test", "sentinel"
+    result, payload = invoke_json(
+        f"--url {target} --api-key {key} {command}", expect_exit=2
+    )
+
+    assert payload["data"] is None
+    assert payload["error"]["code"] == "CONFIRMATION_REQUIRED"
+    mock_target.config.get_client.assert_not_called()
+    mock_target.config.get_async_client.assert_not_called()
+
+    hint = payload["error"]["hint"]
+    assert "same invocation with --yes" in hint
+    assert key not in result.stdout + result.stderr
+    assert "stage.test" not in hint and "--api-key" not in hint
+    # A replacement command without the original target flags could act on another cluster.
+    assert "weaviatectl " not in hint and "weaviate-cli " not in hint
+
+
+@pytest.mark.parametrize("command", _GUARDRAILS["validates offline"])
+def test_command_validates_offline(mock_target, invoke_json, command):
+    mock_target.factory.side_effect = AssertionError("validation must work offline")
+    _, payload = invoke_json(command)
+
+    assert payload["data"]["valid"] is True
+    assert payload["data"]["cluster_checked"] is False
+    mock_target.factory.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("stage", "code", "command"),
+    [
+        (stage, code, command)
+        for stage, cases in _GUARDRAILS["rejects invalid input"].items()
+        for code, commands in cases.items()
+        for command in commands
+    ],
+)
+def test_command_rejects_invalid_input(mock_target, invoke_json, stage, code, command):
+    result, payload = invoke_json(command, expect_exit=2)
+
+    assert result.stderr == ""
+    assert payload["data"] is None
+    assert payload["error"]["code"] == code
+    mock_target.config.get_client.assert_not_called()
+    mock_target.config.get_async_client.assert_not_called()
+    if stage == "before loading a target":
+        mock_target.factory.assert_not_called()
+    else:
+        assert stage == "before connecting"
 
 
 @pytest.mark.parametrize(
@@ -135,45 +192,6 @@ def test_root_flags_forwarded_to_config_manager(tmp_path, invoke_json, mock_targ
 
 
 @pytest.mark.parametrize(
-    "argv",
-    [
-        ["alias", "delete", "live"],
-        ["collection", "delete", "Articles"],
-        ["collection", "delete-vector", "Articles", "title_vec"],
-        [
-            "collection",
-            "delete-property-index",
-            "Articles",
-            "body",
-            "--index-type",
-            "searchable",
-        ],
-        ["tenant", "delete", "tenant-a", "--collection", "Articles"],
-        ["role", "delete", "viewer"],
-        ["user", "delete", "temp-user"],
-        ["user", "update", "temp-user", "--deactivate", "--revoke-key"],
-        ["user", "update", "temp-user", "--rotate-api-key", "--include-key"],
-        ["backup", "restore", "bk-1", "--backend", "s3", "--include", "Articles"],
-        ["replication", "delete", "--all"],
-        ["shard", "update", "--all", "--status", "READONLY"],
-    ],
-)
-def test_destructive_operations_require_yes(mock_target, invoke_json, argv: list[str]):
-    result, payload = invoke_json(
-        ["--url", "https://stage.test", "--api-key", "sentinel", *argv], expect_exit=2
-    )
-    assert payload["data"] is None
-    assert payload["error"]["code"] == "CONFIRMATION_REQUIRED"
-    mock_target.config.get_client.assert_not_called()
-    hint = payload["error"]["hint"]
-    assert "same invocation with --yes" in hint
-    assert "sentinel" not in result.stdout + result.stderr
-    assert "stage.test" not in hint and "--api-key" not in hint
-    # A copyable replacement command without the root flags could mutate a different cluster.
-    assert "weaviatectl " not in hint and "weaviate-cli " not in hint, hint
-
-
-@pytest.mark.parametrize(
     ("argv", "expected_hints"),
     [
         (
@@ -203,68 +221,6 @@ def test_unknown_option_hints_global_placement_or_help(
         assert token in hint
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["collection", "create", "--from-json", '{"class":"Books"}'],
-        [
-            "collection",
-            "update",
-            "Books",
-            "--definition-json",
-            '{"class":"Books","description":"new"}',
-        ],
-        [
-            "collection",
-            "add-property",
-            "Books",
-            "--name",
-            "title",
-            "--data-type",
-            "text",
-        ],
-        ["collection", "add-vector", "Books", "title", "--vectorizer", "none"],
-        *(
-            ["role", action, "reader", "--permissions-json", '[{"action":"read_mcp"}]']
-            for action in ("add-permission", "revoke-permission", "check-permission")
-        ),
-    ],
-)
-def test_validate_never_loads_target(mock_target, invoke_json, command):
-    mock_target.factory.side_effect = AssertionError("offline")
-    _, payload = invoke_json([*command, "--validate"])
-    data = payload["data"]
-    assert data["valid"] and not data["cluster_checked"]
-    mock_target.factory.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
-        ["collection", "update", "Books", "--validate", "--dry-run"],
-        ["collection", "create", "--template", "--dry-run"],
-        ["collection", "create", "--dry-run", "--from-json", '{"name":"Books"}'],
-        ["role", "get", "reader", "--raw", "--json"],
-        ["role", "check-permission", "reader", "--permissions-json", "[]"],
-        [
-            "role",
-            "add-permission",
-            "../reader",
-            "--permissions-json",
-            '[{"action":"read_mcp"}]',
-        ],
-    ],
-)
-def test_mode_and_input_errors_precede_target_resolution(
-    mock_target, invoke_json, command
-):
-    mock_target.factory.side_effect = AssertionError("unexpected config load")
-    result, payload = invoke_json(command, expect_exit=2)
-    assert result.stderr == ""
-    assert payload["error"]
-    mock_target.factory.assert_not_called()
-
-
 def test_validate_text_without_target(mock_target, invoke_cli):
     result = invoke_cli(
         [
@@ -280,39 +236,3 @@ def test_validate_text_without_target(mock_target, invoke_cli):
     assert "valid" in result.stdout.lower()
     assert not result.stdout.lstrip().startswith("{")
     mock_target.factory.assert_not_called()
-
-
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["collection", "delete", "two names", "--yes"],
-        ["collection", "delete-vector", "Books", "", "--yes"],
-        [
-            "collection",
-            "delete-property-index",
-            "Books",
-            "two names",
-            "--index-type",
-            "searchable",
-            "--yes",
-        ],
-        ["alias", "delete", "two names"],
-        ["backup", "cancel", "two names"],
-        ["backup", "create", "bk", "--include-users", " , "],
-        ["backup", "create", "bk", "--include", ""],
-        ["backup", "restore", "bk", "--yes", "--exclude", "ns1:Articles"],
-        ["export", "create", "job", "--include", "ns1:Articles"],
-        ["export", "create", "job", "--exclude", "Books,ns1:Articles"],
-        ["replication", "delete", "not-a-uuid"],
-        ["role", "delete", "two names", "--yes"],
-        ["tenant", "get", "valid", "not a name", "--collection", "Books"],
-        ["user", "delete", "two names", "--yes"],
-    ],
-)
-def test_invalid_literal_target_rejected_before_connection(
-    invoke_json, mock_target, argv
-):
-    _, payload = invoke_json(argv, expect_exit=2)
-    assert payload["error"]["code"] == "USAGE_ERROR"
-    mock_target.config.get_client.assert_not_called()
-    mock_target.config.get_async_client.assert_not_called()

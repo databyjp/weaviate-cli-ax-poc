@@ -1,0 +1,24 @@
+Preview creating a missing collection:
+  lookup: missing
+  expect: {exit: success, action: create, already_exists: false}
+
+Skip an existing collection when requested:
+  lookup: exists
+  flags: [--if-not-exists]
+  expect: {exit: success, action: skip, already_exists: true}
+
+Report a conflict for an existing collection:
+  lookup: exists
+  expect: {exit: conflict, code: COLLECTION_EXISTS}
+
+Reject an alias in place of a collection:
+  lookup: alias
+  points_to: Primary
+  flags: [--if-not-exists]
+  expect: {exit: invalid request, code: COLLECTION_IS_ALIAS}
+  message_mentions: [Books, Primary]
+
+A denied lookup leaves existence unknown:
+  lookup: forbidden
+  flags: [--if-not-exists]
+  expect: {exit: success, action: create, already_exists: null}
