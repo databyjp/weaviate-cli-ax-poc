@@ -2,6 +2,8 @@
 
 Use `weaviatectl` with a shell-capable coding agent to manage Weaviate clusters, define collections and tenants, and administer access, backups and replication. You can run the same commands yourself. The first prompt below needs neither a cluster nor credentials.
 
+This PoC targets the Weaviate `1.41` series. See [server compatibility](#check-server-compatibility) for how it handles older, newer, and prerelease servers.
+
 `weaviatectl` installs under its own binary name so it coexists cleanly with legacy `weaviate-cli`.
 
 ## Install this fork
@@ -35,9 +37,13 @@ The CLI needs `class` to identify the collection. After correcting `name` to `cl
 
 ### Check server compatibility
 
-`weaviatectl status` shows the connected server version and the three server patches in the CLI's test matrix. Commands that connect through the SDK warn on stderr and in JSON `metadata.warnings` if the server minor falls outside that window. The warning alone does not change the exit code.
+`weaviatectl` checks the major and minor version from the SDK handshake. A `1.41` prerelease such as `1.41.0-rc.1` passes the check; CI tests the stable patch named in `status`, not prerelease builds.
 
-`role get` and `role list` report assigned permissions, not effective access. For example, `manage_namespaces` can appear on `root` in 1.39 even though namespaces were experimental. Submitting that permission requires 1.40 or later. A grant does not enable or license namespaces.
+On an older series, SDK commands fail with `UNSUPPORTED_SERVER_VERSION` (exit `5`), and shell completion returns no role or collection names. On a newer series such as `1.42`, SDK commands warn on stderr and in JSON `metadata.warnings` without changing the exit code. Shell completion stays silent.
+
+`weaviatectl status` reports the connected server version, the minimum required version, and the tested patch pin.
+
+`role get` and `role list` report assigned permissions, not effective access. Granting `manage_namespaces` does not enable or license namespaces.
 
 ### Validate input or preview a change
 

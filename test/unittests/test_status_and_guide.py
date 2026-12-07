@@ -19,7 +19,7 @@ def _mock_client(*, collections: dict | None = None) -> MagicMock:
     client.is_live.return_value = True
     client.is_ready.return_value = True
     client.get_meta.return_value = {
-        "version": "1.37.2",
+        "version": "1.41.0",
         "hostname": "http://[::]:8080",
         "modules": {"text2vec-weaviate": {}, "generative-anthropic": {}},
     }
@@ -27,7 +27,7 @@ def _mock_client(*, collections: dict | None = None) -> MagicMock:
         {"Articles": None} if collections is None else collections
     )
     client.cluster.nodes.return_value = [
-        SimpleNamespace(name="node-0", status="HEALTHY", version="1.37.2")
+        SimpleNamespace(name="node-0", status="HEALTHY", version="1.41.0")
     ]
     client.users.get_my_user.return_value = SimpleNamespace(
         user_id="agent1",
@@ -51,7 +51,7 @@ def test_status_manager_full_access():
     assert status["config_source"] == "env_file"
     assert status["live"] is True
     assert status["ready"] is True
-    assert status["version"] == "1.37.2"
+    assert status["version"] == "1.41.0"
     assert status["user"] == {"user_id": "agent1", "roles": ["admin"]}
     assert status["collections"] == {
         "accessible": True,
@@ -62,7 +62,7 @@ def test_status_manager_full_access():
         "accessible": True,
         "count": 1,
         "healthy": 1,
-        "nodes": [{"name": "node-0", "status": "HEALTHY", "version": "1.37.2"}],
+        "nodes": [{"name": "node-0", "status": "HEALTHY", "version": "1.41.0"}],
     }
     assert status["vectorizers"] == ["text2vec-weaviate"]
     assert status["modules"] == ["generative-anthropic", "text2vec-weaviate"]
@@ -188,7 +188,9 @@ def test_status_cli_json_and_text_modes(invoke_cli, mock_target):
         assert res_json.exit_code == 0
         payload = json.loads(res_json.stdout)
         assert payload["error"] is None
-        assert payload["data"]["version"] == "1.37.2"
+        assert payload["data"]["version"] == "1.41.0"
+        assert payload["data"]["minimum_server_version"] == "1.41.0"
+        assert payload["data"]["tested_server_versions"] == ["1.41.0"]
         assert payload["data"]["collections"]["count"] == 0
         assert payload["data"]["nodes"]["accessible"] is False
         assert payload["data"]["vectorizers"] == ["text2vec-weaviate"]
@@ -199,6 +201,7 @@ def test_status_cli_json_and_text_modes(invoke_cli, mock_target):
         res_text = invoke_cli(["--no-json", "status"])
         assert res_text.exit_code == 0
         assert "https://demo.weaviate.cloud" in res_text.stdout
+        assert "Weaviate 1.41.0+" in res_text.stdout
         assert "Visible collections: 0" in res_text.stdout
         assert "Vectorizers: text2vec-weaviate" in res_text.stdout
         assert "Native MCP: available" in " ".join(res_text.stdout.split())
@@ -209,6 +212,7 @@ def test_guide_cli_outputs_raw_markdown_by_default_even_when_piped(invoke_cli):
     assert result.exit_code == 0
     assert result.stderr == ""
     assert result.stdout.startswith("# weaviatectl guide")
+    assert "Requires Weaviate 1.41+" in result.stdout
     for command in main.commands:
         assert f"`{command}`" in result.stdout
 
@@ -222,6 +226,13 @@ def test_guide_cli_topic_filter_and_unknown_topic(invoke_cli, invoke_json):
     _, payload = invoke_json(["guide", "nonexistent"], expect_exit=2)
     assert payload["error"]["code"] == "UNKNOWN_TOPIC"
     assert "collection" in payload["error"]["hint"]
+
+
+@pytest.mark.parametrize("flag,token", [("--help", "1.41+"), ("--version", "1.41.0+")])
+def test_root_discovery_states_minimum_server_version(invoke_cli, flag, token):
+    result = invoke_cli([flag])
+    assert result.exit_code == 0
+    assert f"Weaviate {token}" in result.stdout
 
 
 def test_group_help_points_to_guide(invoke_cli):
@@ -247,6 +258,8 @@ def test_guide_cli_schema_introspects_live_click_tree(invoke_json):
     _, payload = invoke_json(["guide", "--schema"])
     assert payload["error"] is None
     assert payload["metadata"]["command"] == "guide"
+    assert payload["data"]["minimum_server_version"] == "1.41.0"
+    assert payload["data"]["tested_server_versions"] == ["1.41.0"]
     schema = payload["data"]["schema"]
     assert schema["path"] == "weaviatectl"
     assert set(schema["subcommands"].keys()) == set(main.commands.keys())

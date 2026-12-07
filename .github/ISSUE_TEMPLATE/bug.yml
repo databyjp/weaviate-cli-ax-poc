@@ -76,7 +76,7 @@ body:
     attributes:
       label: Weaviate Server Version
       description: Version of the Weaviate cluster (if relevant)
-      placeholder: "1.28.0"
+      placeholder: "1.41.0"
 
   - type: input
     id: python-version

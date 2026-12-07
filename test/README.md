@@ -27,7 +27,7 @@ Run integration tests only on a disposable cluster dedicated to the suite. The t
    Navigate to the cloned repository directory and run the setup script:
 
    ```bash
-   WORKERS=1 REPLICAS=1 WEAVIATE_VERSION="1.27.0" MODULES="text2vec-contextionary,text2vec-transformers" ENABLE_BACKUP=true OBSERVABILITY=true ./local-k8s.sh setup
+   WORKERS=1 REPLICAS=1 WEAVIATE_VERSION="1.41.0" MODULES="text2vec-contextionary,text2vec-transformers" ENABLE_BACKUP=true OBSERVABILITY=true ./local-k8s.sh setup
    ```
 
 Once the Weaviate instance is running, execute the integration tests by running:

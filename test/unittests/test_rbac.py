@@ -484,19 +484,13 @@ def test_namespace_selector_must_be_explicit(mock_target, invoke_json, scope):
     mock_target.factory.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "action", ["create", "add-permission", "revoke-permission", "check-permission"]
-)
-def test_namespace_guard_precedes_entire_batch(mock_target, invoke_json, action):
-    client = mock_target.client
-    client.get_meta.return_value = {"version": "1.39.17"}
-    permissions = [
-        {"action": "read_mcp"},
-        {"Action": "manage_namespaces", "namespaces": {"namespace": "sales"}},
-    ]
-    _, envelope = invoke_json(_permission_args(action, permissions), expect_exit=2)
-    assert envelope["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
-    client._connection.post.assert_not_called()
+def test_namespace_permission_is_forwarded(mock_target, invoke_json):
+    permission = {"action": "manage_namespaces", "namespaces": {"namespace": "sales"}}
+    post = mock_target.client._connection.post
+    post.return_value = httpx.Response(200)
+    invoke_json(_permission_args("add-permission", [permission]))
+    assert post.call_args.kwargs["weaviate_object"] == {"permissions": [permission]}
+    mock_target.client.get_meta.assert_not_called()
 
 
 def test_role_delete_success_output(mock_target, invoke_json):

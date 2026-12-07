@@ -208,6 +208,7 @@ def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
         patch("weaviate_cli.completion.complete.prepare_sdk") as prepare,
     ):
         client = config.return_value.get_client.return_value
+        client._connection.server_version = "1.41.0"
         if group == "collection":
             client.collections.list_all.return_value = {"Readers": None, "Books": None}
         else:
@@ -235,6 +236,8 @@ def test_dynamic_name_completion_uses_root_target(tmp_path, monkeypatch, group):
     [
         ("collection", "config"),
         ("collection", "connect"),
+        ("collection", "unsupported"),
+        ("role", "unsupported"),
         ("collection", "list"),
         ("role", "list"),
     ],
@@ -243,17 +246,22 @@ def test_dynamic_name_completion_returns_no_matches_on_failure(group, failure, c
     completion = BashComplete(main, {}, "weaviatectl", "_WEAVIATECTL_COMPLETE")
     with patch("weaviate_cli.completion.complete.ConfigManager") as config:
         client = config.return_value.get_client.return_value
+        listing = client.roles if group == "role" else client.collections
+        client._connection.server_version = "1.41.0"
         if failure == "config":
             config.side_effect = CLIError(
                 "INVALID_CONFIG", "Invalid profile.", exit_code=ExitCode.USAGE
             )
         elif failure == "connect":
             config.return_value.get_client.side_effect = ConnectionError("offline")
+        elif failure == "unsupported":
+            client._connection.server_version = "1.40.7"
         else:
-            listing = client.roles if group == "role" else client.collections
             listing.list_all.side_effect = RuntimeError("forbidden")
         assert completion.get_completions([group, "get"], "rea") == []
-        if failure == "list":
+        if failure == "unsupported":
+            listing.list_all.assert_not_called()
+        if failure in {"list", "unsupported"}:
             client.close.assert_called_once_with()
     assert capsys.readouterr() == ("", "")
 

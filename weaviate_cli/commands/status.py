@@ -11,7 +11,7 @@ from weaviate_cli.runtime import (
     CommandContext,
     ConfiguredCommand,
 )
-from weaviate_cli.version import tested_server_versions
+from weaviate_cli.version import minimum_server_version, tested_server_versions
 
 
 def _render_status_text(status: dict[str, Any]) -> None:
@@ -21,7 +21,10 @@ def _render_status_text(status: dict[str, Any]) -> None:
         f"version={status['version'] or 'unknown'}"
     )
 
-    click.echo(f"CLI tested:  {', '.join(status['tested_server_versions'])}")
+    click.echo(
+        f"CLI target:  Weaviate {status['minimum_server_version']}+ "
+        f"(tested: {', '.join(status['tested_server_versions'])})"
+    )
 
     user = status.get("user")
     if isinstance(user, dict) and user.get("user_id"):
@@ -96,6 +99,7 @@ def status_command(app: CommandContext) -> None:
             api_key=config.get_api_key(),
         )
         result = manager.get_status()
+        result["minimum_server_version"] = minimum_server_version()
         result["tested_server_versions"] = list(tested_server_versions())
         app.drain_warnings(result)
 

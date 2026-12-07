@@ -1,4 +1,5 @@
 import json
+import re
 from functools import cache
 from importlib.resources import files
 
@@ -23,46 +24,72 @@ def tested_server_versions() -> tuple[str, ...]:
         ) from exc
 
 
-def compatibility_warning(version: object) -> str | None:
-    """Warn outside the tested minor window; an unknown version is not an old one."""
-    if not isinstance(version, str) or not semver.Version.is_valid(version):
+def minimum_server_version() -> str:
+    """Return the oldest supported minor series in major.minor.0 form."""
+    pin = semver.Version.parse(tested_server_versions()[0])
+    return f"{pin.major}.{pin.minor}.0"
+
+
+def unsupported_server_error(version: str | None) -> CLIError:
+    minimum = minimum_server_version()
+    details = {"minimum_server_version": minimum}
+    if version is not None:
+        details["server_version"] = version
+    server = f"Weaviate {version}" if version is not None else "This Weaviate server"
+    return CLIError(
+        "UNSUPPORTED_SERVER_VERSION",
+        f"{server} is not supported. weaviatectl requires Weaviate {minimum} or later.",
+        exit_code=ExitCode.CONNECTIVITY,
+        hint=f"Upgrade your Weaviate cluster to {minimum} or later.",
+        details=details,
+    )
+
+
+_SDK_UNSUPPORTED_VERSION = re.compile(
+    r"Weaviate version (\S+) is not supported", re.IGNORECASE
+)
+
+
+def unsupported_startup_error(exc: Exception) -> CLIError | None:
+    """Map the SDK's startup refusal of an old server to the CLI's own floor."""
+    match = _SDK_UNSUPPORTED_VERSION.search(str(exc))
+    if match is None:
         return None
+    return unsupported_server_error(match.group(1).rstrip(".,"))
+
+
+def check_server_version(version: object) -> str | None:
+    """Refuse servers below the supported minor; warn on newer, untested minors.
+
+    Prereleases belong to their major.minor series, just as they do in the
+    SDK's cached handshake version, which omits prerelease suffixes.
+    An unknown or unparsable version is not treated as an old one. The SDK
+    reports an empty server version as "0.0.0".
+    """
+    if (
+        not isinstance(version, str)
+        or version == "0.0.0"
+        or not semver.Version.is_valid(version)
+    ):
+        return None
+    parsed = semver.Version.parse(version)
     pins = tested_server_versions()
-    minor = semver.Version.parse(version).to_tuple()[:2]
-    low, high = (
-        semver.Version.parse(pin).to_tuple()[:2] for pin in (pins[0], pins[-1])
-    )
-    if low <= minor <= high:
-        return None
-    hint = (
-        "Consider upgrading Weaviate."
-        if minor < low
-        else "Check for a newer weaviatectl release."
-    )
-    return (
-        f"This CLI is tested against Weaviate {low[0]}.{low[1]}.x through {high[0]}.{high[1]}.x. "
-        f"This cluster is running {version}, so some commands may behave differently. {hint}"
-    )
+    low = semver.Version.parse(pins[0])
+    high = semver.Version.parse(pins[-1])
+    series = (parsed.major, parsed.minor)
+    if series < (low.major, low.minor):
+        raise unsupported_server_error(version)
+    if series > (high.major, high.minor):
+        return (
+            f"This CLI is tested against Weaviate {high.major}.{high.minor}.x. "
+            f"This cluster is running {version}, so some commands may behave "
+            "differently. Check for a newer weaviatectl release."
+        )
+    return None
 
 
-def connected_server_warning(client) -> str | None:
+def check_connected_server_version(client) -> str | None:
     """Use the SDK handshake's cached version without another metadata request."""
-    return compatibility_warning(
+    return check_server_version(
         getattr(getattr(client, "_connection", None), "server_version", None)
     )
-
-
-def require_server_version(client, minimum: str, feature: str) -> None:
-    """Reject a request when metadata cannot establish the required GA server version."""
-    version = client.get_meta().get("version")
-    if not isinstance(version, str) or not semver.Version.is_valid(version):
-        raise CLIError(
-            "UNKNOWN_SERVER_VERSION",
-            f"Cannot verify that {feature} is supported: server version unavailable.",
-        )
-    if semver.Version.parse(version) < semver.Version.parse(minimum):
-        raise CLIError(
-            "UNSUPPORTED_SERVER_VERSION",
-            f"{feature} requires Weaviate {minimum} or later; the server reports {version}.",
-            exit_code=ExitCode.USAGE,
-        )

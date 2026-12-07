@@ -59,7 +59,7 @@ def _render_mcp_config_text(data: dict[str, Any]) -> None:
     cls=AXGroup,
     help=(
         "Configure coding-agent clients for Weaviate's native /v1/mcp server.\n\n"
-        "Weaviate v1.37.1+ serves Streamable HTTP MCP directly at <WEAVIATE_URL>/v1/mcp "
+        "Weaviate serves Streamable HTTP MCP directly at <WEAVIATE_URL>/v1/mcp "
         "(enabled by default on Weaviate Cloud and via 'weaviatectl local start')."
     ),
 )
@@ -189,7 +189,7 @@ def mcp_config(
                 message=f"Native MCP endpoint '{result['endpoint']}' is not available{detail}.",
                 exit_code=ExitCode.CONNECTIVITY,
                 hint=(
-                    "Ensure Weaviate v1.37.1+ is running with MCP_SERVER_ENABLED=true "
+                    "Ensure Weaviate 1.41+ is running with MCP_SERVER_ENABLED=true "
                     "(enabled automatically by 'weaviatectl local start' and on Weaviate Cloud)."
                 ),
             )

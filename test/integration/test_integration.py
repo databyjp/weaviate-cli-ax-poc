@@ -3,7 +3,6 @@ import os
 import uuid
 
 import pytest
-from semver import Version
 
 from test.temporary_collections import temporary_name
 from weaviate_cli.errors import CLIError
@@ -148,9 +147,6 @@ def test_pathseer_preview_and_apply(
             "vectorIndexConfig": {"filterStrategy": "acorn"},
         },
     )
-    ga = Version.parse(collection_manager.client.get_meta()["version"]) >= Version(
-        1, 40, 0
-    )
     definition = collection_manager.get_collection(name)
     definition["description"] = "changed"
     definition["vectorIndexConfig"]["filterStrategy"] = "pathseer"
@@ -163,11 +159,8 @@ def test_pathseer_preview_and_apply(
         json.dumps(definition),
     ]
     for mode in (["--validate"], ["--dry-run"], []):
-        expected = 0 if ga or mode else 2
-        _, payload = invoke_json([*args, *mode], expect_exit=expected)
-        if expected:
-            assert payload["error"]["code"] == "SERVER_VALIDATION_ERROR"
-        written = ga and not mode
+        invoke_json([*args, *mode])
+        written = not mode
         schema = collection_manager.get_collection(name)
         assert schema["vectorIndexConfig"]["filterStrategy"] == (
             "pathseer" if written else "acorn"

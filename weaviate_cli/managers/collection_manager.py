@@ -24,7 +24,6 @@ from weaviate.exceptions import (
 
 from weaviate_cli.errors import CLIError, ExitCode, grpc_failure_details
 from weaviate_cli.specs.collection.schema import collection_name, require_name
-from weaviate_cli.version import require_server_version
 
 
 def _enum_str(value: object) -> str:
@@ -328,9 +327,8 @@ class CollectionManager:
         collection: str,
         vector_name: str,
     ) -> dict[str, Any]:
-        """Drop a named vector asynchronously only on servers with the GA endpoint."""
+        """Drop a named vector and its index; the server completes deletion asynchronously."""
         self.require_existing_collection(collection)
-        require_server_version(self.client, "1.40.0", "Named-vector deletion")
 
         col_obj: Collection = self.client.collections.get(collection)
         col_obj.config.delete_vector_index(vector_name)
