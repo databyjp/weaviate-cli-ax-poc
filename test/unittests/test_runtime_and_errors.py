@@ -10,6 +10,7 @@ from weaviate.exceptions import (
     InsufficientPermissionsError,
     UnexpectedStatusCodeError,
     WeaviateConnectionError,
+    WeaviateStartUpError,
 )
 
 from weaviate_cli.errors import (
@@ -26,12 +27,7 @@ from weaviate_cli.runtime import (
     emit_success,
     emit_warning,
 )
-from weaviate_cli.version import (
-    compatibility_warning,
-)
-from weaviate_cli.version import (
-    tested_server_versions as _tested_server_versions,
-)
+from weaviate_cli.version import check_server_version
 
 
 @pytest.mark.parametrize("leaf_json", [True, False])
@@ -302,33 +298,63 @@ def test_emit_error_keeps_diagnostics_on_selected_stream(capsys, json_output):
     assert payload["metadata"]["exit_code"] == 2
 
 
-def _version_offset(pin: str, minor_delta: int, patch: int) -> str:
-    major, minor, *_ = (int(part) for part in pin.split("."))
-    return f"{major}.{minor + minor_delta}.{patch}"
+@pytest.mark.parametrize("version", ["1.31.2", "1.40.7"])
+def test_check_server_version_refuses_servers_below_minimum(version):
+    with pytest.raises(CLIError) as raised:
+        check_server_version(version)
+    error = raised.value
+    assert error.code == "UNSUPPORTED_SERVER_VERSION"
+    assert error.exit_code == ExitCode.CONNECTIVITY
+    assert error.details == {
+        "server_version": version,
+        "minimum_server_version": "1.41.0",
+    }
 
 
 @pytest.mark.parametrize(
-    ("version", "expects_warning"),
-    [
-        (_version_offset(_tested_server_versions()[0], -1, 17), True),
-        (_version_offset(_tested_server_versions()[0], 0, 0), False),
-        (_version_offset(_tested_server_versions()[-1], 0, 99), False),
-        (_version_offset(_tested_server_versions()[-1], 1, 0), True),
-        (None, False),
-        ("not-a-version", False),
-    ],
+    "version", ["1.41.0-rc.1", "1.41.0", "1.41.99", "0.0.0", None, "not-a-version"]
 )
-def test_compatibility_warning_uses_tested_minor_window(version, expects_warning):
-    warning = compatibility_warning(version)
-    if expects_warning:
-        assert warning is not None and version in warning
-    else:
-        assert warning is None
+def test_check_server_version_accepts_supported_or_unknown_versions(version):
+    assert check_server_version(version) is None
+
+
+def test_sdk_startup_refusal_classifies_as_unsupported_server_version():
+    error = classify_exception(
+        WeaviateStartUpError(
+            "Weaviate version 1.31.2 is not supported. "
+            "Please use Weaviate version 1.32.0 or higher."
+        )
+    )
+    assert error.code == "UNSUPPORTED_SERVER_VERSION"
+    assert error.exit_code == ExitCode.CONNECTIVITY
+    assert "1.41.0" in error.message and "1.32.0" not in error.message
+    assert error.details == {
+        "server_version": "1.31.2",
+        "minimum_server_version": "1.41.0",
+    }
+
+
+def test_check_server_version_warns_on_newer_minor():
+    warning = check_server_version("1.42.0")
+    assert warning is not None
+    assert "1.41.x" in warning and "1.42.0" in warning
+    assert "newer weaviatectl" in warning
+
+
+def test_unsupported_server_refuses_command_before_request(mock_target, invoke_json):
+    client = mock_target.client
+    client._connection.server_version = "1.40.7"
+    _, envelope = invoke_json("role get role1", expect_exit=5)
+    assert envelope["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
+    assert envelope["error"]["details"]["server_version"] == "1.40.7"
+    client._connection.get.assert_not_called()
+    client.get_meta.assert_not_called()
+    client.close.assert_called_once()
 
 
 @pytest.mark.parametrize("status", [200, 404])
 def test_server_version_warning_preserves_exit_code(mock_target, invoke_json, status):
-    version = _version_offset(_tested_server_versions()[-1], 1, 0)
+    version = "1.42.0"
     client = mock_target.client
     client._connection.server_version = version
     response = client._connection.get.return_value

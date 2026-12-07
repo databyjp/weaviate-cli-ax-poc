@@ -31,7 +31,7 @@ def make_shard(collection: str, name: str, objects: int) -> Shard:
 
 
 def make_node(name: str, status: str, shards: list[Shard]) -> Node:
-    return Node(name, shards, status, "1.26.13")
+    return Node(name, shards, status, "1.41.0")
 
 
 @pytest.fixture

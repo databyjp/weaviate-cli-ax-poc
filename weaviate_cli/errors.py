@@ -216,6 +216,12 @@ def _classify_exception_inner(  # noqa: C901
             WeaviateGRPCUnavailableError,
         ),
     ):
+        if isinstance(exc, WeaviateStartUpError):
+            from weaviate_cli.version import unsupported_startup_error
+
+            unsupported = unsupported_startup_error(exc)
+            if unsupported is not None:
+                return unsupported
         return CLIError(
             code="CONNECTION_FAILED",
             message=str(exc) or "Failed to connect to Weaviate.",

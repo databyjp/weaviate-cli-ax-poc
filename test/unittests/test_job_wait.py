@@ -35,7 +35,7 @@ def test_invalid_job_options_do_not_connect(
     mock_target.config.get_async_client.assert_not_called()
 
 
-@pytest.mark.parametrize("restore,server", [(False, "1.40.7"), (True, "1.42.0")])
+@pytest.mark.parametrize("restore,server", [(False, "1.41.0"), (True, "1.42.0")])
 def test_wait_for_existing_backup_at_selected_location(
     mock_target, invoke_json, restore, server
 ):
@@ -81,6 +81,17 @@ def test_wait_for_existing_backup_at_selected_location(
     client.close.assert_awaited_once()
     client.backup.create.assert_not_called()
     client.backup.restore.assert_not_called()
+
+
+def test_wait_refuses_unsupported_server_before_polling(mock_target, invoke_json):
+    client = _async_client()
+    client._connection.server_version = "1.40.7"
+    client.backup.get_create_status = AsyncMock()
+    mock_target.config.get_async_client.return_value = client
+    _, payload = invoke_json("--json backup get job --wait-seconds 15", expect_exit=5)
+    assert payload["error"]["code"] == "UNSUPPORTED_SERVER_VERSION"
+    client.backup.get_create_status.assert_not_awaited()
+    client.close.assert_awaited_once()
 
 
 @pytest.mark.parametrize(

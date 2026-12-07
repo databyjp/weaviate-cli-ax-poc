@@ -8,6 +8,7 @@ from click.core import ParameterSource
 from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.sdk_warnings import prepare_sdk
+from weaviate_cli.version import check_connected_server_version
 
 
 def _completion_config(ctx: click.Context) -> ConfigManager | None:
@@ -36,6 +37,7 @@ def role_name_complete(
         prepare_sdk()
 
         with closing(config.get_client()) as client:
+            check_connected_server_version(client)
             roles = client.roles.list_all().values()
             return [
                 role.name for role in roles if incomplete.lower() in role.name.lower()
@@ -55,6 +57,7 @@ def collection_name_complete(
         from weaviate_cli.managers.collection_manager import CollectionManager
 
         with closing(config.get_client()) as client:
+            check_connected_server_version(client)
             names = CollectionManager(client).get_all_collections()
             return [name for name in names if incomplete.lower() in name.lower()]
     except Exception:

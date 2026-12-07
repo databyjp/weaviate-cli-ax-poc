@@ -23,6 +23,7 @@ from weaviate_cli.runtime import (
     RuntimeContext,
     emit_success,
 )
+from weaviate_cli.version import minimum_server_version, tested_server_versions
 
 
 def _param_type_label(param: click.Parameter) -> str:
@@ -181,7 +182,7 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
         "- Use `*` for an unrestricted selector; an empty string is rejected. If you supply `roles.scope`, also supply `roles.role` (use `*` for all roles). Otherwise Weaviate ignores the supplied scope and a check can succeed for a different permission.",
         "- `role check-permission` exits 0 when the query completes. In scripts, read `data.has_permissions` from `--json`; false can also mean the named role does not exist.",
         "- The default anonymous local stack does not enable RBAC. Use the RBAC setup in `weaviatectl guide local` before trying the role or group commands.",
-        "- `role get` and `role list` show assigned permissions, not effective access. `manage_namespaces` can appear on 1.39; submitting it requires 1.40.0 or later. Include an explicit `namespaces.namespace` selector. Granting it does not enable or license namespaces.",
+        "- `role get` and `role list` show assigned permissions, not effective access. `manage_namespaces` requires an explicit `namespaces.namespace` selector. Granting it does not enable or license namespaces.",
         "",
     ),
     "alias": (
@@ -207,10 +208,10 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
         "- `collection list` and `status` count only the collections Weaviate returns to your identity. A successful result can be empty because the cluster has no collections or Weaviate filtered them out.",
         "- To update a collection, run `collection get NAME --no-json` to export the complete definition. Edit it, then use `collection update NAME --definition-file PATH --dry-run` to preview or omit `--dry-run` to submit it. The CLI does not merge a patch. `--validate` checks input and target naming, not server acceptance.",
         "- For `collection add-vector --from-json` or `--from-file`, pass the contents of `vectorConfig`, not the outer object. With an explicit VECTOR_NAME, pass only that vector's config.",
-        '- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`. Always configure vectors per collection in `vectorConfig` rather than legacy top-level `vectorizer`. If mixing body-only precomputed vectors with managed `text2vec-transformers`, set `"vectorizeClassName": false` (`properties`/`source_properties` alone still prepends the collection name).',
+        '- **Named vectors (`vectorConfig`):** Weaviate ignores `DEFAULT_VECTORIZER_MODULE`. Always configure vectors per collection in `vectorConfig` rather than legacy top-level `vectorizer`. If mixing body-only precomputed vectors with managed `text2vec-transformers`, set `"vectorizeClassName": false` (`properties`/`source_properties` alone still prepends the collection name).',
         '- **Property indexes & tokenization:** On `text`, Weaviate enables `indexFilterable` and `indexSearchable` by default. Use `"tokenization": "field"` (with `"indexSearchable": false` if not BM25-searched) for IDs, SKUs, and categories; `"lowercase"` to preserve punctuation; and disable both on display-only or vector-only properties. Weaviate leaves `indexRangeFilters` off (`false`) by default — enable it on scalar `int`, `number`, and `date` properties used with `<`, `<=`, `>`, `>=` (not `*_array`).',
-        "- **Vector indexes, quantization & filtered HNSW:** Use `flat` for small collections/tenants, `hnsw` + `rq` (`bits: 8`, or `bits: 4` on 1.40+ HNSW only) for larger in-RAM indexes, and `hfresh` (GA 1.38, disk postings; use 1-bit RQ on Weaviate 1.39 through 1.41; cosine or L2) when RAM is tight with SSD I/O. Once enabled, quantization cannot be disabled in place and RQ bit width cannot change. Weaviate defaults HNSW filtering to `acorn`; switch to `pathseer` (1.40+) in place via `collection update` without reindexing for heavy or low-selectivity filters.",
-        "- **In-place evolution, TTL & aliases:** Drop unused inverted indexes via `collection delete-property-index`. `collection add-vector` does not backfill existing objects. On Weaviate 1.40.0 or later, `collection delete-vector` irreversibly deletes the index and stored embeddings in the background — wait until `collection get` no longer lists the vector before reusing its name. Configure `objectTtlConfig` at creation (requires `OBJECTS_TTL_DELETE_SCHEDULE` on the server). For incompatible schema changes, backfill a new collection and swap with `weaviatectl alias update`.",
+        "- **Vector indexes, quantization & filtered HNSW:** Use `flat` for small collections/tenants, `hnsw` + `rq` (`bits: 8`, or `bits: 4` for HNSW only) for larger in-RAM indexes, and `hfresh` (disk postings; uses 1-bit RQ; cosine or L2) when RAM is tight with SSD I/O. Once enabled, quantization cannot be disabled in place and RQ bit width cannot change. Weaviate defaults HNSW filtering to `acorn`; switch to `pathseer` in place via `collection update` without reindexing for heavy or low-selectivity filters.",
+        "- **In-place evolution, TTL & aliases:** Drop unused inverted indexes via `collection delete-property-index`. `collection add-vector` does not backfill existing objects. `collection delete-vector` irreversibly deletes the index and stored embeddings in the background — wait until `collection get` no longer lists the vector before reusing its name. Configure `objectTtlConfig` at creation (requires `OBJECTS_TTL_DELETE_SCHEDULE` on the server). For incompatible schema changes, backfill a new collection and swap with `weaviatectl alias update`.",
         "",
     ),
     "export": _job_notes("export"),
@@ -218,7 +219,7 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
         "## Local Docker best practices",
         f"- **Managed Compose & pinned image:** Use `weaviatectl local start` (`cr.weaviate.io/semitechnologies/weaviate:latest` + multi-arch `snowflake-snowflake-arctic-embed-m-v1.5-onnx`, or `--vectorizer none`) or `weaviatectl local template` (pinned to `{WEAVIATE_PINNED_VERSION}`) rather than hand-writing legacy Docker Hub Compose files.",
         "- **Staying on the latest release:** By default, `weaviatectl local start` only pulls missing images, so a previously cached `:latest` tag can be stale. Pass `weaviatectl local start --pull` to refresh images, or check the [release matrix](https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases) and [GitHub releases](https://github.com/weaviate/weaviate/releases) to pin the latest compatible server + SDK pair in `local template`.",
-        "- **Weaviate 1.40+ server env notes:** `DEFAULT_VECTORIZER_MODULE` is ignored in 1.40+. Set `AUTOSCHEMA_ENABLED=false` for explicit schemas (Weaviate enables auto-schema by default; `weaviatectl local template` sets it to `false`). Self-hosted Weaviate defaults `DEFAULT_QUANTIZATION` to `none` (set `rq-8` or `rq-4` to opt new HNSW indexes in). `LIMIT_RESOURCES=true` can override `GOMEMLIMIT` and sets a soft Go runtime cap only (not sidecars or OS page cache).",
+        "- **Server env notes:** Weaviate ignores `DEFAULT_VECTORIZER_MODULE`. Set `AUTOSCHEMA_ENABLED=false` for explicit schemas (Weaviate enables auto-schema by default; `weaviatectl local template` sets it to `false`). Self-hosted Weaviate defaults `DEFAULT_QUANTIZATION` to `none` (set `rq-8` or `rq-4` to opt new HNSW indexes in). `LIMIT_RESOURCES=true` can override `GOMEMLIMIT` and sets a soft Go runtime cap only (not sidecars or OS page cache).",
         "- **Local access:** Both defaults publish only to host loopback and allow anonymous access. Both enable `/v1/mcp`; easy `local start` enables MCP writes, while `local template` leaves them off. That switch does not restrict REST or gRPC writes. See `weaviatectl guide mcp` to opt in.",
         "",
         "## Configure a fresh local stack",
@@ -276,7 +277,7 @@ _TOPIC_NOTES: dict[str, tuple[str, ...]] = {
     ),
     "mcp": (
         "## Native Weaviate MCP (`/v1/mcp`)",
-        "- **Built-in server:** Available directly on Weaviate v1.37.1+ via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (off by default on bare self-hosted Weaviate; enabled by default on Weaviate Cloud, easy `weaviatectl local start`, and the exported `local template`).",
+        "- **Built-in server:** Built into Weaviate, served via Streamable HTTP at `<WEAVIATE_URL>/v1/mcp` (off by default on bare self-hosted Weaviate; enabled by default on Weaviate Cloud, easy `weaviatectl local start`, and the exported `local template`).",
         "- **Exposed tools:** `weaviate-collections-get-config`, `weaviate-tenants-list`, `weaviate-query-hybrid`, and, with MCP write access, `weaviate-objects-upsert`.",
         '- **Auth & write access:** `/v1/mcp` inherits cluster auth and RBAC. The exported `local template` sets `MCP_SERVER_WRITE_ACCESS_ENABLED: "false"`; easy `local start` sets it to `"true"`. If MCP clients need object writes, change the template setting to `"true"` before startup, or recreate the Weaviate container with the updated Compose file. Turning off MCP writes does not secure anonymous access or restrict REST/gRPC writes.',
         "- **Secret safety (`weaviatectl` default):** When auth comes from the `WEAVIATE_API_KEY` environment variable, `weaviatectl mcp config` emits `${WEAVIATE_API_KEY}` (or `${env:WEAVIATE_API_KEY}` for Cursor and VS Code) so credentials are not printed or committed. When auth comes from `--env-file`, `--config-file`, or `--api-key`, the default snippet omits `Authorization` (with a warning on `stderr`) so clients do not substitute an unrelated ambient key; pass `--include-key` only when explicitly embedding a key into a gitignored client config.",
@@ -320,10 +321,16 @@ def render_guide_markdown(
         ]
         return "\n".join(lines).rstrip() + "\n"
 
+    tested_minor = minimum_server_version().rsplit(".", 1)[0]
     lines: list[str] = [
         f"# weaviatectl guide (v{__version__})",
         "",
         "Agent-first CLI for Weaviate cluster lifecycle, DDL, and operational administration.",
+        "",
+        f"**Requires Weaviate {tested_minor}+** (tested against {tested_minor}.x). "
+        "The check compares major and minor versions, so prereleases of the target series pass. "
+        "SDK commands on older series exit 5 with "
+        "`UNSUPPORTED_SERVER_VERSION`; upgrade the cluster rather than downgrading the CLI.",
         "",
         "## Scope & surface boundaries",
         "- **CLI (`weaviatectl`)**: Local Docker (`local`) and Weaviate Cloud (`cloud`, via `wcloud`) lifecycle, cluster status, collections, tenants, aliases, nodes, shards, replication, backups, exports, roles, users, and OIDC groups.",
@@ -332,8 +339,8 @@ def render_guide_markdown(
         "## Modern Weaviate baseline",
         "- **Versions & live docs:** Check the running server with `weaviatectl status` before choosing APIs. For new deployments or upgrades, check the [release matrix](https://docs.weaviate.io/weaviate/release-notes#weaviate-database-and-client-releases) (or [GitHub releases](https://github.com/weaviate/weaviate/releases)) for the latest stable server + SDK pair, pull from `cr.weaviate.io/semitechnologies/weaviate` (not Docker Hub), and use [Hosted Docs MCP](https://docs.weaviate.io/weaviate/mcp/docs-mcp-server) when available.",
         f"- **Local images:** Use `weaviatectl local start` (`:latest`; pass `--pull` to refresh a cached tag) or `weaviatectl local template` (pinned `{WEAVIATE_PINNED_VERSION}`) with native `/v1/mcp` enabled rather than legacy Docker Hub Compose files.",
-        "- **Named vectors (`vectorConfig`):** Weaviate 1.40+ ignores `DEFAULT_VECTORIZER_MODULE`; configure vectors per collection in `vectorConfig` instead of legacy top-level `vectorizer`. See `weaviatectl guide collection` for a REST JSON and Python SDK example.",
-        "- **Indexing & filters:** Prefer `hnsw` + Rotational Quantization (`rq` 8-bit, or 4-bit on 1.40+) for larger RAM-backed indexes, `hfresh` (GA 1.38) for disk-backed workloads, and `pathseer` (1.40+, switchable in place) for heavy/low-selectivity HNSW filters.",
+        "- **Named vectors (`vectorConfig`):** Weaviate ignores `DEFAULT_VECTORIZER_MODULE`; configure vectors per collection in `vectorConfig` instead of legacy top-level `vectorizer`. See `weaviatectl guide collection` for a REST JSON and Python SDK example.",
+        "- **Indexing & filters:** Prefer `hnsw` + Rotational Quantization (`rq` 8-bit, or 4-bit on HNSW) for larger RAM-backed indexes, `hfresh` (1-bit RQ) for disk-backed workloads, and `pathseer` (switchable in place) for heavy/low-selectivity HNSW filters.",
         "- **Topic best practices:** Run `weaviatectl guide <topic>` (`collection`, `local`, `tenant`, `alias`, `node`, `mcp`, `cloud`, `backup`) for version-current rules and gotchas.",
         "",
         f"## {CONNECTION_PRECEDENCE_TEXT}",
@@ -460,6 +467,8 @@ def guide_command(
         target_path = f"weaviatectl {topic}" if topic else "weaviatectl"
         schema_data = {
             "version": __version__,
+            "minimum_server_version": minimum_server_version(),
+            "tested_server_versions": list(tested_server_versions()),
             "topic": topic,
             "schema": introspect_command(target_cmd, path=target_path),
         }

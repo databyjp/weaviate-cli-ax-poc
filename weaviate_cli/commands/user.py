@@ -36,7 +36,7 @@ expires_at_option = click.option(
     "--expires-at",
     type=_parse_expiry,
     metavar="TIMESTAMP",
-    help="Set DB-user expiry to an ISO 8601 timestamp (e.g. 2030-01-31T12:00:00Z). Requires licensed Weaviate 1.41+.",
+    help="Set DB-user expiry to an ISO 8601 timestamp (e.g. 2030-01-31T12:00:00Z). Requires a licensed Weaviate cluster.",
 )
 
 
@@ -285,7 +285,7 @@ def get_user_cli(
 @click.option(
     "--clear-expiry",
     is_flag=True,
-    help="Remove DB-user expiry. Requires licensed Weaviate 1.41+.",
+    help="Remove DB-user expiry. Requires a licensed Weaviate cluster.",
 )
 @click.option(
     "--rotate-api-key",

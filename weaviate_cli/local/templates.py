@@ -60,7 +60,7 @@ def render_template_compose_yaml() -> str:
         '      MCP_SERVER_WRITE_ACCESS_ENABLED: "false"\n'
         "\n"
         "      # To run without a vectorizer, remove the two settings below, the weaviate\n"
-        "      # service's depends_on block, and the vectorizer service. Weaviate 1.40+ ignores\n"
+        "      # service's depends_on block, and the vectorizer service. Weaviate ignores\n"
         "      # DEFAULT_VECTORIZER_MODULE; configure vectorConfig per collection.\n"
         "      # See `weaviatectl guide collection` for the same named vector in REST JSON and Python.\n"
         '      ENABLE_MODULES: "text2vec-transformers"\n'
@@ -68,7 +68,7 @@ def render_template_compose_yaml() -> str:
         "\n"
         "      # Indexing, quantization, memory & Object TTL (optional):\n"
         '      # ASYNC_INDEXING: "true"\n'
-        '      # DEFAULT_QUANTIZATION: "rq-8"  # or "rq-4" (1.40+, HNSW only); bare self-hosted Weaviate defaults to "none"\n'
+        '      # DEFAULT_QUANTIZATION: "rq-8"  # or "rq-4" (HNSW only); bare self-hosted Weaviate defaults to "none"\n'
         '      # LIMIT_RESOURCES: "true"       # soft Go memory limit (can override GOMEMLIMIT)\n'
         '      # OBJECTS_TTL_DELETE_SCHEDULE: "@every 1h"\n'
         "\n"
@@ -86,7 +86,7 @@ def render_template_compose_yaml() -> str:
         '      # AUTHORIZATION_RBAC_ENABLED: "true"\n'
         '      # AUTHORIZATION_RBAC_ROOT_USERS: "admin"\n'
         "\n"
-        "      # Dynamic runtime configuration overrides (optional, Weaviate v1.30+):\n"
+        "      # Dynamic runtime configuration overrides (optional):\n"
         '      # RUNTIME_OVERRIDES_ENABLED: "true"\n'
         '      # RUNTIME_OVERRIDES_PATH: "/etc/weaviate/runtime-overrides.yaml"\n'
         '      # RUNTIME_OVERRIDES_LOAD_INTERVAL: "30s"\n'

@@ -1,3 +1,4 @@
+import inspect
 from functools import partial
 
 import click
@@ -32,9 +33,13 @@ from weaviate_cli.runtime import (
     RuntimeContext,
     resolve_json_output,
 )
+from weaviate_cli.version import minimum_server_version
 
 _CONNECTION_HELP = "\n".join(connection_precedence(markdown=False))
 ROOT_HELP = f"""Weaviate CLI for cluster lifecycle (local Docker & Weaviate Cloud), DDL, and admin.
+
+Requires Weaviate {{tested_minor}}+ (tested against {{tested_minor}}.x). The check compares
+major and minor versions, so prereleases of the target series pass.
 
 Scope: manages local Docker clusters, Weaviate Cloud provisioning (via wcloud),
 collections, tenants, aliases, nodes, shards, replication, backups, exports,
@@ -54,14 +59,33 @@ Weaviate's native MCP endpoint (/v1/mcp) or an SDK.
 """
 
 
+class _RootGroup(AXGroup):
+    """Fill the server requirement into root help when help is rendered."""
+
+    def format_help_text(
+        self, ctx: click.Context, formatter: click.HelpFormatter
+    ) -> None:
+        minimum = minimum_server_version()
+        text = (
+            inspect.cleandoc(self.help or "")
+            .partition("\f")[0]
+            .replace("{tested_minor}", minimum.rsplit(".", 1)[0])
+        )
+        formatter.write_paragraph()
+        with formatter.indentation():
+            formatter.write_text(text)
+
+
 def print_version(ctx: click.Context, param: click.Parameter, value: bool) -> None:
     if not value or ctx.resilient_parsing:
         return
-    click.echo(f"weaviatectl version {__version__}")
+    click.echo(
+        f"weaviatectl version {__version__} (Weaviate {minimum_server_version()}+)"
+    )
     ctx.exit()
 
 
-@click.group(cls=AXGroup, help=ROOT_HELP)
+@click.group(cls=_RootGroup, help=ROOT_HELP)
 @click.option(
     "--url",
     required=False,
