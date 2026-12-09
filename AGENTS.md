@@ -17,7 +17,7 @@ make test           # Run unit tests
 | Command | What it does |
 |---------|--------------|
 | `make format` | Ruff formatter on `weaviate_cli/` and `test/` |
-| `make lint` | Check Ruff lint rules and formatting without writing files |
+| `make lint` | Check Ruff rules, formatting, and the Import Linter contracts in `pyproject.toml` without changing source files |
 | `make typecheck` | Run BasedPyright on the CLI and tests using the active Python environment |
 | `make deadcode` | Report possibly unused code in the CLI and tests with Vulture (advisory) |
 | `make depcheck` | Check imports in the shipped `weaviate_cli` package against declared dependencies with deptry (optional) |

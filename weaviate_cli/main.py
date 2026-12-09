@@ -21,13 +21,13 @@ from weaviate_cli.commands.shard import shard_group
 from weaviate_cli.commands.status import status_command
 from weaviate_cli.commands.tenant import tenant_group
 from weaviate_cli.commands.user import user_group
+from weaviate_cli.config import ConfigManager, connection_options
 from weaviate_cli.help_text import (
     CONNECTION_PRECEDENCE_TEXT,
     OUTPUT_AND_EXIT_CODES_TEXT,
     connection_precedence,
     exit_codes,
 )
-from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.runtime import (
     AXGroup,
     RuntimeContext,

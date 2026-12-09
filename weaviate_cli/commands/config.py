@@ -6,7 +6,7 @@ from typing import Any
 
 import click
 
-from weaviate_cli.managers.config_manager import ConfigManager
+from weaviate_cli.config import ConfigManager
 from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,

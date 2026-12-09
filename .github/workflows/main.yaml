@@ -23,7 +23,7 @@ jobs:
           pins=$(jq -c . weaviate_cli/server_versions.json)
           echo "versions=$pins" >> "$GITHUB_OUTPUT"
       - run: pip install -r requirements-dev.txt
-      - name: Check lint and formatting with Ruff
+      - name: Check lint, formatting, and import contracts
         run: make lint
       - name: Check types with Pyright
         run: make typecheck

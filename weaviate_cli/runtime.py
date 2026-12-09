@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Callable, Generator, Sequence
+from collections.abc import Callable, Generator, MutableMapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from typing import (
@@ -28,7 +28,7 @@ from weaviate_cli.version import check_connected_server_version
 if TYPE_CHECKING:
     from weaviate import WeaviateClient
 
-    from weaviate_cli.managers.config_manager import ConfigManager
+    from weaviate_cli.config import ConfigManager
 
 HELP_OPTION_NAMES = ["-h", "--help"]
 DEFAULT_CONTEXT_SETTINGS: dict[str, Any] = {"help_option_names": HELP_OPTION_NAMES}
@@ -509,7 +509,16 @@ class AXGroup(click.Group):
 
     def __init__(
         self,
-        *args: Any,
+        name: str | None = None,
+        commands: MutableMapping[str, click.Command]
+        | Sequence[click.Command]
+        | None = None,
+        invoke_without_command: bool = False,
+        no_args_is_help: bool | None = None,
+        subcommand_metavar: str | None = None,
+        chain: bool = False,
+        result_callback: Callable[..., object] | None = None,
+        *,
         default_requires_sdk: bool = True,
         default_loads_config: bool = True,
         **kwargs: Any,
@@ -520,7 +529,16 @@ class AXGroup(click.Group):
         if kwargs.get("context_settings"):
             context_settings.update(kwargs["context_settings"])
         kwargs["context_settings"] = context_settings
-        super().__init__(*args, **kwargs)
+        super().__init__(
+            name=name,
+            commands=commands,
+            invoke_without_command=invoke_without_command,
+            no_args_is_help=no_args_is_help,
+            subcommand_metavar=subcommand_metavar,
+            chain=chain,
+            result_callback=result_callback,
+            **kwargs,
+        )
 
     def format_epilog(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
         super().format_epilog(ctx, formatter)

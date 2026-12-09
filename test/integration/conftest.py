@@ -16,7 +16,7 @@ from weaviate_cli.managers.config_manager import ConfigManager
 
 @pytest.fixture
 def invoke_cli():
-    runner = CliRunner(mix_stderr=False)
+    runner = CliRunner()
 
     def invoke(
         args: str | Sequence[str],

@@ -5,8 +5,8 @@ from contextlib import closing
 import click
 from click.core import ParameterSource
 
+from weaviate_cli.config import ConfigManager, connection_options
 from weaviate_cli.errors import CLIError
-from weaviate_cli.managers.config_manager import ConfigManager, connection_options
 from weaviate_cli.sdk_warnings import prepare_sdk
 from weaviate_cli.version import check_connected_server_version
 

@@ -28,3 +28,107 @@ filterwarnings = [
 include = ["weaviate_cli", "test"]
 pythonVersion = "3.11"
 typeCheckingMode = "recommended"
+
+[tool.importlinter]
+root_package = "weaviate_cli"
+include_external_packages = true
+exclude_type_checking_imports = false
+
+[[tool.importlinter.contracts]]
+id = "commands-at-edge"
+name = "Operations and input modules do not depend on the Click command machinery"
+type = "forbidden"
+source_modules = [
+    "weaviate_cli.managers",
+    "weaviate_cli.specs",
+    "weaviate_cli.config",
+    "weaviate_cli.local",
+    "weaviate_cli.cloud",
+    "weaviate_cli.credentials",
+]
+forbidden_modules = [
+    "weaviate_cli.main",
+    "weaviate_cli.commands",
+    "weaviate_cli.runtime",
+    "weaviate_cli.completion",
+    "weaviate_cli.formatting",
+    "weaviate_cli.identifiers",
+    "weaviate_cli.help_text",
+]
+
+[[tool.importlinter.contracts]]
+id = "offline-specs"
+name = "Input specs do not reach configuration, managers or lifecycle implementations"
+type = "forbidden"
+source_modules = ["weaviate_cli.specs"]
+forbidden_modules = [
+    "weaviate_cli.config",
+    "weaviate_cli.managers",
+    "weaviate_cli.cloud",
+    "weaviate_cli.local",
+    "weaviate_cli.credentials",
+    "weaviate_cli.sdk_warnings",
+]
+
+[[tool.importlinter.contracts]]
+id = "separate-backends"
+name = "Local Docker and cloud lifecycle implementations are independent"
+type = "independence"
+modules = [
+    "weaviate_cli.cloud",
+    "weaviate_cli.local",
+]
+
+[[tool.importlinter.contracts]]
+id = "resolve-before-connect"
+name = "Resolving config and parsing dotenv do not depend on ConfigManager or client construction"
+type = "forbidden"
+source_modules = [
+    "weaviate_cli.config.resolve",
+    "weaviate_cli.config.dotenv",
+]
+forbidden_modules = [
+    "weaviate_cli.config.client_factory",
+    "weaviate_cli.config.manager",
+]
+
+[[tool.importlinter.contracts]]
+id = "shims-for-external-callers"
+name = "In-tree production code does not import legacy compatibility modules"
+type = "protected"
+protected_modules = [
+    "weaviate_cli.managers.config_manager",
+    "weaviate_cli.managers.local_manager",
+    "weaviate_cli.managers.cloud_manager",
+]
+allowed_importers = []
+
+# The shared exception classifier imports Click and SDK exceptions lazily.
+[[tool.importlinter.contracts]]
+id = "no-click-outside-edge"
+name = "Operations, config, and specs do not depend on Click"
+type = "forbidden"
+source_modules = [
+    "weaviate_cli.managers",
+    "weaviate_cli.specs",
+    "weaviate_cli.config",
+    "weaviate_cli.local",
+    "weaviate_cli.cloud",
+    "weaviate_cli.credentials",
+]
+forbidden_modules = ["click"]
+ignore_imports = ["weaviate_cli.errors -> click"]
+
+[[tool.importlinter.contracts]]
+id = "no-sdk-in-offline-modules"
+name = "Specs, pure config, credentials, and cloud do not depend on the SDK"
+type = "forbidden"
+source_modules = [
+    "weaviate_cli.specs",
+    "weaviate_cli.config.resolve",
+    "weaviate_cli.config.dotenv",
+    "weaviate_cli.credentials",
+    "weaviate_cli.cloud",
+]
+forbidden_modules = ["weaviate"]
+ignore_imports = ["weaviate_cli.errors -> weaviate"]

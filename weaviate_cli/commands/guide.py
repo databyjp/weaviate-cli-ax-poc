@@ -8,6 +8,7 @@ from typing import Any
 import click
 
 from weaviate_cli import __version__
+from weaviate_cli.cloud import FREE_TIER_LIMITS_SUMMARY
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.help_text import (
     CONNECTION_PRECEDENCE_TEXT,
@@ -16,7 +17,6 @@ from weaviate_cli.help_text import (
     exit_codes,
 )
 from weaviate_cli.local.templates import WEAVIATE_PINNED_VERSION
-from weaviate_cli.managers.cloud_manager import FREE_TIER_LIMITS_SUMMARY
 from weaviate_cli.runtime import (
     CommandContext,
     ConfiguredCommand,
@@ -33,8 +33,8 @@ def _param_type_label(param: click.Parameter) -> str:
     return getattr(ptype, "name", str(ptype)).lower()
 
 
-def _serialize_param(param: click.Parameter) -> dict[str, Any]:
-    info: dict[str, Any] = {
+def _serialize_param(param: click.Parameter, ctx: click.Context) -> dict[str, object]:
+    info: dict[str, object] = {
         "name": param.name,
         "required": bool(param.required),
         "multiple": bool(param.multiple),
@@ -48,7 +48,7 @@ def _serialize_param(param: click.Parameter) -> dict[str, Any]:
         if param.help:
             info["help"] = param.help
     elif isinstance(param, click.Argument):
-        info["metavar"] = param.make_metavar()
+        info["metavar"] = param.make_metavar(ctx)
     return info
 
 
@@ -58,15 +58,16 @@ def introspect_command(
     path: str = "weaviatectl",
 ) -> dict[str, Any]:
     """Build a drift-free, machine-readable schema for a Click command or group."""
-    arguments: list[dict[str, Any]] = []
-    options: list[dict[str, Any]] = []
+    ctx = click.Context(cmd)
+    arguments: list[dict[str, object]] = []
+    options: list[dict[str, object]] = []
     for param in cmd.params:
         if isinstance(param, click.Argument):
-            arguments.append(_serialize_param(param))
+            arguments.append(_serialize_param(param, ctx))
         elif isinstance(param, click.Option):
             if param.name == "help":
                 continue
-            options.append(_serialize_param(param))
+            options.append(_serialize_param(param, ctx))
 
     node: dict[str, Any] = {
         "name": cmd.name or path,
@@ -98,8 +99,9 @@ def _first_line(text: str | None) -> str:
 
 
 def _format_command_signature(cmd: click.Command, path: str) -> str:
+    ctx = click.Context(cmd)
     arg_parts = [
-        param.make_metavar()
+        param.make_metavar(ctx)
         for param in cmd.params
         if isinstance(param, click.Argument)
     ]

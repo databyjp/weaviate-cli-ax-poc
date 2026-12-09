@@ -43,7 +43,7 @@ results["import_weaviate_modules"] = [
     m for m in sys.modules if m == "weaviate" or m.startswith("weaviate.")
 ]
 
-runner = CliRunner(mix_stderr=False)
+runner = CliRunner()
 for case in json.load(sys.stdin):
     blocked.clear()
     result = runner.invoke(main, case["args"], env=case["env"], prog_name="weaviatectl")

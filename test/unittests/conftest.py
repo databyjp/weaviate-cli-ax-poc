@@ -20,7 +20,7 @@ _JSONValue = dict[str, object] | list[object] | str | int | float | bool | None
 
 @pytest.fixture
 def cli_runner() -> CliRunner:
-    return CliRunner(mix_stderr=False)
+    return CliRunner()
 
 
 @pytest.fixture

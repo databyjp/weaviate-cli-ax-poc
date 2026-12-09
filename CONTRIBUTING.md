@@ -34,7 +34,7 @@ To contribute to Weaviate CLI you should have:
 With the virtual environment active, run:
 
 - `make format` to format the CLI and tests with Ruff.
-- `make lint` to check the Ruff rules in `pyproject.toml` and verify formatting without changing files.
+- `make lint` to check Ruff rules, formatting, and the Import Linter contracts in `pyproject.toml` without changing source files.
 - `make typecheck` to check the CLI and tests with BasedPyright in recommended mode, using the project baseline. This checks integration test code without running it. To check one file, run `basedpyright --pythonpath "$(command -v python)" test/integration/test_auth_integration.py`.
 - `make test` to run the unit suite without a cluster.
 - Optionally, run `make deadcode` for Vulture's advisory report on potentially unused code. Make exits nonzero if Vulture reports candidates or encounters a scan error.

@@ -16,6 +16,7 @@ format:
 lint:
 	ruff check weaviate_cli test
 	ruff format --check weaviate_cli test
+	lint-imports --no-cache
 
 typecheck:
 	basedpyright --pythonpath "$$(command -v python)"

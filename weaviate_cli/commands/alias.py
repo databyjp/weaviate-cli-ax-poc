@@ -117,8 +117,8 @@ def update_alias_cli(
 
     if dry_run:
         try:
-            ALIAS.convert(alias_name, None, app.click_ctx)
-            QUALIFIED_COLLECTION.convert(collection, None, app.click_ctx)
+            _ = ALIAS.convert(alias_name, None, app.click_ctx)
+            _ = QUALIFIED_COLLECTION.convert(collection, None, app.click_ctx)
         except click.BadParameter as exc:
             # Preview validates after parsing, so report a command error rather than a parser hint.
             raise classify_exception(exc) from exc

@@ -38,7 +38,7 @@ def unqualified_collections(
     return names
 
 
-class Identifier(click.ParamType):
+class Identifier(click.ParamType[str, str]):
     """Validate the entire argument before client acquisition; never rewrite its value."""
 
     def __init__(self, name: str, pattern: str):

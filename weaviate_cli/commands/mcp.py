@@ -7,8 +7,8 @@ from typing import Any, cast
 
 import click
 
+from weaviate_cli.config import ConfigManager
 from weaviate_cli.errors import CLIError, ExitCode
-from weaviate_cli.managers.config_manager import ConfigManager
 from weaviate_cli.managers.mcp_config import McpClientFormat, build_mcp_config
 from weaviate_cli.managers.status_manager import McpProbeFn, probe_mcp_endpoint
 from weaviate_cli.runtime import (
