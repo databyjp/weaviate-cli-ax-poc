@@ -39,7 +39,7 @@ def wcloud_ok(data: Any) -> CommandResult:
 
 
 def wcloud_error(
-    rc: int, code: str, message: str, *, details: dict | None = None
+    rc: int, code: str, message: str, *, details: dict[str, object] | None = None
 ) -> CommandResult:
     error = {"code": code, "message": message, "details": details}
     return CommandResult(rc, json.dumps({"error": error}), "")
@@ -79,10 +79,10 @@ def fake_named_vector(
 
 def fake_collection_config(
     *,
-    properties: Sequence = (),
-    references: Sequence = (),
+    properties: Sequence[object] = (),
+    references: Sequence[object] = (),
     vectorizer: str | None = None,
-    vector_config: dict | None = None,
+    vector_config: dict[str, SimpleNamespace] | None = None,
     vector_index_type: str | None = None,
     mt_enabled: bool = False,
     factor: int = 1,
@@ -98,27 +98,24 @@ def fake_collection_config(
     )
 
 
-def make_role(name: str = "custom", **permission_families: list) -> Role:
+def make_role(name: str = "custom") -> Role:
     from weaviate.rbac.models import Role
 
-    defaults = {
-        f"{family}_permissions": []
-        for family in [
-            "alias",
-            "cluster",
-            "collections",
-            "data",
-            "roles",
-            "users",
-            "backups",
-            "mcp",
-            "nodes",
-            "tenants",
-            "replicate",
-            "groups",
-        ]
-    }
-    return Role(name=name, **{**defaults, **permission_families})
+    return Role(
+        name=name,
+        alias_permissions=[],
+        cluster_permissions=[],
+        collections_permissions=[],
+        data_permissions=[],
+        roles_permissions=[],
+        users_permissions=[],
+        backups_permissions=[],
+        mcp_permissions=[],
+        nodes_permissions=[],
+        tenants_permissions=[],
+        replicate_permissions=[],
+        groups_permissions=[],
+    )
 
 
 def make_db_user(

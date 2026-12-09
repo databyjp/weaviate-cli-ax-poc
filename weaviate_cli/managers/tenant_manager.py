@@ -1,5 +1,6 @@
 import re
 from collections.abc import Sequence
+from typing import Literal, NotRequired, TypedDict
 
 from grpc import StatusCode
 from weaviate import WeaviateClient
@@ -36,15 +37,52 @@ _NORMALIZE_STATUS_MAP: dict[TenantActivityStatus, TenantActivityStatus] = {
 }
 
 
+class TenantRow(TypedDict):
+    name: str
+    activity_status: str
+
+
+class TenantSummary(TypedDict):
+    total: int
+    active: int
+    inactive: int
+    offloaded: int
+    offloading: int
+    onloading: int
+    returned: int
+    truncated: bool
+    total_unfiltered: NotRequired[int]
+
+
+class TenantListData(TypedDict):
+    tenants: list[TenantRow]
+    summary: TenantSummary
+    missing: NotRequired[list[str]]
+
+
+class _TenantUpdateSuccess(TypedDict):
+    status: Literal["success"]
+    tenants_updated: int
+    message: str
+
+
+class _TenantUpdatePending(TypedDict):
+    status: Literal["pending"]
+    pending: dict[str, str]
+    target_state: str
+    tenants_updated: int
+    message: str
+
+
 def _normalize_activity_status(status: TenantActivityStatus) -> TenantActivityStatus:
     return _NORMALIZE_STATUS_MAP.get(status, status)
 
 
 def _named_tenants(
     collection: Collection, names: list[str], *, require_all: bool = False
-) -> dict:
+) -> dict[str, Tenant]:
     # The SDK batch lookup hides RBAC-denied tenants; REST get_by_name preserves a denial.
-    found = {}
+    found: dict[str, Tenant] = {}
     for name in dict.fromkeys(names):
         tenant = collection.tenants.get_by_name(name)
         if tenant is not None:
@@ -152,7 +190,7 @@ class TenantManager:
         *,
         tenant_batch_size: int | None = None,
         state: str = "active",
-    ) -> dict:
+    ) -> dict[str, str | int]:
         """Create missing named tenants in request order and verify their activity status."""
         names = _mutation_names(tenants)
         col = self._require_mt_collection(collection)
@@ -215,11 +253,13 @@ class TenantManager:
                     exit_code=ExitCode.RUNTIME,
                 )
 
-    def delete_tenants(self, collection: str | None, tenants: Sequence[str]) -> dict:
+    def delete_tenants(
+        self, collection: str | None, tenants: Sequence[str]
+    ) -> dict[str, str | int]:
         """Delete only the requested tenants, after confirming every name exists."""
         names = _mutation_names(tenants)
         col = self._require_mt_collection(collection)
-        _named_tenants(col, names, require_all=True)
+        _ = _named_tenants(col, names, require_all=True)
         col.tenants.remove(names)
         remaining = _named_tenants(col, names)
         if remaining:
@@ -242,7 +282,7 @@ class TenantManager:
         state: str | None = None,
         prefix: str | None = None,
         limit: int | None = None,
-    ) -> dict:
+    ) -> TenantListData:
         """Return displayed tenant rows, counts before limiting, and any missing requested names."""
         if not collection:
             raise CLIError(
@@ -324,11 +364,11 @@ class TenantManager:
 
         truncated = len(displayed) < len(filtered)
 
-        tenants_data = [
+        tenants_data: list[TenantRow] = [
             {"name": name, "activity_status": tenant.activity_status.value}
             for name, tenant in displayed.items()
         ]
-        summary: dict = {
+        summary: TenantSummary = {
             "total": len(filtered),
             "active": counts[TenantActivityStatus.ACTIVE],
             "inactive": counts[TenantActivityStatus.INACTIVE],
@@ -340,7 +380,7 @@ class TenantManager:
         }
         if has_filter:
             summary["total_unfiltered"] = len(all_tenants)
-        payload: dict = {
+        payload: TenantListData = {
             "tenants": tenants_data,
             "summary": summary,
         }
@@ -354,7 +394,7 @@ class TenantManager:
         tenants: Sequence[str],
         *,
         state: str = "active",
-    ) -> dict:
+    ) -> _TenantUpdateSuccess | _TenantUpdatePending:
         """Update the named tenants, reporting offload/onload transitions as pending."""
         names = _mutation_names(tenants)
         col = self._require_mt_collection(collection)

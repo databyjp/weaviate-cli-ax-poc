@@ -92,9 +92,10 @@ def test_profile_origin_binding(url, grpc_url, key, expected, grpc_host):
     assert conn.config.get("headers") == (
         profile["headers"] if expected == "saved" else None
     )
+    profile_auth = profile["auth"]
+    assert isinstance(profile_auth, dict)
     assert (
-        profile["headers"] == {"X-Key": "private"}
-        and profile["auth"]["reader"] == "saved"
+        profile["headers"] == {"X-Key": "private"} and profile_auth["reader"] == "saved"
     )
 
 
@@ -350,7 +351,7 @@ def test_remote_plaintext_rejects_keys_and_headers(url, grpc, auth):
 
 
 # ConfigManager reads the selected files; the resolver owns precedence.
-def _write_profile(tmp_path: Path, data: dict) -> Path:
+def _write_profile(tmp_path: Path, data: dict[str, object]) -> Path:
     path = tmp_path / "profile.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     return path
@@ -414,25 +415,26 @@ def test_explicit_blank_option_never_selects_fallback(tmp_path, option):
 
 @pytest.mark.parametrize("target_kind", ["url", "env", "env_file"])
 def test_explicit_rest_target_ignores_unreadable_or_malformed_default_config(
-    tmp_path, target_kind
+    tmp_path: Path, target_kind: str
 ):
     default_cfg = tmp_path / ".config" / "weaviate" / "config.json"
     default_cfg.parent.mkdir(parents=True)
-    default_cfg.write_text("{broken json", encoding="utf-8")
+    _ = default_cfg.write_text("{broken json", encoding="utf-8")
 
     env_file = tmp_path / ".env"
-    env_file.write_text("WEAVIATE_URL=http://127.0.0.1:8080\n", encoding="utf-8")
+    _ = env_file.write_text("WEAVIATE_URL=http://127.0.0.1:8080\n", encoding="utf-8")
 
-    kwargs: dict = {"env": {"HOME": str(tmp_path)}}
+    env = {"HOME": str(tmp_path)}
+    options: dict[str, str] = {}
     if target_kind == "url":
-        kwargs["url"] = "http://127.0.0.1:8080"
+        options["url"] = "http://127.0.0.1:8080"
     elif target_kind == "env":
-        kwargs["env"]["WEAVIATE_URL"] = "http://127.0.0.1:8080"
+        env["WEAVIATE_URL"] = "http://127.0.0.1:8080"
     else:
-        kwargs["env_file"] = str(env_file)
+        options["env_file"] = str(env_file)
 
     # Malformed implicit default config is skipped when an explicit target is given.
-    cfg_bad_json = ConfigManager(**kwargs)
+    cfg_bad_json = ConfigManager(env=env, **options)
     assert cfg_bad_json.rest_base_url == "http://127.0.0.1:8080"
     assert cfg_bad_json.config_file_loaded is False
 
@@ -441,7 +443,7 @@ def test_explicit_rest_target_ignores_unreadable_or_malformed_default_config(
         "weaviate_cli.config.manager.open",
         side_effect=PermissionError(1, "Operation not permitted"),
     ):
-        cfg_perm = ConfigManager(**kwargs)
+        cfg_perm = ConfigManager(env=env, **options)
     assert cfg_perm.rest_base_url == "http://127.0.0.1:8080"
     assert cfg_perm.config_file_loaded is False
 
@@ -601,7 +603,7 @@ def test_sdk_forwards_only_origin_bound_credentials(tmp_path, async_client, peer
     ],
 )
 def test_profile_selects_auth(tmp_path, auth, user, key):
-    fields = {
+    fields: dict[str, object] = {
         "host": "localhost",
         "http_port": "8080",
         "grpc_port": "50051",

@@ -4,78 +4,14 @@ from __future__ import annotations
 
 import errno
 import sys
-from dataclasses import dataclass
-from enum import IntEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
+
+from weaviate_cli.error_types import CLIError as CLIError
+from weaviate_cli.error_types import ExitCode as ExitCode
+from weaviate_cli.error_types import ValidationIssue as ValidationIssue
 
 if TYPE_CHECKING:
     from grpc import StatusCode
-
-
-class ExitCode(IntEnum):
-    """Semantic exit codes shared across all CLI commands."""
-
-    OK = 0
-    RUNTIME = 1
-    USAGE = 2
-    AUTH = 3
-    NOT_FOUND = 4
-    CONNECTIVITY = 5
-
-
-@dataclass(frozen=True)
-class ValidationIssue:
-    """Single field-level validation finding returned as neutral evidence."""
-
-    path: str
-    code: str
-    message: str
-    hint: str | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "path": self.path,
-            "code": self.code,
-            "message": self.message,
-        }
-        if self.hint:
-            payload["hint"] = self.hint
-        return payload
-
-
-class CLIError(Exception):
-    """Structured error carrying a stable code, semantic exit code, and fix hint."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        *,
-        exit_code: ExitCode = ExitCode.RUNTIME,
-        hint: str | None = None,
-        issues: list[ValidationIssue] | tuple[ValidationIssue, ...] = (),
-        details: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(message)
-        self.code = code
-        self.message = message
-        self.exit_code = exit_code
-        self.hint = hint
-        self.issues = tuple(issues)
-        self.details = details
-
-    def to_dict(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "code": self.code,
-            "message": self.message,
-        }
-        if self.issues:
-            payload["issues"] = [issue.to_dict() for issue in self.issues]
-        if self.hint:
-            payload["hint"] = self.hint
-        if self.details:
-            payload["details"] = self.details
-        return payload
 
 
 def is_permission_denied_socket_error(exc: BaseException) -> bool:

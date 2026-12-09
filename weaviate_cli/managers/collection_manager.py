@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from grpc import StatusCode
+from weaviate.classes.config import IndexName
 from weaviate.client import WeaviateClient
 from weaviate.collections import Collection
 from weaviate.collections.classes.config import _CollectionConfigSimple
@@ -346,7 +347,7 @@ class CollectionManager:
         index_name: str,
     ) -> dict[str, Any]:
         """Drop an inverted index (searchable, filterable, or rangeFilters) from a property."""
-        index_map = {
+        index_map: dict[str, IndexName] = {
             "searchable": "searchable",
             "filterable": "filterable",
             "range-filters": "rangeFilters",
@@ -367,7 +368,7 @@ class CollectionManager:
         deleted = bool(
             col_obj.config.delete_property_index(
                 property_name=property_name,
-                index_name=resolved,  # type: ignore[arg-type]
+                index_name=resolved,
             )
         )
         return {

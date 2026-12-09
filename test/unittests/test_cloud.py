@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from test.unittests.conftest import parse_envelope
+from test.unittests.conftest import InvokeCLI, parse_envelope
 from test.unittests.fakes import FakeWcloud, make_executable, wcloud_error, wcloud_ok
 from weaviate_cli.cloud import (
     FREE_TIER_LIMITS,
@@ -376,7 +376,9 @@ def test_cloud_create_forwards_flags_and_drains_warning(fake_wcloud_bin, invoke_
     )
 
 
-def test_async_create_recovers_unexpected_key_instead_of_reporting_success(invoke_cli):
+def test_async_create_recovers_unexpected_key_instead_of_reporting_success(
+    invoke_cli: InvokeCLI,
+):
     manager = MagicMock()
     manager.create_cluster.return_value = {
         "id": "cluster-id",
@@ -385,10 +387,11 @@ def test_async_create_recovers_unexpected_key_instead_of_reporting_success(invok
     with patch("weaviate_cli.commands.cloud._make_manager", return_value=manager):
         result = invoke_cli(["cloud", "create"])
     payload = parse_envelope(result)
-    assert (
-        result.exit_code == 1 and payload["error"]["code"] == "UNEXPECTED_ONE_TIME_KEY"
-    )
-    assert payload["data"]["api_key"] == "unexpected-key"
+    assert result.exit_code == 1
+    error = payload["error"]
+    assert error is not None and error["code"] == "UNEXPECTED_ONE_TIME_KEY"
+    data = payload["data"]
+    assert isinstance(data, dict) and data["api_key"] == "unexpected-key"
     assert "do not retry" in result.stderr and "unexpected-key" not in result.stderr
 
 
@@ -425,13 +428,16 @@ def test_cloud_save_failure_retains_cluster_result(
 ):
     env_file = tmp_path / ".env"
     config_file = tmp_path / "config.json"
-    destinations = [(env_file, fail_env), (config_file, fail_config)]
+    destinations: list[tuple[Path, bool]] = [
+        (env_file, fail_env),
+        (config_file, fail_config),
+    ]
 
     def race_during_key_request(args):
         assert list(args[1:3]) == ["cluster", command[0]]
         for path, race in destinations:
             if race:
-                path.write_text("intervening-key")
+                _ = path.write_text("intervening-key")
         return wcloud_ok({"id": "clu-1", "api_key": {"value": "one-time-key"}})
 
     runner = FakeWcloud({("cluster", command[0]): race_during_key_request})
@@ -470,12 +476,15 @@ def test_cloud_save_failure_retains_cluster_result(
             assert "one-time-key" in path.read_text() and str(path) in result.stdout
     if json_mode:
         payload = parse_envelope(result)
-        assert payload["error"]["code"] == "CREDENTIAL_SAVE_FAILED"
+        error = payload["error"]
+        assert error is not None and error["code"] == "CREDENTIAL_SAVE_FAILED"
         assert payload["metadata"]["exit_code"] == 1
-        assert payload["data"]["credentials_saved_to"] == [
+        data = payload["data"]
+        assert isinstance(data, dict)
+        assert data["credentials_saved_to"] == [
             str(p) for p, f in destinations if not f
         ]
-        assert payload["data"]["credential_save_failures"] == [
+        assert data["credential_save_failures"] == [
             str(p) for p, f in destinations if f
         ]
 

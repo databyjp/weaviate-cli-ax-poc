@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import click
 
@@ -22,6 +22,9 @@ from weaviate_cli.specs.role import (
     load_permissions,
     load_role_definition,
 )
+
+if TYPE_CHECKING:
+    from weaviate_cli.managers.role_inventory import GroupedRole
 
 _PERMISSION_TEXT = {
     "cluster": ("Cluster Actions", "{actions}"),
@@ -64,7 +67,7 @@ _PERMISSION_TEXT = {
 }
 
 
-def _render_role(role: dict) -> None:
+def _render_role(role: GroupedRole) -> None:
     click.echo(f"\n{'-' * 50}\nRole: {role['name']}")
     for family, permissions in role["permissions"].items():
         heading, row = _PERMISSION_TEXT.get(family, (f"{family} Permissions", ""))
@@ -209,12 +212,14 @@ def get_role_cli(app: CommandContext, role_name: str, raw: bool) -> None:
             "--raw cannot be combined with --json.",
             exit_code=ExitCode.USAGE,
         )
-    with app.sdk_client() as client:
-        role_data = get_role(client, role_name, raw=raw)
     if raw:
-        click.echo(json.dumps(role_data, indent=2))
-    else:
-        app.ok(role_data, text_renderer=lambda: _render_role(role_data))
+        with app.sdk_client() as client:
+            definition = get_role(client, role_name, raw=True)
+        click.echo(json.dumps(definition, indent=2))
+        return
+    with app.sdk_client() as client:
+        role_data = get_role(client, role_name)
+    app.ok(role_data, text_renderer=lambda: _render_role(role_data))
 
 
 @role_group.command("delete")

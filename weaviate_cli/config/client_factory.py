@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Literal, Protocol, cast, overload
 
 from weaviate_cli.errors import CLIError, ExitCode
 
@@ -10,6 +10,42 @@ from .resolve import ResolvedConnection
 if TYPE_CHECKING:
     import weaviate
     from weaviate.config import AdditionalConfig
+
+
+class _CloudConnector(Protocol):
+    def __call__(
+        self,
+        *,
+        cluster_url: str,
+        auth_credentials: weaviate.auth.AuthCredentials | None,
+        headers: dict[str, str] | None,
+        additional_config: AdditionalConfig | None,
+        skip_init_checks: bool = False,
+    ) -> weaviate.WeaviateClient | weaviate.WeaviateAsyncClient: ...
+
+
+@overload
+def build_client(
+    conn: ResolvedConnection,
+    *,
+    async_client: Literal[False],
+    on_warning: Callable[[str], None],
+) -> weaviate.WeaviateClient: ...
+
+
+@overload
+def build_client(
+    conn: ResolvedConnection,
+    *,
+    async_client: Literal[True],
+    on_warning: Callable[[str], None],
+) -> weaviate.WeaviateAsyncClient: ...
+
+
+@overload
+def build_client(
+    conn: ResolvedConnection, *, async_client: bool, on_warning: Callable[[str], None]
+) -> weaviate.WeaviateClient | weaviate.WeaviateAsyncClient: ...
 
 
 def build_client(
@@ -44,8 +80,9 @@ def build_client(
         elif auth_section.get("type") == "api_key":
             auth_config = weaviate.auth.AuthApiKey(api_key=auth_section["api_key"])
 
-    headers = conn.config.get("headers", None)
-    raw_host = conn.config.get("host", "localhost")
+    # Forward profile headers unchanged; the SDK handles validation.
+    headers = conn.config.get("headers")
+    raw_host: str = conn.config.get("host", "localhost")
     rest, grpc = conn.rest, conn.grpc
 
     if rest.path:
@@ -63,19 +100,17 @@ def build_client(
         and not grpc.secure
         and not conn.config.get("grpc_host")
     ):
-        http_port = rest.port
-        grpc_port = grpc.port
-        common_kwargs: dict[str, Any] = dict(
+        connect_local = (
+            weaviate.use_async_with_local if async_client else weaviate.connect_to_local
+        )
+        return connect_local(
             host=rest.host,
-            port=http_port,
-            grpc_port=grpc_port,
+            port=rest.port,
+            grpc_port=grpc.port,
             auth_credentials=auth_config,
             headers=headers,
             additional_config=additional_config,
         )
-        if async_client:
-            return weaviate.use_async_with_local(**common_kwargs)
-        return weaviate.connect_to_local(**common_kwargs)
 
     # Weaviate Cloud handling with retry fallback (warnings strictly on stderr)
     if (
@@ -84,27 +119,38 @@ def build_client(
         and rest.port == grpc.port == 443
         and not conn.config.get("grpc_host")
     ):
-        common_kwargs = dict(
-            # The cloud helper adds port 443 itself to both hostnames.
-            cluster_url=raw_host if raw_host == rest.host else f"https://{rest.host}",
-            auth_credentials=auth_config,
-            headers=headers,
-            additional_config=additional_config,
-        )
-        connect = (
+        # The cloud helper adds port 443 itself to both hostnames.
+        cluster_url = raw_host if raw_host == rest.host else f"https://{rest.host}"
+        # Both SDK cloud helpers accept None via their auth parser, despite the signatures.
+        connect_cloud = cast(
+            _CloudConnector,
             weaviate.use_async_with_weaviate_cloud
             if async_client
-            else weaviate.connect_to_weaviate_cloud
+            else weaviate.connect_to_weaviate_cloud,
         )
         try:
-            return connect(**common_kwargs)
+            return connect_cloud(
+                cluster_url=cluster_url,
+                auth_credentials=auth_config,
+                headers=headers,
+                additional_config=additional_config,
+            )
         except WeaviateGRPCUnavailableError as exc:
             on_warning(
                 f"Warning: gRPC connection seems unavailable; reconnecting without init checks: {exc}"
             )
-            return connect(**{**common_kwargs, "skip_init_checks": True})
+            return connect_cloud(
+                cluster_url=cluster_url,
+                auth_credentials=auth_config,
+                headers=headers,
+                additional_config=additional_config,
+                skip_init_checks=True,
+            )
 
-    common_kwargs = dict(
+    connect_custom = (
+        weaviate.use_async_with_custom if async_client else weaviate.connect_to_custom
+    )
+    return connect_custom(
         http_host=rest.host,
         http_port=rest.port,
         http_secure=rest.secure,
@@ -115,10 +161,6 @@ def build_client(
         headers=headers,
         additional_config=additional_config,
     )
-
-    if async_client:
-        return weaviate.use_async_with_custom(**common_kwargs)
-    return weaviate.connect_to_custom(**common_kwargs)
 
 
 def _additional_config_if_slow(enabled: bool) -> AdditionalConfig | None:

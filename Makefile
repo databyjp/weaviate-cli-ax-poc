@@ -18,7 +18,7 @@ lint:
 	ruff format --check weaviate_cli test
 
 typecheck:
-	pyright --pythonpath "$$(command -v python)"
+	basedpyright --pythonpath "$$(command -v python)"
 
 test:
 	pytest test/unittests

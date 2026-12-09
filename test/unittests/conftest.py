@@ -1,12 +1,21 @@
+from __future__ import annotations
+
 import json
 from collections.abc import Sequence
+from contextlib import AbstractContextManager
+from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Protocol, cast
 from unittest.mock import MagicMock, Mock, patch
 
 import httpx
 import pytest
 from click.testing import CliRunner, Result
+
+if TYPE_CHECKING:
+    from weaviate_cli.runtime import Envelope
+
+_JSONValue = dict[str, object] | list[object] | str | int | float | bool | None
 
 
 @pytest.fixture
@@ -19,21 +28,32 @@ def mock_client():
     return MagicMock()
 
 
-def parse_envelope(result: Result) -> dict:
+def parse_envelope(result: Result) -> Envelope[_JSONValue]:
     try:
-        envelope = json.loads(result.stdout)
+        envelope: object = json.loads(result.stdout)
     except ValueError as exc:
         pytest.fail(
             f"Invalid JSON: {exc}; exit={result.exit_code}, stderr={result.stderr!r}"
         )
-    assert (
+    has_envelope_keys = (
         isinstance(envelope, dict) and {"data", "error", "metadata"} <= envelope.keys()
     )
-    return envelope
+    assert has_envelope_keys
+    return cast("Envelope[_JSONValue]", envelope)
+
+
+class InvokeCLI(Protocol):
+    def __call__(
+        self,
+        args: str | Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        input: str | None = None,
+    ) -> Result: ...
 
 
 @pytest.fixture
-def invoke_cli(cli_runner: CliRunner):
+def invoke_cli(cli_runner: CliRunner) -> InvokeCLI:
     from weaviate_cli.main import main
 
     def invoke(
@@ -48,7 +68,7 @@ def invoke_cli(cli_runner: CliRunner):
 
 
 @pytest.fixture
-def invoke_json(invoke_cli):
+def invoke_json(invoke_cli: InvokeCLI):
     """Forwards `env` and `input` to `invoke_cli`. Asserts the exit code unless
     `expect_exit` is None, and asserts empty stderr on expected success unless
     `allow_stderr` is set.
@@ -61,7 +81,7 @@ def invoke_json(invoke_cli):
         allow_stderr: bool = False,
         env: dict[str, str] | None = None,
         input: str | None = None,
-    ) -> tuple[Result, dict[str, Any]]:
+    ) -> tuple[Result, Envelope[_JSONValue]]:
         result = invoke_cli(args, env=env, input=input)
         envelope = parse_envelope(result)
         if expect_exit is not None:
@@ -84,9 +104,13 @@ def mock_target(mock_client):
         yield SimpleNamespace(config=config, client=mock_client, factory=factory)
 
 
+class IsolateEnvironment(Protocol):
+    def __call__(self, **extra: str) -> AbstractContextManager[object]: ...
+
+
 @pytest.fixture
-def isolated_env(tmp_path):
-    def isolate(**extra):
+def isolated_env(tmp_path: Path) -> IsolateEnvironment:
+    def isolate(**extra: str) -> AbstractContextManager[object]:
         return patch.dict("os.environ", {"HOME": str(tmp_path), **extra}, clear=True)
 
     return isolate

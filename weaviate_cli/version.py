@@ -5,7 +5,7 @@ from importlib.resources import files
 
 import semver
 
-from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.error_types import CLIError, ExitCode
 
 
 @cache
@@ -88,7 +88,7 @@ def check_server_version(version: object) -> str | None:
     return None
 
 
-def check_connected_server_version(client) -> str | None:
+def check_connected_server_version(client: object) -> str | None:
     """Use the SDK handshake's cached version without another metadata request."""
     return check_server_version(
         getattr(getattr(client, "_connection", None), "server_version", None)

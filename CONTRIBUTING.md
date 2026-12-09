@@ -35,7 +35,7 @@ With the virtual environment active, run:
 
 - `make format` to format the CLI and tests with Ruff.
 - `make lint` to check the Ruff rules in `pyproject.toml` and verify formatting without changing files.
-- `make typecheck` to check the CLI and tests with Pyright in standard mode. This includes integration tests without starting a cluster. To check one file, run `pyright test/integration/test_auth_integration.py`.
+- `make typecheck` to check the CLI and tests with BasedPyright in recommended mode, using the project baseline. This checks integration test code without running it. To check one file, run `basedpyright --pythonpath "$(command -v python)" test/integration/test_auth_integration.py`.
 - `make test` to run the unit suite without a cluster.
 
 CI runs `make lint` and `make typecheck` before `make test` on pull requests and pushes to `main`. Unit tests cover Python 3.11–3.13. Integration and RBAC jobs use Python 3.11 and the CLI's pinned SDK against the pinned Weaviate `1.41.x` server in [`server_versions.json`](weaviate_cli/server_versions.json). See [the architecture and command conventions](AGENTS.md#architecture) before adding a command or manager.

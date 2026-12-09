@@ -7,11 +7,20 @@ import sys
 from collections.abc import Callable, Generator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Generic,
+    NoReturn,
+    NotRequired,
+    TypedDict,
+    TypeVar,
+)
 
 import click
 from click.decorators import pass_meta_key
 
+from weaviate_cli.error_types import ErrorPayload
 from weaviate_cli.errors import CLIError, ExitCode, classify_exception
 from weaviate_cli.sdk_warnings import prepare_sdk
 from weaviate_cli.version import check_connected_server_version
@@ -106,16 +115,31 @@ def sdk_client(
             emit_warning(runtime, "Could not close the Weaviate client.")
 
 
+class EnvelopeMetadata(TypedDict):
+    command: str
+    exit_code: int
+    warnings: NotRequired[list[str]]
+
+
+_DataT = TypeVar("_DataT")
+
+
+class Envelope(TypedDict, Generic[_DataT]):
+    data: _DataT
+    error: ErrorPayload | None
+    metadata: EnvelopeMetadata
+
+
 def build_envelope(
     *,
-    data: Any,
-    error: dict[str, Any] | None,
+    data: _DataT,
+    error: ErrorPayload | None,
     command: str,
     exit_code: ExitCode,
     warnings: Sequence[str] = (),
-) -> dict[str, Any]:
+) -> Envelope[_DataT]:
     """Construct the standard data/error/metadata JSON envelope matching wcloud."""
-    metadata: dict[str, Any] = {
+    metadata: EnvelopeMetadata = {
         "command": command,
         "exit_code": int(exit_code),
     }
@@ -130,7 +154,7 @@ def build_envelope(
 
 def emit_success(
     runtime: RuntimeContext,
-    data: Any,
+    data: object,
     *,
     command: str,
     text_renderer: Callable[[], None] | None = None,
@@ -212,7 +236,7 @@ def emit_error(
     error: CLIError,
     *,
     command: str,
-    data: Any = None,
+    data: object = None,
 ) -> NoReturn:
     """Emit an error and exit. JSON output can retain data from a completed operation."""
     if runtime.json_output:
@@ -381,7 +405,9 @@ class CommandContext:
     def sdk_client(self) -> AbstractContextManager[WeaviateClient]:
         return sdk_client(self.click_ctx, self.runtime)
 
-    def ok(self, data: Any, *, text_renderer: Callable[[], None] | None = None) -> None:
+    def ok(
+        self, data: object, *, text_renderer: Callable[[], None] | None = None
+    ) -> None:
         emit_success(
             self.runtime, data, command=self.command, text_renderer=text_renderer
         )
@@ -417,7 +443,7 @@ class CommandContext:
             self.runtime, yes=yes, command=self.command, message=message, hint=hint
         )
 
-    def fail(self, error: CLIError, *, data: Any = None) -> NoReturn:
+    def fail(self, error: CLIError, *, data: object = None) -> NoReturn:
         emit_error(self.runtime, error, command=self.command, data=data)
 
 

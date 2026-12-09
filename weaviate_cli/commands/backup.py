@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 import click
 
@@ -18,6 +19,9 @@ from weaviate_cli.runtime import (
     yes_option,
 )
 from weaviate_cli.specs.backup import COMPRESSION_LEVEL_CHOICES
+
+if TYPE_CHECKING:
+    from weaviate_cli.managers.backup_manager import BackupListData, BackupStatusData
 
 BACKUP_BACKENDS = ["s3", "gcs", "azure", "filesystem"]
 
@@ -56,17 +60,21 @@ def _emit_job_result(
     )
 
 
-def _render_backup(result: dict) -> None:
+def _render_backup(result: BackupStatusData) -> None:
     click.echo(f"Backup ID: {result['backup_id']}")
     click.echo(f"Backup Path: {result['path']}")
     click.echo(f"Backup Status: {result['status']}")
-    if result.get("error"):
-        click.echo(f"Job error: {result['error']}")
+    if error := result.get("error"):
+        click.echo(f"Job error: {error}")
     if "collections" in result:
         click.echo(f"Collections: {result['collections']}")
 
 
-def _render_backups(result: dict) -> None:
+def _render_backup_size(size: object) -> str:
+    return f"{size:.4f}" if isinstance(size, (int, float)) else "-"
+
+
+def _render_backups(result: BackupListData) -> None:
     rows = result["backups"]
     if not rows:
         click.echo(f"No backups found on backend '{result['backend']}'.")
@@ -87,9 +95,7 @@ def _render_backups(result: dict) -> None:
                     row["status"],
                     cols_str,
                     row["started_at"] or "-",
-                    f"{row['size_gb']:.4f}"
-                    if isinstance(row["size_gb"], (int, float))
-                    else "-",
+                    _render_backup_size(row["size_gb"]),
                 ]
             )
         render_table(headers, table_rows, align="l")

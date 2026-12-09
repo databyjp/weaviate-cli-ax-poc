@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired, TypedDict
 
 from weaviate.backup.backup import (
     BackupCompressionLevel,
@@ -12,10 +12,11 @@ from weaviate.backup.backup import (
     BackupStatusReturn,
     BackupStorage,
 )
-from weaviate.classes.backup import BackupLocation
+from weaviate.classes.backup import BackupLocation, BackupLocationType
 from weaviate.client import WeaviateAsyncClient, WeaviateClient
 
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.managers.job_wait import JobStatus, wait_for_job
 from weaviate_cli.specs.backup import COMPRESSION_LEVEL_CHOICES
 
 _logger = logging.getLogger(__name__)
@@ -36,6 +37,29 @@ COMPRESSION_LEVEL_MAP: dict[str, BackupCompressionLevel] = {
     "no-compression": BackupCompressionLevel.NO_COMPRESSION,
     "nocompression": BackupCompressionLevel.NO_COMPRESSION,
 }
+
+
+class BackupStatusData(JobStatus):
+    backup_id: str
+    path: str
+    error: NotRequired[str]
+    collections: NotRequired[list[str]]
+
+
+class BackupListRow(TypedDict):
+    backup_id: str
+    status: str
+    collections: list[str]
+    started_at: str | None
+    completed_at: str | None
+    size_gb: float
+    incremental_base_backup_id: NotRequired[str]
+
+
+class BackupListData(TypedDict):
+    backend: str
+    backups: list[BackupListRow]
+    total: int
 
 
 def _normalize_rbac_restore(
@@ -74,7 +98,7 @@ def _build_backup_location(
     backend: str,
     bucket: str | None,
     path: str | None,
-) -> Any:
+) -> BackupLocationType | None:
     if bucket is None and path is None:
         return None
     backend_low = backend.lower()
@@ -118,8 +142,8 @@ def _job_status(result: BackupReturn) -> str:
     return status
 
 
-def _backup_status_data(backup: BackupStatusReturn) -> dict:
-    data: dict = {
+def _backup_status_data(backup: BackupStatusReturn) -> BackupStatusData:
+    data: BackupStatusData = {
         "backup_id": backup.backup_id,
         "path": backup.path,
         "status": backup.status.value,
@@ -141,16 +165,14 @@ async def wait_for_backup(
     path: str | None,
     seconds: int,
     on_warning: Callable[[str], None] = _logger.warning,
-) -> dict:
+) -> BackupStatusData:
     """Observe the specified backup or restore at its original storage location."""
-    from weaviate_cli.managers.job_wait import wait_for_job
-
     location = _build_backup_location(backend, bucket, path)
     get_status = (
         client.backup.get_restore_status if restore else client.backup.get_create_status
     )
 
-    async def read_status() -> dict:
+    async def read_status() -> BackupStatusData:
         return _backup_status_data(
             await get_status(
                 backup_id=backup_id,
@@ -182,17 +204,17 @@ class BackupManager:
         self,
         backend: str = "s3",
         sort_asc: bool | None = None,
-    ) -> dict[str, Any]:
+    ) -> BackupListData:
         """Return backup rows and their total for one backend."""
         storage = BackupStorage(backend.lower())
         raw_backups = self.client.backup.list_backups(
             backend=storage,
             sort_by_starting_time_asc=sort_asc,
         )
-        rows: list[dict[str, Any]] = []
+        rows: list[BackupListRow] = []
         for entry in raw_backups:
             status_val = getattr(entry.status, "value", str(entry.status))
-            row: dict[str, Any] = {
+            row: BackupListRow = {
                 "backup_id": entry.backup_id,
                 "status": str(status_val),
                 "collections": list(entry.collections or []),
@@ -317,7 +339,7 @@ class BackupManager:
         restore: bool = False,
         bucket: str | None = None,
         path: str | None = None,
-    ) -> dict[str, str | list[str]]:
+    ) -> BackupStatusData:
         """Return backup or restore status, including collection names when available."""
         if backup_id is None:
             raise CLIError(

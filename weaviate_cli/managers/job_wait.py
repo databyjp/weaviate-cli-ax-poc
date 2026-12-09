@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import TypedDict, TypeVar
 
 from weaviate import WeaviateAsyncClient
 
@@ -12,14 +12,21 @@ from weaviate_cli.version import check_connected_server_version
 _CLOSE_TIMEOUT_SECONDS = 1
 
 
+class JobStatus(TypedDict):
+    status: str
+
+
+_JobStatusT = TypeVar("_JobStatusT", bound=JobStatus)
+
+
 async def wait_for_job(
     client: WeaviateAsyncClient,
-    read_status: Callable[[], Awaitable[dict]],
+    read_status: Callable[[], Awaitable[_JobStatusT]],
     *,
-    job: dict[str, Any],
+    job: dict[str, str | None],
     seconds: int,
     on_warning: Callable[[str], None],
-) -> dict:
+) -> _JobStatusT:
     """Poll for up to `seconds`, then allow one extra second to close the client.
 
     Cleanup failures warn without replacing the observed result or polling error.
