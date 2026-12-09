@@ -20,6 +20,7 @@ make test           # Run unit tests
 | `make lint` | Check Ruff lint rules and formatting without writing files |
 | `make typecheck` | Run BasedPyright on the CLI and tests using the active Python environment |
 | `make deadcode` | Report possibly unused code in the CLI and tests with Vulture (advisory) |
+| `make depcheck` | Check imports in the shipped `weaviate_cli` package against declared dependencies with deptry (optional) |
 | `make test` | Run `pytest test/unittests` |
 | `make build-all` | Build package + `twine check` |
 | `make all` | `format` + `lint` + `test` + `build-all` |

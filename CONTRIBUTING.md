@@ -38,6 +38,7 @@ With the virtual environment active, run:
 - `make typecheck` to check the CLI and tests with BasedPyright in recommended mode, using the project baseline. This checks integration test code without running it. To check one file, run `basedpyright --pythonpath "$(command -v python)" test/integration/test_auth_integration.py`.
 - `make test` to run the unit suite without a cluster.
 - Optionally, run `make deadcode` for Vulture's advisory report on potentially unused code. Make exits nonzero if Vulture reports candidates or encounters a scan error.
+- Optionally, run `make depcheck` to check imports in `weaviate_cli` against the runtime dependency metadata that `make install-dev` generates. After changing `install_requires` in `setup.cfg`, run `python -m pip install -e .` to refresh the metadata before rerunning the check. You do not need to reinstall for import-only edits. Make exits nonzero if deptry reports a dependency issue or encounters an error.
 
 CI runs `make lint` and `make typecheck` before `make test` on pull requests and pushes to `main`. Unit tests cover Python 3.11–3.13. Integration and RBAC jobs use Python 3.11 and the CLI's pinned SDK against the pinned Weaviate `1.41.x` server in [`server_versions.json`](weaviate_cli/server_versions.json). See [the architecture and command conventions](AGENTS.md#architecture) before adding a command or manager.
 

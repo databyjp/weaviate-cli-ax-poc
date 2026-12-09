@@ -1,4 +1,4 @@
-.PHONY: format lint typecheck deadcode test install-dev
+.PHONY: format lint typecheck deadcode depcheck test install-dev
 
 build:
 	python -m build
@@ -22,6 +22,9 @@ typecheck:
 
 deadcode:
 	vulture weaviate_cli test --min-confidence 60 --sort-by-size
+
+depcheck:
+	deptry weaviate_cli --known-first-party weaviate_cli --requirements-files weaviatectl.egg-info/requires.txt
 
 test:
 	pytest test/unittests
