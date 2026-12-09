@@ -4,11 +4,13 @@ import json
 import os
 import stat
 from pathlib import Path
+from typing import Protocol
 from unittest.mock import MagicMock, patch
 
 import pytest
+from click.testing import Result
 
-from test.unittests.conftest import parse_envelope
+from test.unittests.conftest import InvokeCLI, IsolateEnvironment, parse_envelope
 from weaviate_cli.credentials import reserve_key_file
 from weaviate_cli.errors import CLIError
 
@@ -18,9 +20,26 @@ _USER_COMMANDS = [
 ]
 
 
+class InvokeUser(Protocol):
+    def __call__(
+        self,
+        profile: Path,
+        user_command: list[str],
+        options: list[str],
+        *,
+        text: bool = False,
+    ) -> Result: ...
+
+
 @pytest.fixture
-def invoke_user(invoke_cli, isolated_env):
-    def invoke(profile, user_command, options, *, text=False):
+def invoke_user(invoke_cli: InvokeCLI, isolated_env: IsolateEnvironment) -> InvokeUser:
+    def invoke(
+        profile: Path,
+        user_command: list[str],
+        options: list[str],
+        *,
+        text: bool = False,
+    ) -> Result:
         with isolated_env():
             return invoke_cli(
                 [
@@ -47,15 +66,20 @@ def invoke_user(invoke_cli, isolated_env):
     ],
 )
 def test_unsafe_user_destination_blocks_before_connecting(
-    tmp_path, invoke_user, user_command, options, expected_code
+    tmp_path: Path,
+    invoke_user: InvokeUser,
+    user_command: list[str],
+    options: list[str],
+    expected_code: str,
 ):
     profile = tmp_path / "profile.json"
     original = b'{"auth": {"type": "user", "reader": "previous-key"}}\n'
-    profile.write_bytes(original)
+    _ = profile.write_bytes(original)
     with patch("weaviate_cli.main.ConfigManager.get_client") as connect:
         result = invoke_user(profile, user_command, options)
     assert result.exit_code == 2
-    assert parse_envelope(result)["error"]["code"] == expected_code
+    error = parse_envelope(result)["error"]
+    assert error is not None and error["code"] == expected_code
     assert profile.read_bytes() == original
     assert "previous-key" not in result.stdout + result.stderr
     connect.assert_not_called()
@@ -87,7 +111,12 @@ def test_unsafe_user_destination_blocks_before_connecting(
     ],
 )
 def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
-    tmp_path, invoke_cli, isolated_env, user_command, extra_args, env
+    tmp_path,
+    invoke_cli: InvokeCLI,
+    isolated_env: IsolateEnvironment,
+    user_command: list[str],
+    extra_args: list[str],
+    env: dict[str, str],
 ):
     profile = tmp_path / "planted.json"
     original = (
@@ -117,7 +146,8 @@ def test_user_store_rejects_profile_endpoint_mismatch_before_connecting(
         result = invoke_cli(args)
 
     assert result.exit_code == 2
-    assert parse_envelope(result)["error"]["code"] == "UNSAFE_KEY_DESTINATION"
+    error = parse_envelope(result)["error"]
+    assert error is not None and error["code"] == "UNSAFE_KEY_DESTINATION"
     assert profile.read_bytes() == original
     connect.assert_not_called()
 
@@ -149,7 +179,8 @@ def test_user_key_goes_only_to_selected_destinations(
     if close_fails:
         assert "close" in result.stderr.lower()
         if not text:
-            warnings = parse_envelope(result)["metadata"]["warnings"]
+            warnings = parse_envelope(result)["metadata"].get("warnings")
+            assert warnings is not None
             assert any("close" in warning.lower() for warning in warnings)
     else:
         assert result.stderr == ""
@@ -191,11 +222,13 @@ def test_post_issuance_change_preserves_both_user_keys(
     assert profile.read_bytes() == intervening
     if not text:
         payload = parse_envelope(result)
-        assert payload["metadata"]["warnings"] == [
+        assert payload["metadata"].get("warnings") == [
             "Could not close the Weaviate client."
         ]
-        assert payload["error"]["code"] == "CREDENTIAL_SAVE_FAILED"
-        assert payload["data"]["api_key"] == "issued-key"
+        error = payload["error"]
+        assert error is not None and error["code"] == "CREDENTIAL_SAVE_FAILED"
+        data = payload["data"]
+        assert isinstance(data, dict) and data["api_key"] == "issued-key"
 
 
 @pytest.mark.parametrize(

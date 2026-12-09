@@ -7,7 +7,11 @@ import weaviate
 from weaviate_cli.errors import CLIError
 from weaviate_cli.managers.collection_manager import CollectionManager
 from weaviate_cli.managers.config_manager import ConfigManager
-from weaviate_cli.managers.export_manager import ExportManager, wait_for_export
+from weaviate_cli.managers.export_manager import (
+    ExportData,
+    ExportManager,
+    wait_for_export,
+)
 
 BACKEND = "s3"
 
@@ -32,7 +36,7 @@ def export_collection(collection_manager, create_temp_collection):
     return name
 
 
-def _wait_for_export(export_id: str) -> dict:
+def _wait_for_export(export_id: str) -> ExportData:
     return asyncio.run(
         wait_for_export(
             ConfigManager().get_async_client(), export_id, BACKEND, seconds=120

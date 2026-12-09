@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import click
 
 from weaviate_cli.completion.complete import collection_name_complete
@@ -13,8 +15,13 @@ from weaviate_cli.runtime import (
     yes_option,
 )
 
+if TYPE_CHECKING:
+    from weaviate_cli.managers.tenant_manager import TenantListData
 
-def _render_tenants(result: dict, *, verbose: bool, limit: int | None = None) -> None:
+
+def _render_tenants(
+    result: TenantListData, *, verbose: bool, limit: int | None = None
+) -> None:
     displayed = result["tenants"]
     summary = result["summary"]
     truncated = summary["truncated"]

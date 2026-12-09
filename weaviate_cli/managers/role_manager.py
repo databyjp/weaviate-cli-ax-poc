@@ -1,9 +1,15 @@
+from __future__ import annotations
+
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 from weaviate import WeaviateClient
 from weaviate.rbac.models import Role
 
 from weaviate_cli.errors import CLIError, ExitCode
+
+if TYPE_CHECKING:
+    from weaviate_cli.managers.role_inventory import GroupedPermission, GroupedRole
 
 
 class RoleManager:
@@ -44,16 +50,16 @@ class RoleManager:
             )
 
     @staticmethod
-    def role_to_dict(role: Role) -> dict:
+    def role_to_dict(role: Role) -> GroupedRole:
         """Convert a Role to a JSON-serializable dict."""
-        role_data = {"name": role.name, "permissions": {}}
+        permissions: dict[str, list[GroupedPermission]] = {}
         if role.cluster_permissions:
-            role_data["permissions"]["cluster"] = [
+            permissions["cluster"] = [
                 {"actions": [a.value for a in p.actions]}
                 for p in role.cluster_permissions
             ]
         if role.nodes_permissions:
-            role_data["permissions"]["nodes"] = [
+            permissions["nodes"] = [
                 {
                     "verbosity": str(p.verbosity),
                     "collection": p.collection if p.collection else "*",
@@ -62,7 +68,7 @@ class RoleManager:
                 for p in role.nodes_permissions
             ]
         if role.backups_permissions:
-            role_data["permissions"]["backups"] = [
+            permissions["backups"] = [
                 {
                     "collection": str(p.collection),
                     "actions": [a.value for a in p.actions],
@@ -70,7 +76,7 @@ class RoleManager:
                 for p in role.backups_permissions
             ]
         if role.roles_permissions:
-            role_data["permissions"]["roles"] = [
+            permissions["roles"] = [
                 {
                     "role": str(p.role),
                     "actions": [a.value for a in p.actions],
@@ -79,12 +85,12 @@ class RoleManager:
                 for p in role.roles_permissions
             ]
         if role.users_permissions:
-            role_data["permissions"]["users"] = [
+            permissions["users"] = [
                 {"users": str(p.users), "actions": [a.value for a in p.actions]}
                 for p in role.users_permissions
             ]
         if role.collections_permissions:
-            role_data["permissions"]["collections"] = [
+            permissions["collections"] = [
                 {
                     "collection": str(p.collection),
                     "actions": [a.value for a in p.actions],
@@ -92,7 +98,7 @@ class RoleManager:
                 for p in role.collections_permissions
             ]
         if role.tenants_permissions:
-            role_data["permissions"]["tenants"] = [
+            permissions["tenants"] = [
                 {
                     "collection": str(p.collection),
                     "tenant": str(p.tenant),
@@ -101,7 +107,7 @@ class RoleManager:
                 for p in role.tenants_permissions
             ]
         if role.data_permissions:
-            role_data["permissions"]["data"] = [
+            permissions["data"] = [
                 {
                     "collection": str(p.collection),
                     "tenant": str(p.tenant),
@@ -110,7 +116,7 @@ class RoleManager:
                 for p in role.data_permissions
             ]
         if role.replicate_permissions:
-            role_data["permissions"]["replicate"] = [
+            permissions["replicate"] = [
                 {
                     "collection": str(p.collection),
                     "shard": str(p.shard),
@@ -119,7 +125,7 @@ class RoleManager:
                 for p in role.replicate_permissions
             ]
         if role.alias_permissions:
-            role_data["permissions"]["aliases"] = [
+            permissions["aliases"] = [
                 {
                     "collection": str(p.collection),
                     "alias": str(p.alias),
@@ -128,12 +134,12 @@ class RoleManager:
                 for p in role.alias_permissions
             ]
         if getattr(role, "mcp_permissions", None):
-            role_data["permissions"]["mcp"] = [
+            permissions["mcp"] = [
                 {"actions": sorted(a.value for a in p.actions)}
                 for p in role.mcp_permissions
             ]
         if getattr(role, "groups_permissions", None):
-            role_data["permissions"]["groups"] = [
+            permissions["groups"] = [
                 {
                     "group": str(p.group),
                     "group_type": str(p.group_type),
@@ -141,4 +147,4 @@ class RoleManager:
                 }
                 for p in role.groups_permissions
             ]
-        return role_data
+        return {"name": role.name, "permissions": permissions}

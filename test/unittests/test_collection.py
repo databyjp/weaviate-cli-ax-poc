@@ -15,7 +15,7 @@ from weaviate.exceptions import (
     WeaviateQueryError,
 )
 
-from test.unittests.conftest import parse_envelope
+from test.unittests.conftest import InvokeCLI, parse_envelope
 from test.unittests.fakes import fake_collection_config, fake_named_vector
 from weaviate_cli.errors import CLIError, ExitCode
 from weaviate_cli.managers.collection_manager import CollectionManager
@@ -328,7 +328,7 @@ def test_collection_create_invalid_input(mock_target, invoke_json, args, code):
 
 @pytest.mark.parametrize("key", ["objectTtlConfig", "objectTTLConfig"])
 def test_replacing_with_ttl_requires_confirmation_before_connecting(
-    mock_target, invoke_cli, key
+    mock_target, invoke_cli: InvokeCLI, key: str
 ):
     definition = {"CLASS": "Books", key: {"enabled": True, "defaultTtl": 10}}
     args = [
@@ -340,7 +340,8 @@ def test_replacing_with_ttl_requires_confirmation_before_connecting(
     ]
     refused = invoke_cli(args)
     assert refused.exit_code == 2
-    assert parse_envelope(refused)["error"]["code"] == "CONFIRMATION_REQUIRED"
+    error = parse_envelope(refused)["error"]
+    assert error is not None and error["code"] == "CONFIRMATION_REQUIRED"
     mock_target.config.get_client.assert_not_called()
     mock_target.client._connection.get.return_value = httpx.Response(
         200, json={"class": "Books"}
@@ -499,7 +500,7 @@ def test_template_stays_file_ready(args, invoke_cli, mock_target):
     ],
 )
 def test_collection_create_with_malformed_default_profile(
-    tmp_path, isolated_env, invoke_cli, options, code
+    tmp_path, isolated_env, invoke_cli: InvokeCLI, options: str, code: str | None
 ):
     profile = tmp_path / ".config/weaviate/config.json"
     profile.parent.mkdir(parents=True)
@@ -507,7 +508,9 @@ def test_collection_create_with_malformed_default_profile(
     with isolated_env():
         result = invoke_cli(f"collection create {options}")
     if code:
-        assert result.exit_code == 2 and parse_envelope(result)["error"]["code"] == code
+        assert result.exit_code == 2
+        error = parse_envelope(result)["error"]
+        assert error is not None and error["code"] == code
     else:
         assert result.exit_code == 0 and result.stderr == ""
         assert json.loads(result.stdout)["class"] == "Articles"
@@ -695,9 +698,12 @@ def test_vector_wrapper_requires_unwrapping_or_explicit_name(mock_target, invoke
 
 
 def test_vector_preview_partitions_requested_names(reads, invoke_preview):
+    current_vectors: dict[str, dict[str, object]] = {
+        "title": {"vectorizer": {"none": {}}}
+    }
     current = {
         "class": "Books",
-        "vectorConfig": {"title": {"vectorizer": {"none": {}}}},
+        "vectorConfig": current_vectors,
         "newServerField": 42,
     }
     reads.client._connection.get.return_value = httpx.Response(200, json=current)
@@ -713,5 +719,5 @@ def test_vector_preview_partitions_requested_names(reads, invoke_preview):
     assert data["would_add"] == ["body"] and data["would_skip"] == ["title"]
     assert data["definition"] == {
         **current,
-        "vectorConfig": {**current["vectorConfig"], "body": definitions["body"]},
+        "vectorConfig": {**current_vectors, "body": definitions["body"]},
     }

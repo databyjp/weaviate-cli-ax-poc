@@ -18,7 +18,7 @@ make test           # Run unit tests
 |---------|--------------|
 | `make format` | Ruff formatter on `weaviate_cli/` and `test/` |
 | `make lint` | Check Ruff lint rules and formatting without writing files |
-| `make typecheck` | Run Pyright on the CLI and tests using the active Python environment |
+| `make typecheck` | Run BasedPyright on the CLI and tests using the active Python environment |
 | `make test` | Run `pytest test/unittests` |
 | `make build-all` | Build package + `twine check` |
 | `make all` | `format` + `lint` + `test` + `build-all` |
@@ -45,7 +45,7 @@ Both `weaviatectl` and `python -m weaviate_cli` invoke `weaviate_cli.main:main`.
 - **Exit codes**: Managers raise typed `CLIError` for domain and validation failures. Let raw SDK exceptions propagate to `classify_exception()`; `ConfiguredCommand` emits the result with the leaf's label.
 - **Safety**: Guard destructive, bulk, or credential-invalidating mutations with `--yes` via `app.require_confirmation()`. Preflight key destinations before issuing, retrieving, or rotating a key. Do not overwrite credentials. Only `--include-key` opts into plaintext stdout on success. If every requested save fails after issuance, exit nonzero and return the key on stdout for recovery, never on stderr.
 - **Client lifecycle**: In synchronous SDK commands, validate the target and obtain any required confirmation before entering `with app.sdk_client() as client:`. Consume SDK iterators inside the block so text output can report completed work incrementally. Emit the final JSON envelope after the block so a close failure appears as a warning without changing the operation's exit code.
-- **Formatting & typing**: `make lint` checks Ruff rules and formatting (88 columns). The McCabe complexity limit is 15; document any per-function exception. `make typecheck` runs Pyright in standard mode on the package and tests.
+- **Formatting & typing**: `make lint` checks Ruff rules and formatting (88 columns). The McCabe complexity limit is 15; document any per-function exception. `make typecheck` runs BasedPyright in recommended mode on the package and tests, using the project baseline.
 
 ## Glossary
 

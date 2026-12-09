@@ -24,7 +24,7 @@ filterwarnings = [
     "ignore:The httpx module is deprecated:authlib.deprecate.AuthlibDeprecationWarning",
 ]
 
-[tool.pyright]
+[tool.basedpyright]
 include = ["weaviate_cli", "test"]
 pythonVersion = "3.11"
-typeCheckingMode = "standard"
+typeCheckingMode = "recommended"

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import NotRequired, TypedDict
 
 from weaviate.client import WeaviateClient
+from weaviate.collections.classes.cluster import NodeMinimal, NodeVerbose
 
 
 @dataclass
@@ -39,6 +41,67 @@ class CollectionInfo:
     total_objects: int
 
 
+class NodeListRow(TypedDict):
+    name: str
+    status: str
+    version: str
+    object_count: NotRequired[int]
+    shard_count: NotRequired[int]
+
+
+class ShardListRow(TypedDict):
+    name: str
+    collection: NotRequired[str]
+    node_distribution: dict[str, int]
+    status: str
+    vector_queue_length: int
+    compressed: bool | None
+    loaded: bool | None
+
+
+class CollectionListRow(TypedDict):
+    name: str
+    replication_factor: int | None
+    node_distribution: dict[str, int]
+    total_objects: int
+
+
+class NodeRows(TypedDict):
+    nodes: list[NodeListRow]
+
+
+class CollectionRows(TypedDict):
+    collections: list[CollectionListRow]
+
+
+class ShardRows(TypedDict):
+    shards: list[ShardListRow]
+    collection: NotRequired[str]
+    replication_factor: NotRequired[int | None]
+
+
+NodeListData = NodeRows | CollectionRows | ShardRows
+
+
+class NodeStatisticsRow(TypedDict):
+    name: str | None
+    status: str | None
+    ready: bool | None
+    db_loaded: bool | None
+    is_voter: bool | None
+    is_open: bool | None
+    leader_id: str | None
+    leader_address: str | None
+    initial_last_applied_index: int | None
+    candidates: dict[str, object] | None
+    raft: dict[str, object] | None
+
+
+class ClusterStatisticsData(TypedDict):
+    synchronized: bool
+    nodes: list[NodeStatisticsRow]
+
+
 _RAFT_SUFFRAGE_LABELS: dict[int, str] = {
     0: "Voter",
     1: "Nonvoter",
@@ -46,7 +109,7 @@ _RAFT_SUFFRAGE_LABELS: dict[int, str] = {
 }
 
 
-def _format_suffrage(value: Any) -> Any:
+def _format_suffrage(value: object) -> object:
     if isinstance(value, bool):
         return value
     if isinstance(value, int):
@@ -54,7 +117,7 @@ def _format_suffrage(value: Any) -> Any:
     return value
 
 
-def _serialize_raft_stats(raft: Any) -> dict[str, Any] | None:
+def _serialize_raft_stats(raft: object) -> dict[str, object] | None:
     if raft is None:
         return None
     latest_cfg = getattr(raft, "latest_configuration", None) or []
@@ -87,11 +150,11 @@ class NodeManager:
     def __init__(self, client: WeaviateClient):
         self.client = client
 
-    def get_cluster_statistics(self) -> dict[str, Any]:
+    def get_cluster_statistics(self) -> ClusterStatisticsData:
         """Fetch Raft consensus statistics from GET /v1/cluster/statistics."""
         stats = self.client.cluster.statistics()
         raw_nodes = getattr(stats, "statistics", None) or []
-        node_entries: list[dict[str, Any]] = []
+        node_entries: list[NodeStatisticsRow] = []
         for entry in raw_nodes:
             node_entries.append(
                 {
@@ -111,12 +174,10 @@ class NodeManager:
                 }
             )
 
-        payload: dict[str, Any] = {
+        return {
             "synchronized": bool(getattr(stats, "synchronized", False)),
             "nodes": node_entries,
         }
-
-        return payload
 
     def get_nodes(
         self,
@@ -126,7 +187,7 @@ class NodeManager:
         collection: str | None = None,
         shard: str | None = None,
         include_empty_replication_factor: bool = True,
-    ) -> dict:
+    ) -> NodeListData:
         """Return node, collection, or shard rows for the requested cluster view.
 
         When a collection has no shards, its replication factor requires a separate
@@ -134,7 +195,7 @@ class NodeManager:
         """
         if minimal:
             nodes = self.__get_nodes_minimal()
-            nodes_data = [
+            nodes_data: list[NodeListRow] = [
                 {"name": n.name, "status": str(n.status), "version": n.version}
                 for n in nodes
             ]
@@ -154,7 +215,7 @@ class NodeManager:
                 if collection_shards or include_empty_replication_factor
                 else None
             )
-            shards_data = [
+            shards_data: list[ShardListRow] = [
                 {
                     "name": s.name,
                     "node_distribution": s.node_objects,
@@ -187,7 +248,7 @@ class NodeManager:
             return {"shards": shards_data}
         if collections:
             collection_objects = self.get_collections_objects(nodes)
-            cols_data = []
+            cols_data: list[CollectionListRow] = []
             for c in collection_objects:
                 rf = (
                     self.client.collections.get(c.name)
@@ -216,7 +277,9 @@ class NodeManager:
         ]
         return {"nodes": nodes_data}
 
-    def get_nodes_objects(self, nodes=None) -> list[NodeInfo]:
+    def get_nodes_objects(
+        self, nodes: Sequence[NodeVerbose] | None = None
+    ) -> list[NodeInfo]:
         if nodes is None:
             nodes = self.__get_nodes_verbose()
 
@@ -326,11 +389,12 @@ class NodeManager:
 
     def __get_nodes_verbose(
         self, collection: str | None = None, shard: str | None = None
-    ):
-        kwargs: dict[str, Any] = {"output": "verbose", "collection": collection}
+    ) -> list[NodeVerbose]:
         if shard is not None:
-            kwargs["shard"] = shard
-        return self.client.cluster.nodes(**kwargs)
+            return self.client.cluster.nodes(
+                output="verbose", collection=collection, shard=shard
+            )
+        return self.client.cluster.nodes(output="verbose", collection=collection)
 
-    def __get_nodes_minimal(self):
+    def __get_nodes_minimal(self) -> list[NodeMinimal]:
         return self.client.cluster.nodes(output="minimal")

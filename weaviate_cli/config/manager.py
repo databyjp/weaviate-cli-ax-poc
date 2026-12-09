@@ -267,13 +267,13 @@ class ConfigManager:
         """Get synchronous Weaviate client from config."""
         return build_client(
             self._connection, on_warning=_warn_stderr, async_client=False
-        )  # type: ignore[return-value]
+        )
 
     def get_async_client(self) -> weaviate.WeaviateAsyncClient:
         """Get asynchronous Weaviate client from config."""
         return build_client(
             self._connection, on_warning=_warn_stderr, async_client=True
-        )  # type: ignore[return-value]
+        )
 
 
 def _warn_stderr(message: str) -> None:

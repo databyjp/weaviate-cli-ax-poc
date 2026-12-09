@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import click
 
 from weaviate_cli.completion.complete import collection_name_complete
@@ -12,8 +14,11 @@ from weaviate_cli.runtime import (
     CommandContext,
 )
 
+if TYPE_CHECKING:
+    from weaviate_cli.managers.node_manager import ClusterStatisticsData, NodeListData
 
-def _render_cluster_statistics(payload: dict) -> None:
+
+def _render_cluster_statistics(payload: ClusterStatisticsData) -> None:
     node_entries = payload["nodes"]
     click.echo(f"Cluster Synchronized: {payload['synchronized']}")
     if not node_entries:
@@ -51,22 +56,20 @@ def _render_cluster_statistics(payload: dict) -> None:
         render_table(headers, table_rows, align="l")
 
 
-def _node_distribution(row: dict) -> str:
-    return ", ".join(
-        f"{node}: {count}" for node, count in row["node_distribution"].items()
-    )
+def _node_distribution(distribution: dict[str, int]) -> str:
+    return ", ".join(f"{node}: {count}" for node, count in distribution.items())
 
 
-def _render_nodes(result: dict, *, minimal: bool) -> None:
+def _render_nodes(result: NodeListData, *, minimal: bool) -> None:
     table_rows = []
     if "nodes" in result:
         headers = ["Node Name", "Status", "Version"] + (
             [] if minimal else ["Object Count", "Shard Count"]
         )
         for node in result["nodes"]:
-            row = [node["name"], node["status"], node["version"]]
+            row: list[object] = [node["name"], node["status"], node["version"]]
             if not minimal:
-                row.extend([node["object_count"], node["shard_count"]])
+                row.extend([node.get("object_count"), node.get("shard_count")])
             table_rows.append(row)
     elif "collections" in result:
         headers = [
@@ -80,7 +83,7 @@ def _render_nodes(result: dict, *, minimal: bool) -> None:
                 [
                     col["name"],
                     col["replication_factor"],
-                    _node_distribution(col),
+                    _node_distribution(col["node_distribution"]),
                     col["total_objects"],
                 ]
             )
@@ -91,7 +94,7 @@ def _render_nodes(result: dict, *, minimal: bool) -> None:
             return
         if collection:
             click.echo(
-                f"\nCollection: {collection} (Replication Factor: {result['replication_factor']})"
+                f"\nCollection: {collection} (Replication Factor: {result.get('replication_factor')})"
             )
         headers = [
             "Shard Name",
@@ -106,8 +109,8 @@ def _render_nodes(result: dict, *, minimal: bool) -> None:
             table_rows.append(
                 [
                     shard["name"],
-                    *([] if collection else [shard["collection"]]),
-                    _node_distribution(shard),
+                    *([] if collection else [shard.get("collection")]),
+                    _node_distribution(shard["node_distribution"]),
                     shard["status"],
                     shard["vector_queue_length"],
                     shard["compressed"],

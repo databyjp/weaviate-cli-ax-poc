@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Callable
+from typing import NotRequired, TypedDict
 
 from weaviate.client import WeaviateAsyncClient, WeaviateClient
 from weaviate.export.export import (
@@ -7,9 +8,11 @@ from weaviate.export.export import (
     ExportFileFormat,
     ExportStatusReturn,
     ExportStorage,
+    ShardProgress,
 )
 
 from weaviate_cli.errors import CLIError, ExitCode
+from weaviate_cli.managers.job_wait import JobStatus, wait_for_job
 
 _logger = logging.getLogger(__name__)
 
@@ -23,6 +26,24 @@ BACKEND_MAP = {
 FILE_FORMAT_MAP = {
     "parquet": ExportFileFormat.PARQUET,
 }
+
+
+class ExportShardProgress(TypedDict):
+    status: str
+    objects_exported: int
+    error: NotRequired[str]
+    skip_reason: NotRequired[str]
+
+
+class ExportData(JobStatus):
+    export_id: str
+    backend: str
+    path: str
+    collections: list[str]
+    started_at: NotRequired[str]
+    error: NotRequired[str]
+    took_in_ms: NotRequired[int]
+    shard_status: NotRequired[dict[str, dict[str, ExportShardProgress]]]
 
 
 def _resolve_backend(backend: str) -> ExportStorage:
@@ -47,8 +68,8 @@ def _resolve_file_format(file_format: str) -> ExportFileFormat:
     return file_format_enum
 
 
-def _export_data(result: ExportCreateReturn) -> dict:
-    data = {
+def _export_data(result: ExportCreateReturn) -> ExportData:
+    data: ExportData = {
         "export_id": result.export_id,
         "backend": result.backend,
         "path": result.path,
@@ -71,7 +92,7 @@ class ExportManager:
         file_format: str = "parquet",
         include: list[str] | None = None,
         exclude: list[str] | None = None,
-    ) -> dict:
+    ) -> ExportData:
         if not export_id:
             raise CLIError(
                 "MISSING_EXPORT_ID", "Export ID is required.", exit_code=ExitCode.USAGE
@@ -122,7 +143,7 @@ class ExportManager:
         self,
         export_id: str | None = None,
         backend: str = "filesystem",
-    ) -> dict:
+    ) -> ExportData:
         if not export_id:
             raise CLIError(
                 "MISSING_EXPORT_ID", "Export ID is required.", exit_code=ExitCode.USAGE
@@ -161,7 +182,7 @@ class ExportManager:
         raise CLIError("EXPORT_CANCEL_FAILED", message, exit_code=ExitCode.RUNTIME)
 
 
-def _export_status_data(result: ExportStatusReturn) -> dict:
+def _export_status_data(result: ExportStatusReturn) -> ExportData:
     data = _export_data(result)
     if result.error:
         data["error"] = result.error
@@ -169,21 +190,21 @@ def _export_status_data(result: ExportStatusReturn) -> dict:
         data["took_in_ms"] = result.took_in_ms
     if result.shard_status:
         data["shard_status"] = {
-            collection: {
-                shard: {
-                    "status": progress.status.value,
-                    "objects_exported": progress.objects_exported,
-                    **({"error": progress.error} if progress.error else {}),
-                    **(
-                        {"skip_reason": progress.skip_reason}
-                        if progress.skip_reason
-                        else {}
-                    ),
-                }
-                for shard, progress in shards.items()
-            }
+            collection: {shard: _shard_progress_data(p) for shard, p in shards.items()}
             for collection, shards in result.shard_status.items()
         }
+    return data
+
+
+def _shard_progress_data(progress: ShardProgress) -> ExportShardProgress:
+    data: ExportShardProgress = {
+        "status": progress.status.value,
+        "objects_exported": progress.objects_exported,
+    }
+    if progress.error:
+        data["error"] = progress.error
+    if progress.skip_reason:
+        data["skip_reason"] = progress.skip_reason
     return data
 
 
@@ -194,11 +215,10 @@ async def wait_for_export(
     seconds: int,
     *,
     on_warning: Callable[[str], None] = _logger.warning,
-) -> dict:
+) -> ExportData:
     """Poll an existing export without creating or cancelling it."""
-    from weaviate_cli.managers.job_wait import wait_for_job
 
-    async def read_status() -> dict:
+    async def read_status() -> ExportData:
         return _export_status_data(
             await client.export.get_status(
                 export_id=export_id, backend=_resolve_backend(backend)

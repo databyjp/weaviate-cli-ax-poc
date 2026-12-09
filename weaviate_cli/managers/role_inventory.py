@@ -1,7 +1,9 @@
 """Read role definitions without dropping permissions unknown to the pinned SDK."""
 
+from __future__ import annotations
+
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Literal, cast, overload
 from urllib.parse import quote
 
 from weaviate import WeaviateClient
@@ -10,10 +12,33 @@ from weaviate.connect.v4 import _ExpectedStatusCodes
 
 from weaviate_cli.errors import CLIError, ExitCode
 
+if TYPE_CHECKING:
+    # Do not require a newer typing_extensions at runtime for extra_items.
+    from typing_extensions import TypedDict
 
-def _project(role: dict[str, Any]) -> dict:
+    class _NativePermission(TypedDict, extra_items=object):
+        action: str
+
+    class NativeRole(TypedDict, extra_items=object):
+        name: str
+        permissions: list[_NativePermission] | None
+
+    class _OwnInfo(TypedDict):
+        roles: list[NativeRole]
+
+    class GroupedPermission(TypedDict, extra_items=object):
+        """Keep CLI-grouped actions alongside arbitrary server scope fields."""
+
+        actions: list[str]
+
+    class GroupedRole(TypedDict):
+        name: str
+        permissions: dict[str, list[GroupedPermission]]
+
+
+def _project(role: NativeRole) -> GroupedRole:
     # Keep the CLI's grouped actions, but group only identical server scopes.
-    groups: dict[str, dict[str, dict]] = {}
+    groups: dict[str, dict[str, GroupedPermission]] = {}
     seen: set[str] = set()
     for permission in role["permissions"] or []:
         # Built-in roles can repeat exact permission objects in the REST response.
@@ -25,7 +50,7 @@ def _project(role: dict[str, Any]) -> dict:
         family = action.rsplit("_", 1)[-1]
         scope = {key: value for key, value in permission.items() if key != "action"}
         fields = (
-            dict(scope[family])
+            dict(cast("dict[str, object]", scope[family]))
             if set(scope) == {family} and isinstance(scope[family], dict)
             else scope
         )
@@ -33,7 +58,12 @@ def _project(role: dict[str, Any]) -> dict:
             fields["group_type"] = fields.pop("groupType")
         key = json.dumps(fields, sort_keys=True)
         entries = groups.setdefault(family, {})
-        entries.setdefault(key, {**fields, "actions": []})["actions"].append(action)
+        if key not in entries:
+            actions: list[str] = []
+            # Dynamic unpacking obscures the required key to the type checker.
+            grouped = cast("object", {**fields, "actions": actions})
+            entries[key] = cast("GroupedPermission", grouped)
+        entries[key]["actions"].append(action)
     return {
         "name": role["name"],
         "permissions": {
@@ -42,7 +72,27 @@ def _project(role: dict[str, Any]) -> dict:
     }
 
 
-def get_role(client: WeaviateClient, name: str, *, raw: bool = False) -> dict:
+@overload
+def get_role(
+    client: WeaviateClient, name: str, *, raw: Literal[False] = False
+) -> GroupedRole: ...
+
+
+@overload
+def get_role(
+    client: WeaviateClient, name: str, *, raw: Literal[True]
+) -> NativeRole: ...
+
+
+@overload
+def get_role(
+    client: WeaviateClient, name: str, *, raw: bool
+) -> GroupedRole | NativeRole: ...
+
+
+def get_role(
+    client: WeaviateClient, name: str, *, raw: bool = False
+) -> GroupedRole | NativeRole:
     """Return a native role definition or grouped scopes; raise ROLE_NOT_FOUND on absence."""
     res = executor.result(
         client._connection.get(
@@ -57,7 +107,7 @@ def get_role(client: WeaviateClient, name: str, *, raw: bool = False) -> dict:
             exit_code=ExitCode.NOT_FOUND,
             hint="Run 'weaviatectl role list' to see existing roles.",
         )
-    definition = res.json()
+    definition = cast("NativeRole", res.json())
     return definition if raw else _project(definition)
 
 
@@ -67,7 +117,7 @@ def _read_role_list(
     *,
     full_roles: bool = False,
     own_info: bool = False,
-) -> list[dict]:
+) -> list[GroupedRole]:
     res = executor.result(
         client._connection.get(
             path=path,
@@ -75,11 +125,15 @@ def _read_role_list(
             status_codes=_ExpectedStatusCodes(ok_in=[200], error="List roles"),
         )
     )
-    data = res.json()
-    return [_project(role) for role in (data["roles"] if own_info else data)]
+    roles = (
+        cast("_OwnInfo", res.json())["roles"]
+        if own_info
+        else cast("list[NativeRole]", res.json())
+    )
+    return [_project(role) for role in roles]
 
 
-def group_role_inventory(client: WeaviateClient, group_id: str) -> list[dict]:
+def group_role_inventory(client: WeaviateClient, group_id: str) -> list[GroupedRole]:
     """Read full definitions visible via the OIDC group's assignment endpoint."""
     return _read_role_list(
         client, f"/authz/groups/{quote(group_id, safe='')}/roles/oidc", full_roles=True
@@ -88,7 +142,7 @@ def group_role_inventory(client: WeaviateClient, group_id: str) -> list[dict]:
 
 def list_roles(
     client: WeaviateClient, *, mine: bool, user_name: str | None, user_type: str
-) -> list[dict]:
+) -> list[GroupedRole]:
     """Read visible role definitions from the selected inventory without separate role lookups."""
     if mine:
         return _read_role_list(client, "/users/own-info", own_info=True)

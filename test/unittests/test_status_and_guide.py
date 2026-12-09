@@ -14,7 +14,7 @@ from weaviate_cli.main import main
 from weaviate_cli.managers.status_manager import StatusManager, probe_mcp_endpoint
 
 
-def _mock_client(*, collections: dict | None = None) -> MagicMock:
+def _mock_client(*, collections: dict[str, None] | None = None) -> MagicMock:
     client = MagicMock()
     client.is_live.return_value = True
     client.is_ready.return_value = True

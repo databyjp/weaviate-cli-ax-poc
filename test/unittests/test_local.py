@@ -471,11 +471,13 @@ def test_unmarked_project_resource_blocks_all_mutation(action, kind, custom_stac
     docker.containers = [container_entry("one"), container_entry("two")]
     docker.networks = [storage("net")]
     docker.volumes = [storage("data")]
-    del {
+    labels = {
         "container": docker.containers[1]["Config"],
         "network": docker.networks[0],
         "volume": docker.volumes[0],
-    }[kind]["Labels"][MANAGED_LABEL]
+    }[kind]["Labels"]
+    assert isinstance(labels, dict)
+    del labels[MANAGED_LABEL]
     with pytest.raises(CLIError) as error:
         manager = make_local_manager(docker)
         if action == "start":

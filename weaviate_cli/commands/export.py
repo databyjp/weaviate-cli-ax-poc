@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 import click
 
@@ -11,6 +12,9 @@ from weaviate_cli.runtime import (
     AXGroup,
     CommandContext,
 )
+
+if TYPE_CHECKING:
+    from weaviate_cli.managers.export_manager import ExportData
 
 
 def _backend_option(default: str):
@@ -22,7 +26,7 @@ def _backend_option(default: str):
     )
 
 
-def _render_export_status(result: dict) -> None:
+def _render_export_status(result: ExportData) -> None:
     click.echo(f"Export ID: {result['export_id']}")
     click.echo(f"Backend: {result['backend']}")
     click.echo(f"Path: {result['path']}")
@@ -48,7 +52,7 @@ def _render_export_status(result: dict) -> None:
                 click.echo(status_line)
 
 
-def _render_export_created(export_id: str, result: dict) -> None:
+def _render_export_created(export_id: str, result: ExportData) -> None:
     click.echo(f"Export '{export_id}' on {result['backend']}: {result['status']}.")
     if result["collections"]:
         click.echo(f"Collections: {', '.join(result['collections'])}")

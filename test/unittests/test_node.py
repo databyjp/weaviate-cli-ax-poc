@@ -142,6 +142,7 @@ def test_node_list_surfaces_queue_length_compressed_and_shard_filter(
     mock_client.cluster.nodes.assert_called_once_with(
         output="verbose", collection=None, shard="s1"
     )
+    assert "shards" in payload
     assert len(payload["shards"]) == 1
     assert payload["shards"][0]["name"] == "s1"
     assert payload["shards"][0]["vector_queue_length"] == 50
