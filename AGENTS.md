@@ -19,9 +19,12 @@ make test           # Run unit tests
 | `make format` | Ruff formatter on `weaviate_cli/` and `test/` |
 | `make lint` | Check Ruff lint rules and formatting without writing files |
 | `make typecheck` | Run BasedPyright on the CLI and tests using the active Python environment |
+| `make deadcode` | Report possibly unused code in the CLI and tests with Vulture (advisory) |
 | `make test` | Run `pytest test/unittests` |
 | `make build-all` | Build package + `twine check` |
 | `make all` | `format` + `lint` + `test` + `build-all` |
+
+Run `make deadcode` after rerouting or removing commands to look for code left unused. Before deleting a finding, trace its uses, including framework dispatch (such as Click callbacks) and supported Python APIs that callers may use outside this repo.
 
 ## Architecture
 

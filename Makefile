@@ -1,4 +1,4 @@
-.PHONY: format lint typecheck test install-dev
+.PHONY: format lint typecheck deadcode test install-dev
 
 build:
 	python -m build
@@ -19,6 +19,9 @@ lint:
 
 typecheck:
 	basedpyright --pythonpath "$$(command -v python)"
+
+deadcode:
+	vulture weaviate_cli test --min-confidence 60 --sort-by-size
 
 test:
 	pytest test/unittests
